@@ -120,7 +120,14 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
     );
 
     if (isWideScreen(context)) {
+      final colorScheme = Theme.of(context).colorScheme;
       return Scaffold(
+        // The strip above [SafeArea] — an iPad's status bar, a tablet's
+        // camera cutout — is the rail's own card, not the page's paper: it
+        // sits above the navigation column, and the desktop title band is
+        // the same tone. Painted by the Scaffold so the inset is filled
+        // edge to edge, 88px of rail included.
+        backgroundColor: colorScheme.surfaceContainer,
         body: SafeArea(
           // Desktop windows have no notch and already sit inside the title
           // bar.
@@ -134,13 +141,10 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
               ),
               Expanded(
                 child: ColoredBox(
-                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  color: colorScheme.surfaceContainer,
                   child: ClipRRect(
                     borderRadius: const BorderRadius.all(Radius.circular(12)),
-                    child: ColoredBox(
-                      color: Theme.of(context).colorScheme.surface,
-                      child: page,
-                    ),
+                    child: ColoredBox(color: colorScheme.surface, child: page),
                   ),
                 ),
               ),
