@@ -47,6 +47,9 @@ class _Rated extends LibrarySource implements RatedSource {
   Future<void> setFavourite(LibrarySong song, {required bool value}) async {}
 
   @override
+  Uri? artworkUri(String? artId, {int size = 600}) => null;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -64,16 +67,35 @@ class _Plain extends LibrarySource {
   );
 
   @override
+  Uri? artworkUri(String? artId, {int size = 600}) => null;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
+
+/// One catalog record the fake account holds: what the list shows, whether
+/// or not this device can play it.
+typedef _Record = ({String title, String? artist});
+
+/// A stable, cross-device key for [_songA]'s library: the identity two
+/// devices connected to the same server agree on, not either's connection id.
+const _plainLibrary = 'subsonic:music.example.com';
 
 /// A Solar Network API that records what was written to the account and
 /// answers the favourites list from [account].
 class _FakeSolar {
-  _FakeSolar(this.account);
+  _FakeSolar(this.account, {this.records = const {}});
 
-  /// Source-scoped keys the account holds.
+  /// Stable library-scoped keys the account holds.
   final Set<String> account;
+
+  /// What each key's catalog record says. A key with no entry answers with
+  /// the placeholder the first version of this fake used.
+  final Map<String, _Record> records;
+
+  /// What each key is: a track unless named here. The server stores it on
+  /// the entry, not the catalog record.
+  final Map<String, String> kinds = {};
 
   final List<Map<String, dynamic>> added = [];
   final List<String> removed = [];
@@ -98,12 +120,15 @@ class _FakeSolar {
             {
               'id': 'item-$key',
               'catalog_id': 'cat-$key',
+              if (kinds[key] != null) 'kind': kinds[key],
+              'updated_at': '2026-01-02T03:04:05Z',
               'catalog_item': {
                 'id': 'cat-$key',
                 'domain': 'music',
                 'provider': 'groovybox',
                 'provider_key': key,
-                'title': 'Track ${key.split(':').last}',
+                'title': records[key]?.title ?? 'Track ${key.split(':').last}',
+                'subtitle': records[key]?.artist,
                 'duration_seconds': 200,
               },
             },
@@ -158,6 +183,16 @@ const _songB = LibrarySong(
   duration: Duration(seconds: 266),
 );
 
+/// The same recording as [_songA], as the Apple Music source hands it over:
+/// a source only ever describes its own items, so the id is its own.
+const _appleSongA = LibrarySong(
+  sourceId: 'apple',
+  id: '1440833098',
+  title: 'Brave Song',
+  artist: 'Aoi Tada',
+  duration: Duration(seconds: 200),
+);
+
 typedef _Harness = ({
   ProviderContainer container,
   LibraryDatabase db,
@@ -168,6 +203,7 @@ Future<_Harness> _harness({
   required Set<String> account,
   bool signedIn = true,
   List<LibrarySource> sources = const [],
+  Map<String, _Record> records = const {},
 }) async {
   SharedPreferences.setMockInitialValues({
     if (signedIn)
@@ -179,7 +215,7 @@ Future<_Harness> _harness({
   final prefs = await SharedPreferences.getInstance();
   final db = LibraryDatabase(NativeDatabase.memory());
   addTearDown(db.close);
-  final solar = _FakeSolar({...account});
+  final solar = _FakeSolar({...account}, records: records);
   solar.dio = Dio()..httpClientAdapter = solar.adapter();
   final container = ProviderContainer(
     overrides: [
@@ -208,13 +244,31 @@ Future<bool> _heart(ProviderContainer container, LibrarySong song) async {
 
 void main() {
   test('a heart the account holds is the heart every surface draws', () async {
-    final harness = await _harness(account: {'a:s1'});
+    final harness = await _harness(
+      account: {'$_plainLibrary:s1'},
+      sources: [_Plain()],
+    );
     final container = harness.container;
 
     // Signed in, Solar answers — even for a track this device has never
     // recorded a heart for.
     expect(await _heart(container, _songA), isTrue);
     expect(await _heart(container, _songB), isFalse);
+  });
+
+  test('a key another device scoped still draws the heart', () async {
+    // The writing device spelled the library with its own connection id.
+    // That key is still the title and artist of the song this device holds,
+    // so the heart must be filled here too — the whole cross-device point.
+    final harness = await _harness(
+      account: {'subsonic-9zz8qq:s1'},
+      sources: [_Plain()],
+      records: {
+        'subsonic-9zz8qq:s1': (title: 'Brave Song', artist: 'Aoi Tada'),
+      },
+    );
+
+    expect(await _heart(harness.container, _songA), isTrue);
   });
 
   test('signed out, the device record still answers', () async {
@@ -225,7 +279,13 @@ void main() {
   });
 
   test('a sync pulls the account favourites onto this device', () async {
-    final harness = await _harness(account: {'a:s1'}, sources: [_Plain()]);
+    final harness = await _harness(
+      account: {'$_plainLibrary:s1'},
+      sources: [_Plain()],
+      records: {
+        '$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada'),
+      },
+    );
     final catalog = LibraryCatalog(harness.db);
     // The device knows the track, just not that it is liked.
     await catalog.adopt(_songA);
@@ -240,7 +300,7 @@ void main() {
   });
 
   test('a sync pushes the hearts the account is missing', () async {
-    final harness = await _harness(account: const {});
+    final harness = await _harness(account: const {}, sources: [_Plain()]);
     final catalog = LibraryCatalog(harness.db);
     await catalog.adopt(_songB);
     await catalog.setFavourite(_songB, value: true);
@@ -250,12 +310,35 @@ void main() {
         .sync();
 
     expect(result.pushed, 1);
-    expect(harness.solar.added.single['provider_key'], 'a:s2');
+    // The library's stable identity, not this device's connection id: the
+    // other device must mint the same key from its own connection.
+    expect(harness.solar.added.single['provider_key'], '$_plainLibrary:s2');
     expect(harness.solar.added.single['title'], 'Yellow');
   });
 
+  test('a sync does not re-push a heart the account holds under '
+      'another key', () async {
+    final harness = await _harness(
+      account: {'subsonic-9zz8qq:s2'},
+      sources: [_Plain()],
+      records: {
+        'subsonic-9zz8qq:s2': (title: 'Yellow', artist: 'Coldplay'),
+      },
+    );
+    final catalog = LibraryCatalog(harness.db);
+    await catalog.adopt(_songB);
+    await catalog.setFavourite(_songB, value: true);
+
+    final result = await harness.container
+        .read(solarFavouritesSyncProvider)
+        .sync();
+
+    expect(result.pushed, 0);
+    expect(harness.solar.added, isEmpty);
+  });
+
   test('importing a provider lands its favourites in both records', () async {
-    final source = _Rated(const [_songA]);
+    final source = _Rated(const [_appleSongA]);
     final harness = await _harness(account: const {}, sources: [source]);
 
     final result = await harness.container
@@ -266,10 +349,105 @@ void main() {
     expect(result.found, 1);
     expect(result.pushed, 1);
     expect(source.imports, 1);
-    expect(harness.solar.added.single['provider_key'], 'a:s1');
+    // An Apple Music account is one id space, so the kind alone is its
+    // identity: every device mints this same key.
+    expect(harness.solar.added.single['provider_key'], 'apple:1440833098');
     expect(
-      await LibraryCatalog(harness.db).favouriteOf(_songA),
+      await LibraryCatalog(harness.db).favouriteOf(_appleSongA),
       isTrue,
     );
   });
+
+  test('an album heart travels under the library identity', () async {
+    final harness = await _harness(account: const {}, sources: [_Plain()]);
+    // The device's own row names this device's connection.
+    await harness.container.read(collectionFavouritesProvider).set(
+      CollectionFavourite(
+        kind: FavouriteKind.album,
+        sourceId: 'a',
+        id: 'al-9',
+        name: 'Rewrite',
+        subtitle: 'Aoi Tada',
+        decidedAt: DateTime.now(),
+      ),
+      value: true,
+    );
+
+    final result = await harness.container
+        .read(solarFavouritesSyncProvider)
+        .sync();
+
+    expect(result.pushed, 1);
+    final key = harness.solar.added.single['provider_key'] as String;
+    // The other device has no connection called `a`; it resolves the album
+    // against its own connection to the same server.
+    expect(key, 'album:subsonic%3Amusic.example.com:al-9');
+    expect(harness.solar.added.single['kind'], 'album');
+  });
+
+  test('an album heart the account holds under another device is read '
+      'back here', () async {
+    final harness = await _harness(
+      account: {'album:subsonic%3Amusic.example.com:al-9'},
+      sources: [_Plain()],
+      records: {
+        'album:subsonic%3Amusic.example.com:al-9': (
+          title: 'Rewrite',
+          artist: 'Aoi Tada',
+        ),
+      },
+    );
+    // The fake answers every entry as a track; this one is an album.
+    harness.solar.kinds['album:subsonic%3Amusic.example.com:al-9'] = 'album';
+
+    // The session future has to settle before the list provider builds;
+    // otherwise it sees "signed out" and answers empty.
+    await harness.container.read(pulsarSessionProvider.future);
+    final collections = await harness.container.read(
+      solarCollectionFavouritesProvider.future,
+    );
+
+    expect(collections, hasLength(1));
+    // Rewritten to the connection this device actually has.
+    expect(collections.single.sourceId, 'a');
+    expect(collections.single.id, 'al-9');
+    expect(collections.single.kind, FavouriteKind.album);
+  });
+
+  test('the account\'s decision time replaces the device\'s', () async {
+    final harness = await _harness(
+      account: {'album:subsonic%3Amusic.example.com:al-9'},
+      sources: [_Plain()],
+      records: {
+        'album:subsonic%3Amusic.example.com:al-9': (
+          title: 'Rewrite',
+          artist: 'Aoi Tada',
+        ),
+      },
+    );
+    harness.solar.kinds['album:subsonic%3Amusic.example.com:al-9'] = 'album';
+    final catalog = LibraryCatalog(harness.db);
+    // This device hearted it earlier, under its own spelling of the name.
+    await catalog.setCollectionFavourite(
+      CollectionFavourite(
+        kind: FavouriteKind.album,
+        sourceId: 'a',
+        id: 'al-9',
+        name: 'Rewrite (2016 Remaster)',
+        subtitle: 'Aoi Tada',
+        decidedAt: DateTime.utc(2025, 6, 1),
+      ),
+      value: true,
+    );
+
+    await harness.container.read(solarFavouritesSyncProvider).sync();
+
+    // The account is the record: its name and its decision time win over
+    // what this device happened to hold, and the row is not pushed back.
+    final row = (await catalog.collectionFavourites()).single;
+    expect(row.name, 'Rewrite');
+    expect(row.decidedAt.toUtc(), DateTime.parse('2026-01-02T03:04:05Z'));
+    expect(harness.solar.added, isEmpty);
+  });
+
 }

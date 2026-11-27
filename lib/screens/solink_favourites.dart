@@ -376,9 +376,10 @@ class _SolinkFavouritesScreenState
           ref.invalidate(favouriteStateProvider(song));
         }
       }
-      // The account's key set is what the hearts read, so one removal turns
-      // every surface that asked.
+      // Both the account's key set and its fingerprint set are what the
+      // hearts read, so one removal turns every surface that asked.
       ref.invalidate(solarFavouriteKeysProvider);
+      ref.invalidate(solarFavouriteFingerprintsProvider);
       messenger?.showSnackBar(
         SnackBar(
           content: Text('playlistSelectionRemoved'.plural(picked.length)),
@@ -408,9 +409,10 @@ class _SolinkFavouritesScreenState
         await ref.read(favouritesProvider).set(song, value: false);
         ref.invalidate(favouriteStateProvider(song));
       }
-      // The account's key set is what the hearts read, so one removal turns
-      // every surface that asked.
+      // Both the account's key set and its fingerprint set are what the
+      // hearts read, so one removal turns every surface that asked.
       ref.invalidate(solarFavouriteKeysProvider);
+      ref.invalidate(solarFavouriteFingerprintsProvider);
       messenger?.showSnackBar(
         SnackBar(
           content: Text('libraryCloudFavouriteRemoved'.tr(args: [track.title])),

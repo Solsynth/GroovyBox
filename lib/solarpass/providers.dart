@@ -460,7 +460,7 @@ class SolarpassScrobbler {
         duration: song.duration,
         listened: listened,
         artworkUrl: artUri?.toString(),
-        trackId: pulsarTrackKey(song),
+        trackId: pulsarTrackKey(song, sources),
         playedAt: playedAt,
       );
     } catch (e) {
@@ -519,7 +519,7 @@ class SolarpassScrobbler {
         duration: song.duration,
         position: position,
         artworkUrl: artUri?.toString(),
-        trackId: pulsarTrackKey(song),
+        trackId: pulsarTrackKey(song, sources),
       );
       final displayTrack = song.artist != null
           ? '${song.title} · ${song.artist}'

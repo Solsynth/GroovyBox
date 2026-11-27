@@ -10,6 +10,8 @@ import 'package:dio/dio.dart';
 
 import '../core/identity.dart';
 import '../library/models.dart';
+import '../library/source_identity.dart';
+import '../library/source.dart';
 import '../solarpass/models.dart';
 import 'metadata.dart';
 import 'models.dart';
@@ -18,19 +20,37 @@ import 'models.dart';
 ///
 /// A [LibrarySong.id] is only unique inside the library it came from; two
 /// servers can hand out the same number. Every catalog write the fleet sees
-/// — share links, playlist items, scrobbles — uses this as `provider_key`,
-/// so the same recording dedupes to one entry and two different ones never
-/// merge.
-String pulsarTrackKey(LibrarySong song) => '${song.sourceId}:${song.id}';
+/// — share links, playlist items, favourites, scrobbles — uses this as
+/// `provider_key`, so the same recording dedupes to one entry and two
+/// different ones never merge.
+///
+/// The scope is [libraryIdentityKey], not the connection's own
+/// [SourceConfig.id]: that is minted per device, and two devices holding
+/// the same library would otherwise file one song under two keys. The
+/// [sources] map is what the caller already holds; a song whose library is
+/// not in it (a queue row from a since-removed server) keeps its own
+/// `sourceId`, the key that device alone can resolve.
+String pulsarTrackKey(LibrarySong song, Map<String, LibrarySource> sources) =>
+    '${resolvePulsarSourceId(song.sourceId, sources)}:${song.id}';
+
+/// The fleet-side scope for the library [sourceId] names: its stable
+/// identity when a connected source answers for it, the raw id otherwise.
+String resolvePulsarSourceId(
+  String sourceId,
+  Map<String, LibrarySource> sources,
+) {
+  final source = sources[sourceId];
+  return source == null ? sourceId : libraryIdentityKey(source.config);
+}
 
 /// The same stable identity for an album or a playlist.
 ///
-/// `album:<source>:<id>`, each part percent-encoded: a source id and an item
-/// id may both contain a colon (a plugin's, a server's key), and a key that
-/// cannot be split back apart would lose the page a favourite opens. The kind
-/// is part of it because the id spaces are separate — one service's album id
-/// and another's playlist id could coincide. A Solink playlist names
-/// [kSolinkSourceId], since no library stands behind it.
+/// `album:<library>:<id>`, each part percent-encoded: a library identity and
+/// an item id may both contain a colon (a plugin's, a server's key), and a
+/// key that cannot be split back apart would lose the page a favourite
+/// opens. The kind is part of it because the id spaces are separate — one
+/// service's album id and another's playlist id could coincide. A Solink
+/// playlist names [kSolinkSourceId], since no library stands behind it.
 String pulsarCollectionKeyOf(CollectionFavouriteKey key) =>
     '${key.kind.value}:${Uri.encodeComponent(key.sourceId)}:'
     '${Uri.encodeComponent(key.id)}';

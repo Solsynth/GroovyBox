@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/pulsar/client.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/solarpass/models.dart';
@@ -33,16 +34,52 @@ class _MockDioAdapter implements HttpClientAdapter {
 
 const _session = OAuthSession(accessToken: 'token');
 
+/// A connected library, only as far as its identity is concerned.
+class _FakeSource extends LibrarySource {
+  _FakeSource(this.config);
+
+  @override
+  final SourceConfig config;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 void main() {
   group('pulsarTrackKey', () {
-    test('scopes the song id to its source', () {
+    test('scopes the song id to its library, not its connection', () {
       final song = LibrarySong(
-        sourceId: 'subsonic:home',
+        sourceId: 'subsonic-m1k2j3',
         id: 'tr-77',
         title: 'Brave Song',
         duration: const Duration(minutes: 3),
       );
-      expect(pulsarTrackKey(song), 'subsonic:home:tr-77');
+      final sources = <String, LibrarySource>{
+        'subsonic-m1k2j3': _FakeSource(
+          const SourceConfig(
+            id: 'subsonic-m1k2j3',
+            kind: LibraryKind.subsonic,
+            baseUrl: 'https://music.example.com/rest',
+            displayName: 'Home',
+          ),
+        ),
+      };
+      // Two devices connected to the same server mint different connection
+      // ids; the key has to survive that.
+      expect(
+        pulsarTrackKey(song, sources),
+        'subsonic:music.example.com/rest:tr-77',
+      );
+    });
+
+    test('keeps the raw id for a library this device does not hold', () {
+      final song = LibrarySong(
+        sourceId: 'apple-l1x2j3',
+        id: '1440833098',
+        title: 'Brave Song',
+        duration: const Duration(minutes: 3),
+      );
+      expect(pulsarTrackKey(song, const {}), 'apple-l1x2j3:1440833098');
     });
   });
 

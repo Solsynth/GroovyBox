@@ -254,9 +254,8 @@ class MiniPlayerBridge extends Notifier<void> {
           if (session == null) {
             return {'error': 'playerShareNeedsAccount'.tr()};
           }
-          final artUri = ref
-              .read(librarySourceByIdProvider)[song.sourceId]
-              ?.artworkUri(song.artId);
+          final sources = ref.read(librarySourceByIdProvider);
+          final artUri = sources[song.sourceId]?.artworkUri(song.artId);
           final share = await ref
               .read(pulsarClientProvider)
               .shareTrack(
@@ -266,7 +265,7 @@ class MiniPlayerBridge extends Notifier<void> {
                 album: song.album,
                 artworkUrl: artUri?.toString(),
                 durationSeconds: song.duration.inSeconds,
-                trackKey: pulsarTrackKey(song),
+                trackKey: pulsarTrackKey(song, sources),
               );
           await SharePlus.instance.share(
             ShareParams(text: share.shareUrl, subject: song.title),

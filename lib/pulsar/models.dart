@@ -188,6 +188,7 @@ class PlaylistItem {
     this.position,
     this.catalogItem,
     this.kind = FavouriteKind.track,
+    this.decidedAt,
   });
 
   final String id;
@@ -199,11 +200,17 @@ class PlaylistItem {
   /// playlist's items are always tracks.
   final FavouriteKind kind;
 
+  /// When the account recorded the decision. The account is the record, so a
+  /// device keeps this time rather than the moment it happened to read the
+  /// list — otherwise a re-sync would restamp every heart with "now".
+  final DateTime? decidedAt;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     if (catalogId != null) 'catalog_id': catalogId,
     if (position != null) 'position': position,
     if (kind != FavouriteKind.track) 'kind': kind.value,
+    if (decidedAt != null) 'updated_at': decidedAt!.toUtc().toIso8601String(),
     if (catalogItem != null) 'catalog_item': catalogItem!.toJson(),
   };
 
@@ -212,6 +219,9 @@ class PlaylistItem {
     catalogId: json['catalog_id']?.toString(),
     position: (json['position'] as num?)?.toInt(),
     kind: FavouriteKind.parse(json['kind'] as String?),
+    decidedAt: DateTime.tryParse(
+      (json['updated_at'] ?? json['created_at']) as String? ?? '',
+    ),
     catalogItem: (json['catalog_item'] as Map<String, dynamic>?) == null
         ? null
         : CatalogItem.fromJson(json['catalog_item'] as Map<String, dynamic>),

@@ -150,7 +150,7 @@ final class PulsarPlaylistsProvider
   PulsarPlaylists create() => PulsarPlaylists();
 }
 
-String _$pulsarPlaylistsHash() => r'a2eaec104bfe7d3ad297157a5bf342d1825d6578';
+String _$pulsarPlaylistsHash() => r'68f9d4da4e78c35ae6d5d0bfc54b1c7d5a91a81e';
 
 /// The account's playlists, as Pulsar holds them. Empty without a session:
 /// a signed-out window has no cloud playlists and that is not an error.
@@ -677,7 +677,7 @@ final class PulsarFavouritesProvider
   PulsarFavourites create() => PulsarFavourites();
 }
 
-String _$pulsarFavouritesHash() => r'44139fe67e6fab1d49e51bd4160ab6675fb9fd98';
+String _$pulsarFavouritesHash() => r'4e86a51beb1635b53c1ff67eb1d20be080ef526c';
 
 /// The account's favourites, as Pulsar holds them: the same heart the device
 /// keeps, in the fleet where a second device can read it.
@@ -701,16 +701,16 @@ abstract class _$PulsarFavourites extends $AsyncNotifier<List<PlaylistItem>> {
   }
 }
 
-/// The account's favourite recordings, as the source-scoped keys every Solar
-/// write spells a track with. One key set is what the heart reads, so the
-/// question costs no request per redraw.
+/// The account's favourite recordings, as the stable keys every Solar write
+/// spells a track with. One key set is what the heart reads, so the question
+/// costs no request per redraw.
 
 @ProviderFor(solarFavouriteKeys)
 final solarFavouriteKeysProvider = SolarFavouriteKeysProvider._();
 
-/// The account's favourite recordings, as the source-scoped keys every Solar
-/// write spells a track with. One key set is what the heart reads, so the
-/// question costs no request per redraw.
+/// The account's favourite recordings, as the stable keys every Solar write
+/// spells a track with. One key set is what the heart reads, so the question
+/// costs no request per redraw.
 
 final class SolarFavouriteKeysProvider
     extends
@@ -720,9 +720,9 @@ final class SolarFavouriteKeysProvider
           FutureOr<Set<String>>
         >
     with $FutureModifier<Set<String>>, $FutureProvider<Set<String>> {
-  /// The account's favourite recordings, as the source-scoped keys every Solar
-  /// write spells a track with. One key set is what the heart reads, so the
-  /// question costs no request per redraw.
+  /// The account's favourite recordings, as the stable keys every Solar write
+  /// spells a track with. One key set is what the heart reads, so the question
+  /// costs no request per redraw.
   SolarFavouriteKeysProvider._()
     : super(
         from: null,
@@ -751,6 +751,70 @@ final class SolarFavouriteKeysProvider
 
 String _$solarFavouriteKeysHash() =>
     r'4e228d6ff278d6a76863ff0e4e6ac50af29289d3';
+
+/// The account's favourite recordings, as normalized artist+title
+/// fingerprints.
+///
+/// A key only matches when the writing device scoped the recording the way
+/// this one does. Devices that wrote under an older connection-scoped key —
+/// or a library whose items this device has never linked — are still the
+/// same song, and the fingerprint is what says so. The heart checks both.
+
+@ProviderFor(solarFavouriteFingerprints)
+final solarFavouriteFingerprintsProvider =
+    SolarFavouriteFingerprintsProvider._();
+
+/// The account's favourite recordings, as normalized artist+title
+/// fingerprints.
+///
+/// A key only matches when the writing device scoped the recording the way
+/// this one does. Devices that wrote under an older connection-scoped key —
+/// or a library whose items this device has never linked — are still the
+/// same song, and the fingerprint is what says so. The heart checks both.
+
+final class SolarFavouriteFingerprintsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<Set<String>>,
+          Set<String>,
+          FutureOr<Set<String>>
+        >
+    with $FutureModifier<Set<String>>, $FutureProvider<Set<String>> {
+  /// The account's favourite recordings, as normalized artist+title
+  /// fingerprints.
+  ///
+  /// A key only matches when the writing device scoped the recording the way
+  /// this one does. Devices that wrote under an older connection-scoped key —
+  /// or a library whose items this device has never linked — are still the
+  /// same song, and the fingerprint is what says so. The heart checks both.
+  SolarFavouriteFingerprintsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'solarFavouriteFingerprintsProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$solarFavouriteFingerprintsHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<Set<String>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Set<String>> create(Ref ref) {
+    return solarFavouriteFingerprints(ref);
+  }
+}
+
+String _$solarFavouriteFingerprintsHash() =>
+    r'5a96f2feb80aa64d21aad2e6a50e1f19729cae0a';
 
 /// Whether the account holds [song] as a favourite.
 ///
@@ -822,7 +886,7 @@ final class SolarFavouriteStateProvider
 }
 
 String _$solarFavouriteStateHash() =>
-    r'9477f186fc6bcc0ce1de7cdab706621d05264d50';
+    r'428e1cba0c0ae5c845ff22ea0be0612f00f8b6ca';
 
 /// Whether the account holds [song] as a favourite.
 ///
@@ -920,6 +984,9 @@ String _$solarFavouriteSongsHash() =>
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
 /// app, and which of them a page shows is a filter, not a second request.
+/// Each key is rewritten to the connected source that answers for its
+/// library, so the heart is drawn and the page opens against this device's
+/// own copy.
 
 @ProviderFor(solarCollectionFavourites)
 final solarCollectionFavouritesProvider = SolarCollectionFavouritesProvider._();
@@ -929,6 +996,9 @@ final solarCollectionFavouritesProvider = SolarCollectionFavouritesProvider._();
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
 /// app, and which of them a page shows is a filter, not a second request.
+/// Each key is rewritten to the connected source that answers for its
+/// library, so the heart is drawn and the page opens against this device's
+/// own copy.
 
 final class SolarCollectionFavouritesProvider
     extends
@@ -945,6 +1015,9 @@ final class SolarCollectionFavouritesProvider
   /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
   /// whose kind is a collection: one read is the truth for every heart in the
   /// app, and which of them a page shows is a filter, not a second request.
+  /// Each key is rewritten to the connected source that answers for its
+  /// library, so the heart is drawn and the page opens against this device's
+  /// own copy.
   SolarCollectionFavouritesProvider._()
     : super(
         from: null,
@@ -972,7 +1045,7 @@ final class SolarCollectionFavouritesProvider
 }
 
 String _$solarCollectionFavouritesHash() =>
-    r'4504de559a57f6f717b8f94f44171313cd9bee87';
+    r'c06ca6984378a6751bf9072d0a6813dc777a5ebf';
 
 /// Whether this album or playlist is a favourite.
 ///

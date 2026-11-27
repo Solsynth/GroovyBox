@@ -19,6 +19,7 @@ import '../core/app.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
+import '../library/source_identity.dart';
 import '../library/source.dart';
 import '../library/track_identity.dart';
 import '../player/player.dart';
@@ -113,6 +114,10 @@ class SolarFavouriteResolver {
   final Ref _ref;
 
   /// The payload every write to the account spells a track with.
+  ///
+  /// [sources] turns the song's per-device source id into the stable library
+  /// identity the key carries, so two devices holding the same library mint
+  /// the same `provider_key` for one recording.
   static PulsarTrackPayload payload(
     LibrarySong song,
     Map<String, LibrarySource> sources,
@@ -122,20 +127,35 @@ class SolarFavouriteResolver {
     album: song.album,
     artworkUrl: sources[song.sourceId]?.artworkUri(song.artId)?.toString(),
     durationSeconds: song.duration.inSeconds,
-    providerKey: pulsarTrackKey(song),
+    providerKey: pulsarTrackKey(song, sources),
   );
 
+  /// The fleet-side identity for one song's library.
+  static String sourceIdOf(
+    LibrarySong song,
+    Map<String, LibrarySource> sources,
+  ) => resolvePulsarSourceId(song.sourceId, sources);
+
   /// The source-scoped item behind [key], from the catalog's own links.
+  ///
+  /// A key carries a library identity (`netease`, `subsonic:host/path`),
+  /// not this device's connection id — so every connected source whose
+  /// identity matches the scope is asked for the link, not just the one
+  /// connection that minted the key. The longest identity first keeps
+  /// `subsonic:a/b` from answering for `subsonic:a`.
   Future<LibrarySong?> songForKey(String key) async {
     final catalog = _ref.read(libraryCatalogProvider);
     if (catalog == null) return null;
-    final sourceIds = _ref.read(librarySourceByIdProvider).keys.toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-    for (final sourceId in sourceIds) {
-      final prefix = '$sourceId:';
+    final sources = _ref.read(librarySourceByIdProvider);
+    final identities = [
+      for (final entry in sources.entries)
+        (identity: libraryIdentityKey(entry.value.config), id: entry.key),
+    ]..sort((a, b) => b.identity.length.compareTo(a.identity.length));
+    for (final match in identities) {
+      final prefix = '${match.identity}:';
       if (!key.startsWith(prefix)) continue;
       final song = await catalog.songForLink(
-        sourceId,
+        match.id,
         key.substring(prefix.length),
       );
       if (song != null) return song;
@@ -183,6 +203,18 @@ class SolarFavouriteResolver {
   }
 }
 
+/// The artist+title identity of a catalog record, normalized the way the
+/// local catalog fingerprints songs.
+///
+/// The account's list can only be matched against this device's rows when
+/// both spell "the same song" the same way, so both sides go through
+/// [trackBaseFingerprint]: case-folded, bracketed credits and edition
+/// suffixes stripped, punctuation removed. The length is left out — two
+/// services time one master a few seconds apart, and a length mismatch must
+/// not split a heart in half.
+String solarFavouriteFingerprint(String title, String? subtitle) =>
+    trackBaseFingerprint(title: title, artist: subtitle);
+
 /// Keeps the account's favourites and this device's in step.
 ///
 /// Runs coalesce: a resume, the settings button and a track end arriving
@@ -219,8 +251,12 @@ class SolarFavouritesSync {
 
     try {
       final account = await client.favourites(session);
-      final pushed = await _push(session, account, catalog);
+      // The account is the record: adopt it onto this device first, then
+      // offer only what the account does not hold. A run that pushed first
+      // could hand the fleet this device's older spelling of a heart the
+      // account already carries, which is exactly how two devices drift.
       final pulled = await _pull(account, catalog);
+      final pushed = await _push(session, account, catalog);
       if (pushed > 0 || pulled > 0) _invalidateFavourites();
       return SolarFavouriteRun(at: startedAt, pushed: pushed, pulled: pulled);
     } on PulsarException catch (error) {
@@ -239,23 +275,39 @@ class SolarFavouritesSync {
   ) async {
     final sources = _ref.read(librarySourceByIdProvider);
     final client = _ref.read(pulsarClientProvider);
-    final known = {
+    // Two skips, because the account's keys come from devices that may
+    // spell the library differently than this one does: a key match, and a
+    // normalized title+artist match against the catalog records the
+    // server keeps. The second is what stops an older device's
+    // `<connection-id>:<id>` keys from re-offering hearts this device
+    // already merged under a new-style key.
+    final knownKeys = {
       for (final item in account)
         if (item.catalogItem?.providerKey != null)
           item.catalogItem!.providerKey!,
+    };
+    final knownFingerprints = {
+      for (final item in account)
+        if (item.catalogItem case final track?)
+          solarFavouriteFingerprint(track.title, track.subtitle),
     };
     var pushed = 0;
     for (final favourite in await catalog.favourites()) {
       final song = favourite.song;
       if (song == null) continue;
-      final key = pulsarTrackKey(song);
-      if (known.contains(key)) continue;
+      final key = pulsarTrackKey(song, sources);
+      if (knownKeys.contains(key)) continue;
+      if (knownFingerprints.contains(
+        solarFavouriteFingerprint(song.title, song.artist),
+      )) {
+        continue;
+      }
       try {
         await client.addFavourite(
           session,
           SolarFavouriteResolver.payload(song, sources),
         );
-        known.add(key);
+        knownKeys.add(key);
         pushed++;
       } catch (error) {
         // One unreachable track must not stop the rest of the taste from
@@ -265,8 +317,15 @@ class SolarFavouritesSync {
     }
 
     for (final favourite in await catalog.collectionFavourites()) {
-      final key = pulsarCollectionKey(favourite);
-      if (known.contains(key)) continue;
+      // The device row names this device's connection; the account must hold
+      // the library's stable identity so a second device reads the same
+      // album back against its own copy.
+      final key = pulsarCollectionKeyOf((
+        kind: favourite.kind,
+        sourceId: fleetCollectionSourceId(favourite.sourceId, sources),
+        id: favourite.id,
+      ));
+      if (knownKeys.contains(key)) continue;
       try {
         await client.addFavourite(
           session,
@@ -282,7 +341,7 @@ class SolarFavouritesSync {
             kind: favourite.kind,
           ),
         );
-        known.add(key);
+        knownKeys.add(key);
         pushed++;
       } catch (error) {
         // One album a server no longer knows must not stop the rest of the
@@ -300,27 +359,43 @@ class SolarFavouritesSync {
     for (final item in account) {
       final track = item.catalogItem;
       if (track == null) continue;
+      // The account is the record, so its copy is written over this device's
+      // even when the device already likes the thing: the account's spelling
+      // of the name, its artwork and its decision time are what every device
+      // should converge on, and a device that kept its own would drift on
+      // every cross-device edit.
+      final decidedAt = item.decidedAt ?? DateTime.now();
 
       // An album or a playlist is not resolved to a track: the entry already
       // says what it is, and the device keeps the row so the heart is drawn
-      // offline and on a library that is no longer connected.
+      // offline and on a library that is no longer connected. The key's
+      // library scope is rewritten to the connected source that answers for
+      // it — the writer's connection id means nothing here — so a later
+      // heart read and the album page both use this device's own copy.
       if (item.kind.isCollection) {
         final key = parsePulsarCollectionKey(track.providerKey);
         if (key == null) continue;
-        if (await catalog.collectionFavouriteOf(key) == true) continue;
+        final sources = _ref.read(librarySourceByIdProvider);
+        final resolved = (
+          kind: key.kind,
+          sourceId: resolveCollectionSourceId(key, sources),
+          id: key.id,
+        );
+        final known = await catalog.collectionFavouriteOf(resolved) == true;
         await catalog.setCollectionFavourite(
           CollectionFavourite(
-            kind: key.kind,
-            sourceId: key.sourceId,
-            id: key.id,
+            kind: resolved.kind,
+            sourceId: resolved.sourceId,
+            id: resolved.id,
             name: track.title,
             subtitle: track.subtitle,
             artworkUrl: track.artworkUrl,
-            decidedAt: DateTime.now(),
+            decidedAt: decidedAt,
           ),
           value: true,
+          decidedAt: decidedAt,
         );
-        pulled++;
+        if (!known) pulled++;
         continue;
       }
       // A search is the only expensive step, so only a search spends the
@@ -329,9 +404,9 @@ class SolarFavouritesSync {
       final song = await resolver.resolve(track, search: maySearch);
       if (maySearch) searches++;
       if (song == null) continue;
-      if (await catalog.favouriteOf(song) == true) continue;
+      final known = await catalog.favouriteOf(song) == true;
       await catalog.setFavourite(song, value: true);
-      pulled++;
+      if (!known) pulled++;
     }
     return pulled;
   }
@@ -367,22 +442,32 @@ class SolarFavouritesSync {
     await catalog.adoptAll(songs);
 
     final account = await client.favourites(session);
-    final known = {
+    final knownKeys = {
       for (final item in account)
         if (item.catalogItem?.providerKey != null)
           item.catalogItem!.providerKey!,
     };
+    final knownFingerprints = {
+      for (final item in account)
+        if (item.catalogItem case final track?)
+          solarFavouriteFingerprint(track.title, track.subtitle),
+    };
     var pushed = 0;
     for (final song in songs) {
       await catalog.setFavourite(song, value: true);
-      final key = pulsarTrackKey(song);
-      if (known.contains(key)) continue;
+      final key = pulsarTrackKey(song, sources);
+      if (knownKeys.contains(key)) continue;
+      if (knownFingerprints.contains(
+        solarFavouriteFingerprint(song.title, song.artist),
+      )) {
+        continue;
+      }
       try {
         await client.addFavourite(
           session,
           SolarFavouriteResolver.payload(song, sources),
         );
-        known.add(key);
+        knownKeys.add(key);
         pushed++;
       } catch (error) {
         debugPrint('[Solar] Could not import "${song.title}": $error');

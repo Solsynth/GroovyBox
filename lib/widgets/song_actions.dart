@@ -252,7 +252,7 @@ class _SongActionBarState extends ConsumerState<SongActionBar> {
             album: widget.song.album,
             artworkUrl: artUri?.toString(),
             durationSeconds: widget.song.duration.inSeconds,
-            trackKey: pulsarTrackKey(widget.song),
+            trackKey: pulsarTrackKey(widget.song, sources),
           );
       if (!mounted) return;
       await SharePlus.instance.share(
@@ -452,7 +452,7 @@ abstract final class SongActionsRunner {
         album: song.album,
         artworkUrl: artUri?.toString(),
         durationSeconds: song.duration.inSeconds,
-        trackKey: pulsarTrackKey(song),
+        trackKey: pulsarTrackKey(song, sources),
       );
       if (!context.mounted) return;
       await SharePlus.instance.share(

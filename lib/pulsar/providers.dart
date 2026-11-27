@@ -15,6 +15,8 @@ import '../library/aggregate.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
+import '../library/source.dart';
+import '../library/source_identity.dart';
 import '../library/snapshot_cache.dart';
 import '../solarpass/providers.dart';
 import 'client.dart';
@@ -135,7 +137,7 @@ class PulsarPlaylists extends AsyncNotifier<List<PulsarPlaylist>> {
                     ?.artworkUri(song.artId)
                     ?.toString(),
                 durationSeconds: song.duration.inSeconds,
-                providerKey: pulsarTrackKey(song),
+                providerKey: pulsarTrackKey(song, sources),
               ),
           ],
         );
@@ -169,7 +171,7 @@ class PulsarPlaylists extends AsyncNotifier<List<PulsarPlaylist>> {
           artist: song.artist,
           artworkUrl: artUri?.toString(),
           durationSeconds: song.duration.inSeconds,
-          trackKey: pulsarTrackKey(song),
+          trackKey: pulsarTrackKey(song, sources),
         );
     ref.invalidateSelf();
     // The detail page holds this playlist's items; a list refresh alone
@@ -507,11 +509,15 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
           album: song.album,
           artworkUrl: sources[song.sourceId]?.artworkUri(song.artId)?.toString(),
           durationSeconds: song.duration.inSeconds,
-          providerKey: pulsarTrackKey(song),
+          providerKey: pulsarTrackKey(song, sources),
         ),
       );
     } else {
-      final catalogId = catalogIdForKey(pulsarTrackKey(song));
+      final catalogId = catalogIdForKey(
+        pulsarTrackKey(song, sources),
+        song.title,
+        song.artist,
+      );
       if (catalogId == null) return;
       await client.removeFavourite(session, catalogId);
     }
@@ -531,7 +537,14 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     final session = ref.read(pulsarSessionProvider).value;
     if (session == null) return;
     final client = ref.read(pulsarClientProvider);
-    final key = pulsarCollectionKey(favourite);
+    final sources = ref.read(librarySourceByIdProvider);
+    // The device's row names this device's connection; the wire key names
+    // the library every device agrees on.
+    final key = pulsarCollectionKeyOf((
+      kind: favourite.kind,
+      sourceId: fleetCollectionSourceId(favourite.sourceId, sources),
+      id: favourite.id,
+    ));
     if (value) {
       await client.addFavourite(
         session,
@@ -540,16 +553,13 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
           artist: favourite.subtitle,
           artworkUrl:
               favourite.artworkUrl ??
-              ref
-                  .read(librarySourceByIdProvider)[favourite.sourceId]
-                  ?.artworkUri(favourite.artId)
-                  ?.toString(),
+              sources[favourite.sourceId]?.artworkUri(favourite.artId)?.toString(),
           providerKey: key,
           kind: favourite.kind,
         ),
       );
     } else {
-      final catalogId = catalogIdForKey(key);
+      final catalogId = catalogIdForKey(key, favourite.name, favourite.subtitle);
       if (catalogId == null) return;
       await client.removeFavourite(session, catalogId);
     }
@@ -557,10 +567,31 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
   }
 
   /// The catalog id the account assigned the entry spelled [providerKey].
-  String? catalogIdForKey(String providerKey) => state.value
-      ?.where((item) => item.catalogItem?.providerKey == providerKey)
-      .firstOrNull
-      ?.catalogId;
+  ///
+  /// A key written by this device answers first. A device that has not
+  /// synced since the stable keys shipped may have written the same
+  /// recording under its own connection-scoped key, so [title] and [artist]
+  /// fall back to the normalized artist+title match — the same rule the
+  /// sync's push uses to skip what the account already holds. Null when
+  /// neither finds the entry.
+  String? catalogIdForKey(String providerKey, [String? title, String? artist]) {
+    final items = state.value;
+    if (items == null) return null;
+    for (final item in items) {
+      if (item.catalogItem?.providerKey == providerKey) return item.catalogId;
+    }
+    if (title == null || title.isEmpty) return null;
+    final fingerprint = solarFavouriteFingerprint(title, artist);
+    for (final item in items) {
+      final track = item.catalogItem;
+      if (track == null) continue;
+      if (solarFavouriteFingerprint(track.title, track.subtitle) ==
+          fingerprint) {
+        return item.catalogId;
+      }
+    }
+    return null;
+  }
 
   /// Takes one recording back out of the fleet's favourites, by the catalog
   /// id the server assigned it.
@@ -582,9 +613,9 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
   }
 }
 
-/// The account's favourite recordings, as the source-scoped keys every Solar
-/// write spells a track with. One key set is what the heart reads, so the
-/// question costs no request per redraw.
+/// The account's favourite recordings, as the stable keys every Solar write
+/// spells a track with. One key set is what the heart reads, so the question
+/// costs no request per redraw.
 @Riverpod(keepAlive: true)
 Future<Set<String>> solarFavouriteKeys(Ref ref) async {
   final session = ref.watch(pulsarSessionProvider).value;
@@ -592,6 +623,25 @@ Future<Set<String>> solarFavouriteKeys(Ref ref) async {
   final favourites = await ref.watch(pulsarFavouritesProvider.future);
   return {
     for (final item in favourites) ?item.catalogItem?.providerKey,
+  };
+}
+
+/// The account's favourite recordings, as normalized artist+title
+/// fingerprints.
+///
+/// A key only matches when the writing device scoped the recording the way
+/// this one does. Devices that wrote under an older connection-scoped key —
+/// or a library whose items this device has never linked — are still the
+/// same song, and the fingerprint is what says so. The heart checks both.
+@Riverpod(keepAlive: true)
+Future<Set<String>> solarFavouriteFingerprints(Ref ref) async {
+  final session = ref.watch(pulsarSessionProvider).value;
+  if (session == null) return const {};
+  final favourites = await ref.watch(pulsarFavouritesProvider.future);
+  return {
+    for (final item in favourites)
+      if (item.catalogItem case final track?)
+        solarFavouriteFingerprint(track.title, track.subtitle),
   };
 }
 
@@ -607,8 +657,17 @@ Future<bool> solarFavouriteState(Ref ref, LibrarySong song) async {
   if (session == null) {
     return await ref.watch(favouriteStateProvider(song).future);
   }
+  final sources = ref.watch(librarySourceByIdProvider);
   final keys = await ref.watch(solarFavouriteKeysProvider.future);
-  return keys.contains(pulsarTrackKey(song));
+  if (keys.contains(pulsarTrackKey(song, sources))) return true;
+  // The account may hold the recording under a key another device scoped
+  // differently; the normalized title+artist match is the answer then.
+  final fingerprints = await ref.watch(
+    solarFavouriteFingerprintsProvider.future,
+  );
+  return fingerprints.contains(
+    solarFavouriteFingerprint(song.title, song.artist),
+  );
 }
 
 /// The account's favourites, resolved to the copies this device can play.
@@ -645,14 +704,54 @@ Future<List<LibrarySong?>> solarFavouriteSongs(Ref ref) async {
   return songs;
 }
 
+/// The fleet-side library scope for a collection favourite's key.
+///
+/// A heart on an album names the library it lives in. The writer spelled
+/// that scope in its own id, which only resolves where that connection
+/// exists — so every connected source whose stable identity matches the
+/// scope answers for it, and the reading device keeps a row it can open
+/// with its own copy of that library. No connected source matches (a Solink
+/// playlist, a library since removed): the scope stands as written.
+String resolveCollectionSourceId(
+  CollectionFavouriteKey key,
+  Map<String, LibrarySource> sources,
+) {
+  for (final entry in sources.entries) {
+    if (libraryIdentityKey(entry.value.config) == key.sourceId) {
+      return entry.key;
+    }
+  }
+  return key.sourceId;
+}
+
+/// The fleet-side spelling of a collection heart's scope: the library's
+/// stable identity where a connected source answers for it, the id as
+/// written otherwise.
+///
+/// The device records the heart under [CollectionFavourite.sourceId], which
+/// is this device's connection id, so the page it opens is the local copy.
+/// The key every device must agree on is the identity, and that is what goes
+/// on the wire.
+String fleetCollectionSourceId(
+  String sourceId,
+  Map<String, LibrarySource> sources,
+) {
+  final source = sources[sourceId];
+  return source == null ? sourceId : libraryIdentityKey(source.config);
+}
+
 /// The account's favourite albums and playlists, newest decision first.
 ///
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
 /// app, and which of them a page shows is a filter, not a second request.
+/// Each key is rewritten to the connected source that answers for its
+/// library, so the heart is drawn and the page opens against this device's
+/// own copy.
 @Riverpod(keepAlive: true)
 Future<List<CollectionFavourite>> solarCollectionFavourites(Ref ref) async {
   final items = await ref.watch(pulsarFavouritesProvider.future);
+  final sources = ref.watch(librarySourceByIdProvider);
   return [
     for (final item in items)
       if (item.kind.isCollection)
@@ -660,12 +759,14 @@ Future<List<CollectionFavourite>> solarCollectionFavourites(Ref ref) async {
           if (parsePulsarCollectionKey(track.providerKey) case final key?)
             CollectionFavourite(
               kind: key.kind,
-              sourceId: key.sourceId,
+              sourceId: resolveCollectionSourceId(key, sources),
               id: key.id,
               name: track.title,
               subtitle: track.subtitle,
               artworkUrl: track.artworkUrl,
-              decidedAt: DateTime.now(),
+              // The account is the record, so its decision time is the one
+              // every device keeps rather than the moment of this read.
+              decidedAt: item.decidedAt ?? DateTime.now(),
             ),
   ];
 }
