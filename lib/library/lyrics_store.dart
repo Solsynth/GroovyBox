@@ -2,7 +2,6 @@
 /// on the track's own row.
 library;
 
-import 'dart:convert';
 import 'dart:isolate';
 import 'package:drift/drift.dart';
 
@@ -22,6 +21,9 @@ enum LyricsOrigin {
   /// Downloaded from a connected account's catalogue (NetEase).
   netease,
 
+  /// Contributed by another listener and served by the fleet.
+  fleet,
+
   /// Chosen by hand: picked from LRCLIB in the lyrics picker, or imported
   /// from a file. Never re-asked and never displaced by an automatic fetch.
   manual,
@@ -36,6 +38,7 @@ enum LyricsOrigin {
     LyricsOrigin.file => 'lyricsOriginFile',
     LyricsOrigin.lrclib => 'lyricsOriginLrclib',
     LyricsOrigin.netease => 'lyricsOriginNetease',
+    LyricsOrigin.fleet => 'lyricsOriginFleet',
     LyricsOrigin.manual => 'lyricsOriginManual',
     LyricsOrigin.none => 'lyricsOriginNone',
   };
@@ -184,36 +187,11 @@ class LyricsStore {
 
   Future<String> _encodeLines(List<LyricLine> lines) async =>
       lines.length > _kIsolateThreshold
-      ? await Isolate.run(() => _encodeSync(lines))
-      : _encodeSync(lines);
-
-  static String _encodeSync(List<LyricLine> lines) => jsonEncode([
-    for (final line in lines)
-      {
-        'at': line.at.inMilliseconds,
-        't': line.text,
-        if (line.pronunciation != null) 'p': line.pronunciation,
-        if (line.translation != null) 'x': line.translation,
-      },
-  ]);
+      ? await Isolate.run(() => encodeLyricLines(lines))
+      : encodeLyricLines(lines);
 
   Future<List<LyricLine>> _decodeLines(String raw) async {
-    if (raw.length < _kIsolateThreshold) return _decodeSync(raw);
-    return await Isolate.run(() => _decodeSync(raw));
-  }
-
-  static List<LyricLine> _decodeSync(String raw) {
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    return [
-      for (final entry in decoded)
-        if (entry is Map)
-          LyricLine(
-            Duration(milliseconds: (entry['at'] as num?)?.toInt() ?? 0),
-            entry['t'] as String? ?? '',
-            pronunciation: entry['p'] as String?,
-            translation: entry['x'] as String?,
-          ),
-    ];
+    if (raw.length < _kIsolateThreshold) return decodeLyricLines(raw);
+    return await Isolate.run(() => decodeLyricLines(raw));
   }
 }

@@ -28,6 +28,8 @@ import 'plugins/plugin_schema.dart';
 import '../library_sync/queue.dart';
 import 'store.dart';
 import 'track_identity.dart';
+import '../pulsar/lyrics_providers.dart';
+import '../pulsar/providers.dart';
 import 'snapshot_cache.dart';
 
 part 'providers.g.dart';
@@ -897,16 +899,25 @@ Lrclib lrclib(Ref ref) => Lrclib();
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
 ///
-/// LRCLIB first: it is vetted, keyed by recording, and needs no account. A
-/// signed-in NetEase account follows, because its catalogue is far larger than
-/// that account's own library — this is what gives a local file or a Subsonic
-/// track words when only NetEase knows them. Adding a service here is what
-/// puts it in the chain; the resolver never names one.
+/// A signed-in NetEase account goes first: its catalogue carries the CJK
+/// releases — the ones with romanization beside the words and a translation
+/// layer already written — that LRCLIB's volunteer submissions often lack, and
+/// asking it first is what keeps a Japanese or Chinese track from landing on a
+/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
+/// cannot: an unsigned listener, a session that expired, a release the service
+/// has never carried. The fleet's listener contributions come last, and win
+/// only by being timed where the services above returned a plain block — they
+/// exist for the recordings no service carries at all. Adding a service here is
+/// what puts it in the chain; the resolver never names one.
 @Riverpod(keepAlive: true)
 List<LyricsQuerySource> lyricsQuerySources(Ref ref) => [
-  ref.watch(lrclibProvider),
   for (final source in ref.watch(librarySourcesProvider))
     if (source is NeteaseSource && source.canQueryLyrics) source,
+  ref.watch(lrclibProvider),
+  // Only for a signed-in listener: the fleet answers nothing for an anonymous
+  // one, and a lookup that is about to 404 must not cost a round trip.
+  if (ref.watch(pulsarSessionProvider).value != null)
+    ref.watch(fleetLyricsSourceProvider),
 ];
 
 /// Resolves lyrics: stored answer first, then the library, then the query

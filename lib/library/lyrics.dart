@@ -119,6 +119,39 @@ Lyrics mergeLyricLayers({
   );
 }
 
+/// The stored-line JSON both the library mirror and the shared lyric rows use.
+///
+/// One shape in two places — a device's own row and a contribution another
+/// listener reads — so the conversion lives here once instead of in each
+/// writer's file. Layers travel with their line, which is why this is JSON and
+/// not LRC text: LRC cannot carry a romanization or a translation.
+String encodeLyricLines(List<LyricLine> lines) => jsonEncode([
+  for (final line in lines)
+    {
+      'at': line.at.inMilliseconds,
+      't': line.text,
+      if (line.pronunciation != null) 'p': line.pronunciation,
+      if (line.translation != null) 'x': line.translation,
+    },
+]);
+
+/// The inverse of [encodeLyricLines]; malformed input yields no lines rather
+/// than throwing, because a stored row from an older build is not an error.
+List<LyricLine> decodeLyricLines(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is! List) return const [];
+  return [
+    for (final entry in decoded)
+      if (entry is Map)
+        LyricLine(
+          Duration(milliseconds: (entry['at'] as num?)?.toInt() ?? 0),
+          entry['t'] as String? ?? '',
+          pronunciation: entry['p'] as String?,
+          translation: entry['x'] as String?,
+        ),
+  ];
+}
+
 /// What a lyrics request needs to identify its song, with value equality.
 ///
 /// A family provider keys on its argument, and [LibrarySong] deliberately has

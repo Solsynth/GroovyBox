@@ -14,6 +14,7 @@ import '../library/source_identity.dart';
 import '../library/source.dart';
 import '../solarpass/models.dart';
 import 'metadata.dart';
+import 'lyrics.dart';
 import 'models.dart';
 
 /// The stable identity GroovyBox sends for one track, scoped to its source.
@@ -556,6 +557,225 @@ class PulsarClient {
       ),
     );
     return PulsarEntityMetadata.fromJson(data ?? const {});
+  }
+
+  // ── Shared lyrics and metadata suggestions ─────────────────────────────
+
+  /// The catalog record a track key names, or null when the recording has
+  /// never been shared. The key is the one [pulsarTrackKey] mints, so a caller
+  /// holding a [LibrarySong] can reach its suggestions without a share first
+  /// in the common case.
+  Future<CatalogItem?> catalogForTrackKey(
+    String trackKey, {
+    OAuthSession? session,
+    String provider = pulsarProviderKey,
+  }) async {
+    try {
+      final data = await _send<Map<String, dynamic>>(
+        () => dio.get<Map<String, dynamic>>(
+          '$_basePath/lyrics/catalog',
+          queryParameters: {'provider': provider, 'provider_key': trackKey},
+          options: Options(
+            headers: {
+              ..._publicHeaders,
+              if (session != null) ..._headers(session),
+            },
+          ),
+        ),
+      );
+      return data == null ? null : CatalogItem.fromJson(data);
+    } on PulsarException catch (error) {
+      if (error.statusCode == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// The lyrics other listeners contributed for one catalogue record, ranked
+  /// by what they kept. Public: a signed-out window still reads them.
+  Future<List<LyricContribution>> lyricSuggestions(
+    String catalogId, {
+    String? language,
+    bool syncedOnly = false,
+    bool excludeMine = false,
+    OAuthSession? session,
+    int offset = 0,
+    int take = 20,
+  }) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/lyrics/suggestions',
+        queryParameters: {
+          'catalog_id': catalogId,
+          if (language != null && language.isNotEmpty) 'language': language,
+          if (syncedOnly) 'synced': 'true',
+          if (excludeMine) 'exclude_me': 'true',
+          'offset': offset,
+          'take': take,
+        },
+        options: Options(
+          headers: {
+            ..._publicHeaders,
+            if (session != null) ..._headers(session),
+          },
+        ),
+      ),
+    );
+    return LyricContribution.listOf(data);
+  }
+
+  /// Contributes this account's words for one catalogue record, replacing its
+  /// earlier contribution in the same language. Returns the stored row.
+  Future<LyricContribution> contributeLyrics(
+    OAuthSession session, {
+    required String catalogId,
+    required String lines,
+    required bool synced,
+    String? language,
+    String? translationLanguage,
+    String? translationEngine,
+    int? remoteId,
+    ContributionOrigin origin = ContributionOrigin.manual,
+  }) async {
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.put<Map<String, dynamic>>(
+        '$_basePath/lyrics',
+        data: {
+          'catalog_id': catalogId,
+          'language': ?language,
+          'lines': lines,
+          'synced': synced,
+          'translation_language': ?translationLanguage,
+          'translation_engine': ?translationEngine,
+          'remote_id': ?remoteId,
+          'origin': origin.name,
+        },
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return LyricContribution.fromJson(data ?? const {});
+  }
+
+  /// Withdraws this account's contribution.
+  Future<void> deleteLyricContribution(
+    OAuthSession session,
+    String id,
+  ) async {
+    await _send<Object?>(
+      () => dio.delete<Object?>(
+        '$_basePath/lyrics/$id',
+        options: Options(headers: _headers(session)),
+      ),
+    );
+  }
+
+  /// Records that this account keeps [id]'s words. Idempotent: a second device
+  /// adopting the same lyric is still one listener.
+  Future<LyricContribution> adoptLyricContribution(
+    OAuthSession session,
+    String id,
+  ) async {
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.post<Map<String, dynamic>>(
+        '$_basePath/lyrics/$id/adopt',
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return LyricContribution.fromJson(data ?? const {});
+  }
+
+  /// Thumbs a contribution up or down. [value] is 1 or -1. The server refuses
+  /// a vote on the caller's own contribution with 403.
+  Future<LyricContribution> voteLyricContribution(
+    OAuthSession session,
+    String id, {
+    required int value,
+  }) async {
+    assert(value == 1 || value == -1, 'A vote is 1 or -1.');
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.post<Map<String, dynamic>>(
+        '$_basePath/lyrics/$id/vote',
+        data: {'value': value},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return LyricContribution.fromJson(data ?? const {});
+  }
+
+  /// The metadata corrections other listeners proposed for one record,
+  /// grouped by value with agreement folded in.
+  Future<List<MetadataSuggestion>> metadataSuggestions(
+    String catalogId, {
+    String? field,
+    OAuthSession? session,
+    int offset = 0,
+    int take = 20,
+  }) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/metadata/suggestions',
+        queryParameters: {
+          'catalog_id': catalogId,
+          if (field != null && field.isNotEmpty) 'field': field,
+          'offset': offset,
+          'take': take,
+        },
+        options: Options(
+          headers: {
+            ..._publicHeaders,
+            if (session != null) ..._headers(session),
+          },
+        ),
+      ),
+    );
+    return MetadataSuggestion.listOf(data);
+  }
+
+  /// The values several accounts agreed on, per field. Only agreement of two
+  /// or more is reported, so one account cannot rewrite a shared record.
+  Future<List<MetadataLeader>> metadataLeaders(String catalogId) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/metadata/suggestions/leaders',
+        queryParameters: {'catalog_id': catalogId},
+        options: Options(headers: _publicHeaders),
+      ),
+    );
+    return MetadataLeader.listOf(data);
+  }
+
+  /// Proposes a metadata correction. [field] is one the server accepts:
+  /// `title`, `subtitle`, `caption`, `release_date`, `artwork_url`, `genre`.
+  Future<MetadataSuggestion> suggestMetadata(
+    OAuthSession session, {
+    required String catalogId,
+    required String field,
+    required String value,
+  }) async {
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.put<Map<String, dynamic>>(
+        '$_basePath/metadata/suggestions',
+        data: {'catalog_id': catalogId, 'field': field, 'value': value},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return MetadataSuggestion.fromJson(data ?? const {});
+  }
+
+  /// Thumbs a metadata suggestion up or down.
+  Future<MetadataSuggestion> voteMetadataSuggestion(
+    OAuthSession session,
+    String id, {
+    required int value,
+  }) async {
+    assert(value == 1 || value == -1, 'A vote is 1 or -1.');
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.post<Map<String, dynamic>>(
+        '$_basePath/metadata/suggestions/$id/vote',
+        data: {'value': value},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return MetadataSuggestion.fromJson(data ?? const {});
   }
 
   // ── Creators ───────────────────────────────────────────────────────────

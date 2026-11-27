@@ -715,5 +715,7 @@
   "aboutOpenSourceLicensesHint": "GroovyBox 及其附带的全部依赖。",
   "aboutSourceCode": "源代码",
   "aboutCopyright": "© {} Solsynth",
-  "aboutMadeWith": "由 LittleSheep 用 ❤️ 打造"
+  "aboutMadeWith": "由 LittleSheep 用 ❤️ 打造",
+  "lyricsPickerMine": "你的",
+  "lyricsOriginFleet": "来自其他听众"
 }

@@ -1,11 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/lyrics_query.dart';
+import 'package:groovy_box/library/lyrics_store.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/pulsar/lyrics.dart';
+import 'package:groovy_box/pulsar/lyrics_providers.dart';
+import 'package:groovy_box/pulsar/models.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -14,10 +20,11 @@ import 'package:material_ui/material_ui.dart';
 
 /// Hand-picking the words for the song that is playing.
 ///
-/// The automatic chain — library, then LRCLIB — fails on the same tracks
-/// every time: a mistagged title, a cover whose artist is the original
-/// performer, a local release the service has never heard of. This sheet is
-/// the way out, and it answers both ways a user can:
+/// The automatic chain — library, NetEase, LRCLIB, then the fleet's listener
+/// contributions — fails on the same tracks every time: a mistagged title, a
+/// cover whose artist is the original performer, a local release the service
+/// has never heard of. This sheet is the way out, and it answers both ways a
+/// user can:
 ///
 /// - a free-text search over LRCLIB, typed however they think of the song,
 ///   so the library's tags stop deciding what is findable;
@@ -25,6 +32,11 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// Either answer is stored as [LyricsOrigin.manual], which no automatic
 /// fetch ever displaces: a deliberate choice outlives every re-ask.
+///
+/// A third source sits above the search: what other listeners contributed for
+/// the same recording, ranked by what they kept. Adopting one records the
+/// adoption on the fleet, which is what moves it up the list for the next
+/// reader.
 class LyricsPickerSheet extends ConsumerStatefulWidget {
   const LyricsPickerSheet({super.key, required this.song});
 
@@ -98,7 +110,19 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
   /// The pane's provider is kept for the session, so the new lyric must be
   /// pushed into it: without the invalidate the words on screen stay whatever
   /// the failed fetch had left there, and the rescue reads as doing nothing.
-  Future<void> _adopt(Lyrics lyrics) async {
+  ///
+  /// A deliberate pick is also what the fleet should learn from: when the
+  /// account is signed in and the recording has a catalog record, the chosen
+  /// words are contributed so the next listener finds them. [publish] is off
+  /// for words that already came from the fleet — adopting somebody else's
+  /// contribution is an adoption, and filing a second copy under the adopter
+  /// would turn one lyric into two accounts' worth of support.
+  Future<void> _adopt(
+    Lyrics lyrics, {
+    ContributionOrigin origin = ContributionOrigin.manual,
+    int? remoteId,
+    bool publish = true,
+  }) async {
     // Everything context- or ref-derived is read before the first await: the
     // sheet can be dismissed while the resolver writes, and a `ref` touched
     // after that throws instead of doing the invalidation.
@@ -110,13 +134,96 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
       languageCode: languageCode,
     );
     final resolver = await ref.read(lyricsResolverProvider.future);
-    await resolver.adopt(request, lyrics, languageCode: languageCode);
+    // The enriched result, not the raw pick: [LyricsResolver.adopt] adds the
+    // translation layer, and contributing the words without it would share a
+    // version the picker's own device never shows.
+    final enriched = await resolver.adopt(
+      request,
+      lyrics,
+      languageCode: languageCode,
+    );
     if (!mounted) return;
     ref
       ..invalidate(wordsProvider)
       ..invalidate(translationProvider)
       ..invalidate(storedLyricsProvider);
+    if (publish) {
+      // Started before the pop so its first `ref` reads land while the sheet
+      // is still mounted; the network round trip runs on past it.
+      unawaited(_contribute(enriched, origin: origin, remoteId: remoteId));
+    }
     Navigator.of(context).maybePop();
+  }
+
+  /// Contributes the words the user just chose to the fleet's shared list.
+  ///
+  /// Best effort by design: the local adopt already happened, so a failed
+  /// publish costs the shared list one row, never the user's words. A
+  /// recording nobody has shared yet is registered first — find-or-create, the
+  /// same write a share link performs — because a contribution filed under no
+  /// record could never be read.
+  Future<void> _contribute(
+    Lyrics lyrics, {
+    required ContributionOrigin origin,
+    int? remoteId,
+  }) async {
+    final session = ref.read(pulsarSessionProvider).value;
+    if (session == null || lyrics.isEmpty) return;
+    final sources = ref.read(librarySourceByIdProvider);
+    final trackKey = lyricSuggestionKeyOf(widget.song, sources);
+    if (trackKey == null) return;
+    final client = ref.read(pulsarClientProvider);
+    try {
+      var item = await client.catalogForTrackKey(trackKey, session: session);
+      item ??= (await client.shareTrack(
+        session,
+        title: widget.song.title,
+        artist: widget.song.artist,
+        album: widget.song.album,
+        durationSeconds: widget.song.duration.inSeconds,
+        trackKey: trackKey,
+      )).item;
+      await client.contributeLyrics(
+        session,
+        catalogId: item.id,
+        lines: encodeLyricLines(lyrics.lines),
+        synced: lyrics.synced,
+        language: lyrics.language,
+        translationLanguage: lyrics.translationLanguage,
+        translationEngine: lyrics.translationEngine,
+        remoteId: remoteId,
+        origin: origin,
+      );
+    } on PulsarException {
+      // The local row is the user's; the shared copy is a bonus.
+    }
+  }
+
+  /// Adopts another listener's words and records the adoption on the fleet.
+  ///
+  /// The adoption is what ranks the contribution for the next reader, so it
+  /// is written even though the local result is the same as picking the same
+  /// lines by hand. A failed write costs the ranking, never the words: the
+  /// local adopt already happened.
+  Future<void> _adoptContribution(LyricContribution contribution) async {
+    final lyrics = Lyrics(
+      lines: decodeLyricLines(contribution.lines),
+      synced: contribution.synced,
+      language: contribution.language.isEmpty ? null : contribution.language,
+      translationLanguage: contribution.translationLanguage,
+      translationEngine: contribution.translationEngine,
+    );
+    if (lyrics.isEmpty) return;
+    final session = ref.read(pulsarSessionProvider).value;
+    if (session != null) {
+      // Fire-and-forget: the ranking must not hold the sheet open, and a
+      // signed-out window has no adoption to record in the first place.
+      ref
+          .read(pulsarClientProvider)
+          .adoptLyricContribution(session, contribution.id)
+          .ignore();
+    }
+    await _adopt(lyrics, publish: false);
   }
 
   /// Asks for an `.lrc` or plain-text file and adopts what it parses.
@@ -157,7 +264,7 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
         }
         return;
       }
-      await _adopt(lyrics);
+      await _adopt(lyrics, origin: ContributionOrigin.file);
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -203,6 +310,7 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
             ],
           ),
         ),
+        _suggestions(),
         Padding(
           padding: const EdgeInsets.fromLTRB(SolSpace.xl, 0, SolSpace.xl, SolSpace.sm),
           child: TextField(
@@ -239,6 +347,47 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
           ),
         ),
       ],
+    );
+  }
+
+  /// What other listeners contributed for this recording, when there is any.
+  ///
+  /// A horizontal strip rather than a list: these are alternatives to the
+  /// search below, not its replacement, and a sheet that opened onto a wall of
+  /// other people's rows would bury the field the user came to type in.
+  Widget _suggestions() {
+    final sources = ref.watch(librarySourceByIdProvider);
+    final trackKey = lyricSuggestionKeyOf(widget.song, sources);
+    if (trackKey == null) return const SizedBox.shrink();
+    final language = Localizations.localeOf(context).languageCode;
+    final suggestions = ref.watch(
+      lyricSuggestionsProvider(
+        LyricSuggestionRequest(
+          trackKey: trackKey,
+          language: language.isEmpty ? null : language,
+        ),
+      ),
+    );
+    final rows = suggestions.value ?? const <LyricContribution>[];
+    // The language filter answers the reader's own language first; when
+    // nobody contributed in it, every contribution is still worth offering —
+    // being in another language is what the translation pass exists for.
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 84,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(SolSpace.xl, 0, SolSpace.xl, SolSpace.sm),
+        itemCount: rows.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.sm),
+        itemBuilder: (context, index) {
+          final contribution = rows[index];
+          return _SuggestionChip(
+            contribution: contribution,
+            onTap: () => _adoptContribution(contribution),
+          );
+        },
+      ),
     );
   }
 
@@ -311,11 +460,93 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
                 size: 18,
                 color: colorScheme.onSurfaceVariant,
               ),
-              onTap: () => _adopt(candidate.lyrics),
+              // The chosen row is contributed back under the service it came
+              // from: a picked LRCLIB lyric is still an LRCLIB lyric, and a
+              // later reader can re-fetch that record by its id.
+              onTap: () => _adopt(
+                candidate.lyrics,
+                origin: switch (candidate.origin) {
+                  LyricsOrigin.lrclib => ContributionOrigin.lrclib,
+                  LyricsOrigin.netease => ContributionOrigin.other,
+                  LyricsOrigin.manual => ContributionOrigin.manual,
+                  LyricsOrigin.file => ContributionOrigin.file,
+                  LyricsOrigin.library => ContributionOrigin.other,
+                  LyricsOrigin.fleet => ContributionOrigin.other,
+                  LyricsOrigin.none => ContributionOrigin.other,
+                },
+                remoteId: candidate.id,
+                // Words that already came from the fleet are not filed back
+                // under this account: they arrived as somebody else's
+                // contribution, and re-publishing them would invent a second
+                // supporter for one lyric.
+                publish: candidate.origin != LyricsOrigin.fleet,
+              ),
             );
           },
         );
       },
+    );
+  }
+}
+
+/// One listener's contribution, as a chip in the strip.
+///
+/// The standing is what distinguishes these rows from a plain search result:
+/// two accounts adopting the same words and one nobody kept should not read
+/// the same, and the origin says whether the words were fetched or typed.
+class _SuggestionChip extends StatelessWidget {
+  const _SuggestionChip({required this.contribution, required this.onTap});
+
+  final LyricContribution contribution;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    // The strip previews the opening of the song: the stored row is line JSON,
+    // and a chip showing raw JSON would say nothing about the words.
+    final preview = decodeLyricLines(contribution.lines)
+        .map((line) => line.text.trim())
+        .firstWhere((text) => text.isNotEmpty, orElse: () => '');
+    final meta = [
+      if (contribution.synced) 'lyricsPickerSynced'.tr(),
+      if (contribution.language.isNotEmpty) contribution.language.toUpperCase(),
+      if (contribution.adoptionCount > 0) '${contribution.adoptionCount}',
+      if (contribution.mine) 'lyricsPickerMine'.tr(),
+    ].join('  ·  ');
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: 200,
+        padding: const EdgeInsets.all(SolSpace.md),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colorScheme.outlineVariant),
+          color: colorScheme.surfaceContainerHighest,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              preview,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            Text(
+              meta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

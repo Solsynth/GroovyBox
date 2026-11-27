@@ -716,5 +716,7 @@
   "aboutOpenSourceLicensesHint": "GroovyBox and every package it ships.",
   "aboutSourceCode": "Source code",
   "aboutCopyright": "© {} Solsynth",
-  "aboutMadeWith": "Made by LittleSheep with ❤️"
+  "aboutMadeWith": "Made by LittleSheep with ❤️",
+  "lyricsPickerMine": "Yours",
+  "lyricsOriginFleet": "From another listener"
 }

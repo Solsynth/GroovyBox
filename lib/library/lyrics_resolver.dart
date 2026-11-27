@@ -2,13 +2,14 @@
 ///
 /// The library is asked first — it is the server the user already pays for and
 /// its lyrics are usually the ones that line up with the master it streams —
-/// but only the cache and LRCLIB can turn a timed lyric into a *better* timed
-/// lyric, so the preferences are:
+/// but only the cache and the query sources can turn a timed lyric into a
+/// *better* timed lyric, so the preferences are:
 ///
 ///   1. a stored answer, whatever its origin;
 ///   2. the library's own lyrics, if it produced timed lines;
-///   3. LRCLIB, whose records are vetted and usually timed;
-///   4. the library's plain block, when LRCLIB had nothing.
+///   3. the query sources, in the order they are registered — a signed-in
+///      NetEase account first, then LRCLIB;
+///   4. the library's plain block, when no service had anything.
 ///
 /// Every answer is written to the local library, including "nobody has it", so
 /// a replay never walks the network again. Nothing here throws: a lyrics pane
