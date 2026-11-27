@@ -58,24 +58,44 @@ jobs:
             sleep 10
           done
       - run: flutter build windows --release
-      - name: Archive release artifacts
+      - name: Extract Version
+        id: extract_version
+        run: |
+          $pubspec = Get-Content pubspec.yaml -Raw
+          if ($pubspec -match 'version:\s*(\d+\.\d+\.\d+)\+(\d+)') {
+            $appVersion = $matches[1]
+            $buildNumber = $matches[2]
+            Write-Host "app_version=$appVersion" >> $env:GITHUB_OUTPUT
+            Write-Host "build_number=$buildNumber" >> $env:GITHUB_OUTPUT
+          }
+      - name: Archive production artifacts
         uses: actions/upload-artifact@v4
         with:
           name: build-output-windows
           path: build/windows/x64/runner/Release
-      # The distribution lists a single file per platform, so the runner's
-      # whole Release folder is zipped rather than only the .exe: libmpv and
-      # the plugin DLLs live beside it and the app cannot start without them.
-      - name: Zip release folder
+      # Portable build: the runner's whole Release folder rather than only the
+      # .exe — libmpv and the plugin DLLs live beside it and the app cannot
+      # start without them.
+      - name: Create portable archive
         shell: bash
         run: |
           cd build/windows/x64/runner/Release
-          7z a -tzip "$GITHUB_WORKSPACE/build-output-windows.zip" .
-      - name: Archive zipped bundle
+          7z a -tzip "$GITHUB_WORKSPACE/GroovyBox-windows-x86_64-portable.zip" .
+      - name: Archive portable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: build-output-windows-zip
-          path: build-output-windows.zip
+          name: build-output-windows-portable
+          path: GroovyBox-windows-x86_64-portable.zip
+      - name: Compile Installer
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
+        with:
+          path: setup.iss
+          options: "/DAppVersion=${{ steps.extract_version.outputs.app_version }} /DBuildNumber=${{ steps.extract_version.outputs.build_number }}"
+      - name: Archive installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output-windows-installer
+          path: Installer/windows-x86_64-setup.exe
 
   build-linux:
     if: github.event_name == 'push' || github.event.inputs.platform == 'all' || github.event.inputs.platform == 'linux'
@@ -217,11 +237,17 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - if: needs.build-windows.result == 'success'
-        name: Download Windows bundle
+        name: Download Windows installer artifact
         uses: actions/download-artifact@v4
         with:
-          name: build-output-windows-zip
+          name: build-output-windows-installer
           path: ./artifacts/windows
+      - if: needs.build-windows.result == 'success'
+        name: Download Windows portable artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output-windows-portable
+          path: ./artifacts/windows-portable
       - if: needs.build-linux.result == 'success'
         name: Download Linux tarball
         uses: actions/download-artifact@v4
@@ -235,15 +261,33 @@ jobs:
           name: build-output-android
           path: ./artifacts/android
       - if: needs.build-windows.result == 'success'
-        name: Upload Windows bundle to Solsynth Express
+        name: Zip Windows installer
+        run: |
+          cd ./artifacts/windows
+          zip -r ../build-output-windows-installer.zip .
+      - if: needs.build-windows.result == 'success'
+        name: Upload Windows installer to Solsynth Express
         uses: Solsynth/SolsynthExpressUpload@v2
         with:
           api-base-url: ${{ vars.DISTRIBUTION_API_BASE_URL }}
           product-id: ${{ vars.DISTRIBUTION_PRODUCT_ID }}
           api-key: ${{ secrets.DISTRIBUTION_UPLOAD_KEY }}
           version: ${{ steps.distribution_version.outputs.version }}
-          file: ./artifacts/windows/build-output-windows.zip
+          file: ./artifacts/build-output-windows-installer.zip
           platform: windows
+          architecture: amd64
+          mime-type: application/zip
+          channel: stable
+      - if: needs.build-windows.result == 'success'
+        name: Upload Windows portable build to Solsynth Express
+        uses: Solsynth/SolsynthExpressUpload@v2
+        with:
+          api-base-url: ${{ vars.DISTRIBUTION_API_BASE_URL }}
+          product-id: ${{ vars.DISTRIBUTION_PRODUCT_ID }}
+          api-key: ${{ secrets.DISTRIBUTION_UPLOAD_KEY }}
+          version: ${{ steps.distribution_version.outputs.version }}
+          file: ./artifacts/windows-portable/GroovyBox-windows-x86_64-portable.zip
+          platform: windows-portable
           architecture: amd64
           mime-type: application/zip
           channel: stable
