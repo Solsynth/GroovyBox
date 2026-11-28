@@ -12,6 +12,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   music_kit
   super_native_extensions
   url_launcher_linux
+  web_cookie_auth
   window_to_front
 )
 

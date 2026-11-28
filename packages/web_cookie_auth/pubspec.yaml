@@ -1,0 +1,34 @@
+name: web_cookie_auth
+description: Opens a native WebView sign-in window and extracts session cookies (including HttpOnly).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.7.0
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: WebCookieAuthPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: WebCookieAuthPlugin
+        sharedDarwinSource: true
+      android:
+        package: dev.solsynth.web_cookie_auth
+        pluginClass: WebCookieAuthPlugin
+      windows:
+        pluginClass: WebCookieAuthPluginCApi
+      linux:
+        pluginClass: WebCookieAuthPlugin

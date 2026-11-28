@@ -68,6 +68,8 @@ dependencies:
   # pods share one source tree.
   music_kit:
     path: packages/music_kit
+  web_cookie_auth:
+    path: packages/web_cookie_auth
   skeletonizer: ^3.0.0
   # Native right-click / long-press menus on track rows. The package pins
   # device_info_plus below 12; the app's update check needs 13, and the one
