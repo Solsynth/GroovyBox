@@ -11,7 +11,6 @@ import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
-import 'package:groovy_box/library/lyrics_translator.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
@@ -42,6 +41,14 @@ const _rowPadding = EdgeInsets.symmetric(horizontal: SolSpace.lg);
 /// its first and last row that it always had, and the rows own their sides.
 const _listCardPadding = EdgeInsets.symmetric(vertical: SolSpace.sm);
 
+/// Inset for a secondary control (such as a dropdown or status note) sitting
+/// beneath a [ListTile] with a leading icon, aligned with its title text.
+const _indentedRowPadding = EdgeInsetsDirectional.only(
+  start: SolSpace.lg + 40,
+  end: SolSpace.lg,
+  bottom: SolSpace.md,
+);
+
 /// Settings: theme, playback, connected libraries, stored data, and about.
 ///
 /// Groups are tonal cards separated by space. Dividers are deliberately not
@@ -57,7 +64,6 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-
     return Scaffold(
       body: ContentFrame(
         maxWidth: kReadingMaxWidth,
@@ -89,24 +95,81 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-/// A card that fills the page's reading column, inset from its gutters.
-class _Card extends StatelessWidget {
+/// A labelled group of settings rows inside an [IslandCard].
+class _SettingsSection extends StatelessWidget {
+  final String title;
   final Widget child;
-  final EdgeInsets padding;
 
-  const _Card({
-    required this.child,
-    this.padding = const EdgeInsets.all(SolSpace.lg),
+  const _SettingsSection({required this.title, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionLabel(title),
+        IslandCard(
+          margin: _cardMargin,
+          padding: _listCardPadding,
+          child: child,
+        ),
+      ],
+    );
+  }
+}
+
+/// Shared dropdown styling across settings rows.
+class _SettingsDropdown<T> extends StatelessWidget {
+  final T value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final bool isExpanded;
+
+  const _SettingsDropdown({
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.isExpanded = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return IslandCard(
-      margin: _cardMargin,
-      padding: padding,
-      child: child,
+    return DropdownButton<T>(
+      value: value,
+      isExpanded: isExpanded,
+      underline: const SizedBox.shrink(),
+      borderRadius: SolRadius.menuRadius,
+      items: items,
+      onChanged: onChanged,
     );
   }
+}
+
+/// Shows a confirmation dialog for destructive or cache-clearing actions.
+Future<bool> _confirmAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text('commonCancel'.tr()),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 /// Theme, colour, glass and the interface language.
@@ -118,69 +181,74 @@ class _AppearanceSection extends ConsumerWidget {
     final theme = Theme.of(context);
     final themeMode = ref.watch(themeModeProvider);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionAppearance'.tr()),
-        _Card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'settingsThemeLabel'.tr(),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+    return _SettingsSection(
+      title: 'settingsSectionAppearance'.tr(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.lg,
+              SolSpace.sm,
+              SolSpace.lg,
+              SolSpace.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'settingsThemeLabel'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: SolSpace.md),
-              SegmentedButton<AppThemeMode>(
-                segments: [
-                  ButtonSegment(
-                    value: AppThemeMode.system,
-                    icon: const Icon(Symbols.brightness_auto_rounded),
-                    label: Text('settingsThemeSystem'.tr()),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeMode.light,
-                    icon: const Icon(Symbols.light_mode_rounded),
-                    label: Text('settingsThemeLight'.tr()),
-                  ),
-                  ButtonSegment(
-                    value: AppThemeMode.dark,
-                    icon: const Icon(Symbols.dark_mode_rounded),
-                    label: Text('settingsThemeDark'.tr()),
-                  ),
-                ],
-                selected: {themeMode},
-                onSelectionChanged: (selection) =>
-                    ref.read(themeModeProvider.notifier).set(selection.first),
-              ),
-              const SizedBox(height: SolSpace.lg),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: ref.watch(dynamicColorEnabledProvider),
-                onChanged: (value) =>
-                    ref.read(dynamicColorEnabledProvider.notifier).set(value),
-                secondary: const Icon(Symbols.palette_rounded),
-                title: Text('settingsDynamicColor'.tr()),
-                subtitle: Text('settingsDynamicColorSubtitle'.tr()),
-              ),
-              const SizedBox(height: SolSpace.sm),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: ref.watch(glassEffectsEnabledProvider),
-                onChanged: (value) =>
-                    ref.read(glassEffectsEnabledProvider.notifier).set(value),
-                secondary: const Icon(Symbols.blur_on_rounded),
-                title: Text('settingsLiquidGlass'.tr()),
-                subtitle: Text('settingsLiquidGlassSubtitle'.tr()),
-              ),
-              const SizedBox(height: SolSpace.lg),
-              const _LanguageTile(),
-            ],
+                const SizedBox(height: SolSpace.md),
+                SegmentedButton<AppThemeMode>(
+                  segments: [
+                    ButtonSegment(
+                      value: AppThemeMode.system,
+                      icon: const Icon(Symbols.brightness_auto_rounded),
+                      label: Text('settingsThemeSystem'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: AppThemeMode.light,
+                      icon: const Icon(Symbols.light_mode_rounded),
+                      label: Text('settingsThemeLight'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: AppThemeMode.dark,
+                      icon: const Icon(Symbols.dark_mode_rounded),
+                      label: Text('settingsThemeDark'.tr()),
+                    ),
+                  ],
+                  selected: {themeMode},
+                  onSelectionChanged: (selection) =>
+                      ref.read(themeModeProvider.notifier).set(selection.first),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(dynamicColorEnabledProvider),
+            onChanged: (value) =>
+                ref.read(dynamicColorEnabledProvider.notifier).set(value),
+            secondary: const Icon(Symbols.palette_rounded),
+            title: Text('settingsDynamicColor'.tr()),
+            subtitle: Text('settingsDynamicColorSubtitle'.tr()),
+          ),
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(glassEffectsEnabledProvider),
+            onChanged: (value) =>
+                ref.read(glassEffectsEnabledProvider.notifier).set(value),
+            secondary: const Icon(Symbols.blur_on_rounded),
+            title: Text('settingsLiquidGlass'.tr()),
+            subtitle: Text('settingsLiquidGlassSubtitle'.tr()),
+          ),
+          const _LanguageTile(),
+        ],
+      ),
     );
   }
 }
@@ -191,21 +259,16 @@ class _DashboardSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionDashboard'.tr()),
-        _Card(
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Symbols.dashboard_customize_rounded),
-            title: Text('dashboardCustomize'.tr()),
-            subtitle: Text('settingsDashboardSubtitle'.tr()),
-            trailing: const Icon(Symbols.chevron_right_rounded),
-            onTap: () => showDashboardCustomize(context),
-          ),
-        ),
-      ],
+    return _SettingsSection(
+      title: 'settingsSectionDashboard'.tr(),
+      child: ListTile(
+        contentPadding: _rowPadding,
+        leading: const Icon(Symbols.dashboard_customize_rounded),
+        title: Text('dashboardCustomize'.tr()),
+        subtitle: Text('settingsDashboardSubtitle'.tr()),
+        trailing: const Icon(Symbols.chevron_right_rounded),
+        onTap: () => showDashboardCustomize(context),
+      ),
     );
   }
 }
@@ -219,37 +282,31 @@ class _PlaybackSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionPlayback'.tr()),
-        _Card(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Symbols.shuffle_rounded),
-                title: Text('settingsSmartShuffle'.tr()),
-                subtitle: Text('settingsSmartShuffleSubtitle'.tr()),
-                trailing: const Icon(Symbols.chevron_right_rounded),
-                onTap: () => context.router.push(const SmartShuffleRoute()),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: ref.watch(infinitePlaybackEnabledProvider),
-                onChanged: (value) => ref
-                    .read(infinitePlaybackEnabledProvider.notifier)
-                    .set(value),
-                secondary: const Icon(Symbols.all_inclusive_rounded),
-                title: Text('settingsInfinitePlayback'.tr()),
-                subtitle: Text('settingsInfinitePlaybackSubtitle'.tr()),
-              ),
-              const _PreferredSourceTile(),
-            ],
+    return _SettingsSection(
+      title: 'settingsSectionPlayback'.tr(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.shuffle_rounded),
+            title: Text('settingsSmartShuffle'.tr()),
+            subtitle: Text('settingsSmartShuffleSubtitle'.tr()),
+            trailing: const Icon(Symbols.chevron_right_rounded),
+            onTap: () => context.router.push(const SmartShuffleRoute()),
           ),
-        ),
-      ],
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(infinitePlaybackEnabledProvider),
+            onChanged: (value) =>
+                ref.read(infinitePlaybackEnabledProvider.notifier).set(value),
+            secondary: const Icon(Symbols.all_inclusive_rounded),
+            title: Text('settingsInfinitePlayback'.tr()),
+            subtitle: Text('settingsInfinitePlaybackSubtitle'.tr()),
+          ),
+          const _PreferredSourceTile(),
+        ],
+      ),
     );
   }
 }
@@ -272,100 +329,96 @@ class _LibrariesSection extends ConsumerWidget {
         digest.sourceId: digest,
     };
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionLibraries'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              for (final source in sources)
-                // The full identity on hover: two installs of one kind are
-                // told apart by their host, and a row wide enough to spell it
-                // out is a row that has no room for the name.
-                Tooltip(
-                  message: source.identityLabel,
-                  waitDuration: const Duration(milliseconds: 500),
-                  child: ListTile(
-                    contentPadding: _rowPadding,
-                    leading: Icon(source.kind.mark ?? Symbols.cloud_rounded),
-                    title: Text(source.displayName),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          [
-                            source.kind.label,
-                            if (source.addressLabel.isNotEmpty)
-                              source.addressLabel,
-                            if (failures[source.id] != null)
-                              failures[source.id]!,
-                          ].join(' · '),
-                        ),
-                        if (digests[source.id] case final digest?) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            _describeDigest(digest),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
+    return _SettingsSection(
+      title: 'settingsSectionLibraries'.tr(),
+      child: Column(
+        children: [
+          for (final source in sources)
+            // The full identity on hover: two installs of one kind are
+            // told apart by their host, and a row wide enough to spell it
+            // out is a row that has no room for the name.
+            Tooltip(
+              message: source.identityLabel,
+              waitDuration: const Duration(milliseconds: 500),
+              child: ListTile(
+                contentPadding: _rowPadding,
+                leading: Icon(source.kind.mark ?? Symbols.cloud_rounded),
+                title: Text(source.displayName),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      [
+                        source.kind.label,
+                        if (source.addressLabel.isNotEmpty) source.addressLabel,
+                        if (failures[source.id] != null) failures[source.id]!,
+                      ].join(' · '),
                     ),
-                    isThreeLine:
-                        failures[source.id] != null || digests[source.id] != null,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'settingsRenameLibrary'.tr(),
-                          onPressed: () => _renameSource(context, ref, source),
-                          icon: const Icon(Symbols.edit_rounded),
+                    if (digests[source.id] case final digest?) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _describeDigest(digest),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
-                        IconButton(
-                          tooltip: 'settingsRemoveLibrary'.tr(),
-                          onPressed: () =>
-                              _confirmRemove(context, ref, source.id),
-                          icon: const Icon(Symbols.delete_outline_rounded),
-                        ),
-                      ],
+                      ),
+                    ],
+                  ],
+                ),
+                isThreeLine:
+                    failures[source.id] != null || digests[source.id] != null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'settingsRenameLibrary'.tr(),
+                      onPressed: () => _renameSource(context, ref, source),
+                      icon: const Icon(Symbols.edit_rounded),
                     ),
-                  ),
+                    IconButton(
+                      tooltip: 'settingsRemoveLibrary'.tr(),
+                      onPressed: () => _confirmRemove(context, ref, source.id),
+                      icon: const Icon(Symbols.delete_outline_rounded),
+                    ),
+                  ],
                 ),
-              if (sources.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: SolSpace.lg,
-                    vertical: SolSpace.md,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('settingsNoLibraries'.tr()),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  SolSpace.md,
-                  0,
-                  SolSpace.md,
-                  SolSpace.sm,
-                ),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => context.router.push(const SetupRoute()),
-                    icon: const Icon(Symbols.add_rounded),
-                    label: Text('settingsAddLibrary'.tr()),
+              ),
+            ),
+          if (sources.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SolSpace.lg,
+                vertical: SolSpace.md,
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'settingsNoLibraries'.tr(),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
-            ],
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.md,
+              0,
+              SolSpace.md,
+              SolSpace.sm,
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => context.router.push(const SetupRoute()),
+                icon: const Icon(Symbols.add_rounded),
+                label: Text('settingsAddLibrary'.tr()),
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -415,25 +468,14 @@ class _LibrariesSection extends ConsumerWidget {
     WidgetRef ref,
     String sourceId,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('settingsRemoveLibraryTitle'.tr()),
-        content: Text('settingsRemoveLibraryMessage'.tr()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonRemove'.tr()),
-          ),
-        ],
-      ),
+    final confirmed = await _confirmAction(
+      context,
+      title: 'settingsRemoveLibraryTitle'.tr(),
+      message: 'settingsRemoveLibraryMessage'.tr(),
+      confirmLabel: 'commonRemove'.tr(),
     );
 
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await ref.read(sourceStoreProvider.notifier).remove(sourceId);
     // its links go; its songs, lyrics and plays stay, so re-adding the server
     // or adding another with the same tracks finds them again
@@ -447,48 +489,40 @@ class _LibrarySection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionLibrary'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.storage_rounded),
-                title: Text('settingsOnThisDevice'.tr()),
-                subtitle: Text(
-                  switch (ref.watch(libraryStatsProvider).value) {
-                    final stats? => _describeLibrary(stats),
-                    null => 'settingsOnThisDeviceSubtitleEmpty'.tr(),
-                  },
-                ),
-              ),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.library_music_rounded),
-                title: Text('settingsImportMusic'.tr()),
-                subtitle: Text('settingsImportMusicSubtitle'.tr()),
-                onTap: () => importMusicFiles(context, ref),
-              ),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.refresh_rounded),
-                title: Text('settingsRefreshEverything'.tr()),
-                subtitle: Text('settingsRefreshEverythingSubtitle'.tr()),
-                onTap: () {
-                  ref.invalidate(recentAlbumsProvider);
-                  ref.invalidate(randomSongsProvider);
-                  ref.invalidate(playlistsProvider);
-                  ref.invalidate(libraryDigestsProvider);
-                },
-              ),
-            ],
+    return _SettingsSection(
+      title: 'settingsSectionLibrary'.tr(),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.storage_rounded),
+            title: Text('settingsOnThisDevice'.tr()),
+            subtitle: Text(switch (ref.watch(libraryStatsProvider).value) {
+              final stats? => _describeLibrary(stats),
+              null => 'settingsOnThisDeviceSubtitleEmpty'.tr(),
+            }),
           ),
-        ),
-      ],
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.library_music_rounded),
+            title: Text('settingsImportMusic'.tr()),
+            subtitle: Text('settingsImportMusicSubtitle'.tr()),
+            onTap: () => importMusicFiles(context, ref),
+          ),
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.refresh_rounded),
+            title: Text('settingsRefreshEverything'.tr()),
+            subtitle: Text('settingsRefreshEverythingSubtitle'.tr()),
+            onTap: () {
+              ref.invalidate(recentAlbumsProvider);
+              ref.invalidate(randomSongsProvider);
+              ref.invalidate(playlistsProvider);
+              ref.invalidate(libraryDigestsProvider);
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -499,80 +533,63 @@ class _LyricsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionLyrics'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              SwitchListTile(
-                contentPadding: _rowPadding,
-                value: ref.watch(lyricsPronunciationEnabledProvider),
-                onChanged: (value) => ref
-                    .read(lyricsPronunciationEnabledProvider.notifier)
-                    .set(value),
-                secondary: const Icon(Symbols.subtitles_rounded),
-                title: Text('settingsPronunciation'.tr()),
-                subtitle: Text('settingsPronunciationSubtitle'.tr()),
-              ),
-              SwitchListTile(
-                contentPadding: _rowPadding,
-                value: ref.watch(lyricsTranslationEnabledProvider),
-                onChanged: (value) => ref
-                    .read(lyricsTranslationEnabledProvider.notifier)
-                    .set(value),
-                secondary: const Icon(Symbols.translate_rounded),
-                title: Text('settingsTranslation'.tr()),
-                subtitle: Text('settingsTranslationSubtitle'.tr()),
-              ),
-              const _LyricsLlmTile(),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.lyrics_rounded),
-                title: Text('settingsStoredLyrics'.tr()),
-                subtitle: Text(
-                  switch (ref.watch(storedLyricsProvider).value) {
-                    final count? when count > 0 =>
-                      'settingsStoredLyricsCached'.plural(count),
-                    // Zero cached copies is not "0 songs cached": the row
-                    // says what lyrics do, not that nothing has happened.
-                    _ => 'settingsStoredLyricsNone'.tr(),
-                  },
-                ),
-                trailing: TextButton(
-                  onPressed: () => _confirmClearLyrics(context, ref),
-                  child: Text('commonClear'.tr()),
-                ),
-              ),
-            ],
+    return _SettingsSection(
+      title: 'settingsSectionLyrics'.tr(),
+      child: Column(
+        children: [
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(lyricsPronunciationEnabledProvider),
+            onChanged: (value) => ref
+                .read(lyricsPronunciationEnabledProvider.notifier)
+                .set(value),
+            secondary: const Icon(Symbols.subtitles_rounded),
+            title: Text('settingsPronunciation'.tr()),
+            subtitle: Text('settingsPronunciationSubtitle'.tr()),
           ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _confirmClearLyrics(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('settingsClearLyricsTitle'.tr()),
-        content: Text('settingsClearLyricsMessage'.tr()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(lyricsTranslationEnabledProvider),
+            onChanged: (value) =>
+                ref.read(lyricsTranslationEnabledProvider.notifier).set(value),
+            secondary: const Icon(Symbols.translate_rounded),
+            title: Text('settingsTranslation'.tr()),
+            subtitle: Text(
+              ref.watch(solarpassSessionProvider).value == null
+                  ? 'settingsTranslationNoSession'.tr()
+                  : 'settingsTranslationSubtitle'.tr(),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonClear'.tr()),
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.lyrics_rounded),
+            title: Text('settingsStoredLyrics'.tr()),
+            subtitle: Text(switch (ref.watch(storedLyricsProvider).value) {
+              final count? when count > 0 =>
+                'settingsStoredLyricsCached'.plural(count),
+              // Zero cached copies is not "0 songs cached": the row
+              // says what lyrics do, not that nothing has happened.
+              _ => 'settingsStoredLyricsNone'.tr(),
+            }),
+            trailing: TextButton(
+              onPressed: () => _confirmClearLyrics(context, ref),
+              child: Text('commonClear'.tr()),
+            ),
           ),
         ],
       ),
     );
+  }
 
-    if (confirmed != true) return;
+  Future<void> _confirmClearLyrics(BuildContext context, WidgetRef ref) async {
+    final confirmed = await _confirmAction(
+      context,
+      title: 'settingsClearLyricsTitle'.tr(),
+      message: 'settingsClearLyricsMessage'.tr(),
+      confirmLabel: 'commonClear'.tr(),
+    );
+
+    if (!confirmed) return;
     await ref.read(lyricsMaintenanceProvider.notifier).clear();
   }
 }
@@ -583,83 +600,64 @@ class _OfflineSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionOffline'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.download_rounded),
-                title: Text('settingsDownloads'.tr()),
-                subtitle: Text(
-                  switch (ref.watch(downloadTotalsProvider).value) {
-                    final totals? when totals.count == 0 =>
-                      'settingsDownloadsNone'.tr(),
-                    // The count is both the plural selector and the first
-                    // placeholder: passing args suppresses the automatic one,
-                    // so it has to be spelled out beside the size.
-                    final totals? => 'settingsDownloadsKept'.plural(
-                      totals.count,
-                      args: ['${totals.count}', formatBytes(totals.bytes)],
-                    ),
-                    null => 'settingsDownloadsNone'.tr(),
-                  },
-                ),
-                trailing: const Icon(Symbols.chevron_right_rounded),
-                onTap: () => context.router.push(const DownloadsRoute()),
+    return _SettingsSection(
+      title: 'settingsSectionOffline'.tr(),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.download_rounded),
+            title: Text('settingsDownloads'.tr()),
+            subtitle: Text(switch (ref.watch(downloadTotalsProvider).value) {
+              final totals? when totals.count == 0 =>
+                'settingsDownloadsNone'.tr(),
+              // The count is both the plural selector and the first
+              // placeholder: passing args suppresses the automatic one,
+              // so it has to be spelled out beside the size.
+              final totals? => 'settingsDownloadsKept'.plural(
+                totals.count,
+                args: ['${totals.count}', formatBytes(totals.bytes)],
               ),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.cloud_off_rounded),
-                title: Text('settingsResponseCache'.tr()),
-                subtitle: Text(
-                  switch (ref.watch(responseCacheTotalsProvider).value) {
-                    final totals? when totals.count == 0 =>
-                      'settingsResponseCacheEmpty'.tr(),
-                    final totals? => 'settingsResponseCacheHeld'.plural(
-                      totals.count,
-                      args: ['${totals.count}', formatBytes(totals.bytes)],
-                    ),
-                    null => 'settingsResponseCacheEmpty'.tr(),
-                  },
-                ),
-                trailing: TextButton(
-                  onPressed: () => _confirmClearCache(context, ref),
-                  child: Text('commonClear'.tr()),
-                ),
-              ),
-            ],
+              null => 'settingsDownloadsNone'.tr(),
+            }),
+            trailing: const Icon(Symbols.chevron_right_rounded),
+            onTap: () => context.router.push(const DownloadsRoute()),
           ),
-        ),
-      ],
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.cloud_off_rounded),
+            title: Text('settingsResponseCache'.tr()),
+            subtitle: Text(switch (ref
+                .watch(responseCacheTotalsProvider)
+                .value) {
+              final totals? when totals.count == 0 =>
+                'settingsResponseCacheEmpty'.tr(),
+              final totals? => 'settingsResponseCacheHeld'.plural(
+                totals.count,
+                args: ['${totals.count}', formatBytes(totals.bytes)],
+              ),
+              null => 'settingsResponseCacheEmpty'.tr(),
+            }),
+            trailing: TextButton(
+              onPressed: () => _confirmClearCache(context, ref),
+              child: Text('commonClear'.tr()),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   /// Empties the saved answers. Downloads are untouched: they are the user's
   /// copies, not a cache, and clearing one must not delete the other.
   Future<void> _confirmClearCache(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('settingsClearCacheTitle'.tr()),
-        content: Text('settingsClearCacheMessage'.tr()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonClear'.tr()),
-          ),
-        ],
-      ),
+    final confirmed = await _confirmAction(
+      context,
+      title: 'settingsClearCacheTitle'.tr(),
+      message: 'settingsClearCacheMessage'.tr(),
+      confirmLabel: 'commonClear'.tr(),
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await ref.read(responseCacheProvider)?.clear();
     // A snapshot is what a launch draws before the network answers, so
     // clearing only the request cache would leave the "saved answers" this
@@ -676,41 +674,35 @@ class _DataSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionData'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.upload_rounded),
-                title: Text('settingsExportBackup'.tr()),
-                subtitle: Text('settingsExportBackupSubtitle'.tr()),
-                onTap: () =>
-                    ref.read(backupServiceProvider).exportBackupFile(context),
-              ),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.download_rounded),
-                title: Text('settingsImportBackup'.tr()),
-                subtitle: Text('settingsImportBackupSubtitle'.tr()),
-                onTap: () =>
-                    ref.read(backupServiceProvider).importBackupFile(context),
-              ),
-              ListTile(
-                contentPadding: _rowPadding,
-                leading: const Icon(Symbols.database_rounded),
-                title: Text('settingsExportDatabase'.tr()),
-                subtitle: Text('settingsExportDatabaseSubtitle'.tr()),
-                onTap: () => BackupService.exportRawDatabase(context),
-              ),
-            ],
+    return _SettingsSection(
+      title: 'settingsSectionData'.tr(),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.upload_rounded),
+            title: Text('settingsExportBackup'.tr()),
+            subtitle: Text('settingsExportBackupSubtitle'.tr()),
+            onTap: () =>
+                ref.read(backupServiceProvider).exportBackupFile(context),
           ),
-        ),
-      ],
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.download_rounded),
+            title: Text('settingsImportBackup'.tr()),
+            subtitle: Text('settingsImportBackupSubtitle'.tr()),
+            onTap: () =>
+                ref.read(backupServiceProvider).importBackupFile(context),
+          ),
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.database_rounded),
+            title: Text('settingsExportDatabase'.tr()),
+            subtitle: Text('settingsExportDatabaseSubtitle'.tr()),
+            onTap: () => BackupService.exportRawDatabase(context),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -721,22 +713,16 @@ class _AboutSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionAbout'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: ListTile(
-            contentPadding: _rowPadding,
-            leading: const Icon(Symbols.info_rounded),
-            title: Text('aboutTitle'.tr()),
-            subtitle: Text('settingsAboutHint'.tr()),
-            trailing: const Icon(Symbols.chevron_right_rounded),
-            onTap: () => context.router.push(const AboutRoute()),
-          ),
-        ),
-      ],
+    return _SettingsSection(
+      title: 'settingsSectionAbout'.tr(),
+      child: ListTile(
+        contentPadding: _rowPadding,
+        leading: const Icon(Symbols.info_rounded),
+        title: Text('aboutTitle'.tr()),
+        subtitle: Text('settingsAboutHint'.tr()),
+        trailing: const Icon(Symbols.chevron_right_rounded),
+        onTap: () => context.router.push(const AboutRoute()),
+      ),
     );
   }
 }
@@ -768,103 +754,94 @@ class _UpdatesSectionState extends ConsumerState<_UpdatesSection> {
     }.toList();
     final latest = ref.watch(latestReleaseProvider);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionLabel('settingsSectionUpdates'.tr()),
-        _Card(
-          padding: _listCardPadding,
-          child: Column(
-            children: [
-              if (!published)
-                ListTile(
-                  contentPadding: _rowPadding,
-                  leading: const Icon(Symbols.science_rounded),
-                  title: Text('settingsUpdatesUnpublished'.tr()),
-                  subtitle: Text('settingsUpdatesUnpublishedHint'.tr()),
-                )
-              else if (channels.isEmpty && latest.value?.release == null)
-                // The product exists but has nowhere to publish yet — every
-                // new product's state, and a different answer from "this
-                // build names no product".
-                ListTile(
-                  contentPadding: _rowPadding,
-                  leading: const Icon(Symbols.rocket_launch_rounded),
-                  title: Text('settingsUpdatesNoChannels'.tr()),
-                  subtitle: Text('settingsUpdatesNoChannelsHint'.tr()),
-                )
-              else ...[
-                SwitchListTile(
-                  contentPadding: _rowPadding,
-                  secondary: const Icon(Symbols.system_update_rounded),
-                  value: enabled,
-                  onChanged: (value) =>
-                      ref.read(updateChecksEnabledProvider.notifier).set(value),
-                  title: Text('settingsUpdatesCheckOnLaunch'.tr()),
-                  subtitle: Text('settingsUpdatesCheckOnLaunchHint'.tr()),
-                ),
-                ListTile(
-                  contentPadding: _rowPadding,
-                  leading: const Icon(Symbols.new_releases_rounded),
-                  title: Text('settingsUpdatesChannel'.tr()),
-                  subtitle: Text(
-                    _channelLabel(channel, channels),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: channel,
-                      borderRadius: BorderRadius.circular(SolRadius.menu),
-                      items: [
-                        for (final name in channelNames)
-                          DropdownMenuItem(
-                            value: name,
-                            child: Text(_channelLabel(name, channels)),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value == null) return;
-                        ref.read(updateChannelProvider.notifier).set(value);
-                      },
+    return _SettingsSection(
+      title: 'settingsSectionUpdates'.tr(),
+      child: Column(
+        children: [
+          if (!published)
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.science_rounded),
+              title: Text('settingsUpdatesUnpublished'.tr()),
+              subtitle: Text('settingsUpdatesUnpublishedHint'.tr()),
+            )
+          else if (channels.isEmpty && latest.value?.release == null)
+            // The product exists but has nowhere to publish yet — every
+            // new product's state, and a different answer from "this
+            // build names no product".
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.rocket_launch_rounded),
+              title: Text('settingsUpdatesNoChannels'.tr()),
+              subtitle: Text('settingsUpdatesNoChannelsHint'.tr()),
+            )
+          else ...[
+            SwitchListTile(
+              contentPadding: _rowPadding,
+              secondary: const Icon(Symbols.system_update_rounded),
+              value: enabled,
+              onChanged: (value) =>
+                  ref.read(updateChecksEnabledProvider.notifier).set(value),
+              title: Text('settingsUpdatesCheckOnLaunch'.tr()),
+              subtitle: Text('settingsUpdatesCheckOnLaunchHint'.tr()),
+            ),
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.new_releases_rounded),
+              title: Text('settingsUpdatesChannel'.tr()),
+              subtitle: Text(
+                _channelLabel(channel, channels),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: _SettingsDropdown<String>(
+                value: channel,
+                items: [
+                  for (final name in channelNames)
+                    DropdownMenuItem(
+                      value: name,
+                      child: Text(_channelLabel(name, channels)),
                     ),
-                  ),
-                ),
-                ListTile(
-                  contentPadding: _rowPadding,
-                  leading: const Icon(Symbols.history_rounded),
-                  title: Text('settingsUpdatesLatest'.tr()),
-                  subtitle: Text(
-                    switch (latest) {
-                      AsyncData(:final value) => _latestLabel(value),
-                      AsyncError() => 'settingsUpdatesLatestFailed'.tr(),
-                      _ => 'settingsUpdatesLatestLoading'.tr(),
-                    },
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: latest.value?.release == null
-                      ? null
-                      : const Icon(Symbols.chevron_right_rounded),
-                  onTap: latest.value?.release == null
-                      ? null
-                      : () => _showRelease(
-                          latest.value!.release!,
-                          updateAvailable: false,
-                        ),
-                ),
-                ListTile(
-                  contentPadding: _rowPadding,
-                  leading: const Icon(Symbols.refresh_rounded),
-                  title: Text('settingsUpdatesCheckNow'.tr()),
-                  subtitle: Text('settingsUpdatesCheckNowHint'.tr()),
-                  onTap: () => _checkNow(channel),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  ref.read(updateChannelProvider.notifier).set(value);
+                },
+              ),
+            ),
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.history_rounded),
+              title: Text('settingsUpdatesLatest'.tr()),
+              subtitle: Text(
+                switch (latest) {
+                  AsyncData(:final value) => _latestLabel(value),
+                  AsyncError() => 'settingsUpdatesLatestFailed'.tr(),
+                  _ => 'settingsUpdatesLatestLoading'.tr(),
+                },
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: latest.value?.release == null
+                  ? null
+                  : const Icon(Symbols.chevron_right_rounded),
+              onTap: latest.value?.release == null
+                  ? null
+                  : () => _showRelease(
+                      latest.value!.release!,
+                      updateAvailable: false,
+                    ),
+            ),
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.refresh_rounded),
+              title: Text('settingsUpdatesCheckNow'.tr()),
+              subtitle: Text('settingsUpdatesCheckNowHint'.tr()),
+              onTap: () => _checkNow(channel),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -940,10 +917,7 @@ class _UpdatesSectionState extends ConsumerState<_UpdatesSection> {
       currentVersion: check.currentVersion,
       // Without this the sheet could only offer the release page, even
       // though the feed published a file for exactly this platform.
-      artifact: check.release.artifactFor(
-        target.platform,
-        target.architecture,
-      ),
+      artifact: check.release.artifactFor(target.platform, target.architecture),
     );
   }
 
@@ -1005,7 +979,6 @@ class _LanguageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     // The row only means anything under an EasyLocalization ancestor, which
     // every real caller has. Without one (a widget test mounting the page
     // alone) there is nothing to switch, so the row is simply absent rather
@@ -1024,25 +997,12 @@ class _LanguageTile extends StatelessWidget {
     };
 
     return ListTile(
-      contentPadding: EdgeInsets.zero,
+      contentPadding: _rowPadding,
       leading: const Icon(Symbols.translate_rounded),
-      title: Text(
-        'settingsLanguageLabel'.tr(),
-        style: theme.textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      subtitle: Text(
-        'settingsLanguageSubtitle'.tr(),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-          height: 1.5,
-        ),
-      ),
-      trailing: DropdownButton<String>(
+      title: Text('settingsLanguageLabel'.tr()),
+      subtitle: Text('settingsLanguageSubtitle'.tr()),
+      trailing: _SettingsDropdown<String>(
         value: items.containsKey(current) ? current : _systemValue,
-        underline: const SizedBox.shrink(),
-        borderRadius: SolRadius.controlRadius,
         items: [
           for (final entry in items.entries)
             DropdownMenuItem(value: entry.key, child: Text(entry.value)),
@@ -1116,7 +1076,6 @@ class _PreferredSourceTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final sources = ref.watch(librarySourcesWithLocalProvider);
     final preferred = ref.watch(preferredPlaybackSourceProvider);
     // The value must be one of the dropdown's items, so "the track's own
@@ -1127,68 +1086,43 @@ class _PreferredSourceTile extends ConsumerWidget {
         ? preferred!
         : _rowSourceValue;
 
-    return Padding(
-      padding: const EdgeInsets.only(top: SolSpace.lg),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsetsDirectional.only(top: 2, end: SolSpace.md),
-            child: Icon(Symbols.play_circle_rounded),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'settingsPreferredSourceLabel'.tr(),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          contentPadding: _rowPadding,
+          leading: const Icon(Symbols.play_circle_rounded),
+          title: Text('settingsPreferredSourceLabel'.tr()),
+          subtitle: Text('settingsPreferredSourceSubtitle'.tr()),
+        ),
+        // The dropdown gets a row of its own: library names are the user's,
+        // and a trailing one would either clip them or squeeze the sentence
+        // beside it.
+        Padding(
+          padding: _indentedRowPadding,
+          child: _SettingsDropdown<String>(
+            value: current,
+            isExpanded: true,
+            items: [
+              DropdownMenuItem(
+                value: _rowSourceValue,
+                child: Text('settingsPreferredSourceNone'.tr()),
+              ),
+              for (final source in sources)
+                DropdownMenuItem(
+                  value: source.id,
+                  child: Text(
+                    source.displayName,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'settingsPreferredSourceSubtitle'.tr(),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-                ),
-                // The dropdown gets a row of its own: library names are the
-                // user's, and a trailing one would either clip them or squeeze
-                // the sentence beside it.
-                DropdownButton<String>(
-                  value: current,
-                  isExpanded: true,
-                  underline: const SizedBox.shrink(),
-                  borderRadius: SolRadius.controlRadius,
-                  items: [
-                    DropdownMenuItem(
-                      value: _rowSourceValue,
-                      child: Text('settingsPreferredSourceNone'.tr()),
-                    ),
-                    for (final source in sources)
-                      DropdownMenuItem(
-                        value: source.id,
-                        child: Text(
-                          source.displayName,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) => ref
-                      .read(preferredPlaybackSourceProvider.notifier)
-                      .set(
-                        value == null || value == _rowSourceValue
-                            ? null
-                            : value,
-                      ),
-                ),
-              ],
-            ),
+            ],
+            onChanged: (value) => ref
+                .read(preferredPlaybackSourceProvider.notifier)
+                .set(value == null || value == _rowSourceValue ? null : value),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1198,133 +1132,3 @@ class _PreferredSourceTile extends ConsumerWidget {
 /// Not the empty string: [DropdownButton] reads `''` as "nothing selected",
 /// and not null, for the same reason `_systemValue` is a word of its own.
 const _rowSourceValue = 'row';
-
-/// The opt-in switch and model picker for LLM lyric translation.
-///
-/// Off until a model is named, and a device with no account has nothing to
-/// name: the row explains that instead of offering an empty dropdown, so the
-/// way to turn it on is visible from here.
-class _LyricsLlmTile extends ConsumerWidget {
-  const _LyricsLlmTile();
-
-  /// The dropdown value that means "Google Translate".
-  ///
-  /// A word rather than the empty string: [DropdownButton] reads `''` as
-  /// "nothing selected", and an item's value must be one of the list.
-  static const _googleValue = 'google';
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final session = ref.watch(solarpassSessionProvider).value;
-    final models = ref.watch(lyricsModelsProvider).value ?? const [];
-    final current = ref.watch(lyricsLlmModelProvider);
-    // A saved model the catalogue no longer lists stays selected: the account
-    // may simply have failed to list it this time, and silently switching the
-    // reader back to Google would lose their choice.
-    final selected = current ?? _googleValue;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SwitchListTile(
-          contentPadding: _rowPadding,
-          value: current != null,
-          onChanged: session == null
-              ? null
-              : (value) async {
-                  if (!value) {
-                    await ref.read(lyricsLlmModelProvider.notifier).set(null);
-                    // The pane already on screen holds the old engine's layer;
-                    // dropping the translation family re-runs that pass over
-                    // the words the pane is already showing.
-                    ref.invalidate(songLyricsTranslationProvider);
-                    return;
-                  }
-                  // Turning it on names a model in the same gesture: a switch
-                  // with no model behind it would be on, and inert.
-                  final model = models.isNotEmpty
-                      ? models.first.id
-                      : await _firstAvailableModel(ref);
-                  if (model != null) {
-                    await ref.read(lyricsLlmModelProvider.notifier).set(model);
-                    ref.invalidate(songLyricsTranslationProvider);
-                  }
-                },
-          secondary: const Icon(Symbols.auto_awesome_rounded),
-          title: Text('settingsTranslationLlm'.tr()),
-          subtitle: Text(
-            session == null
-                ? 'settingsTranslationLlmNoSession'.tr()
-                : 'settingsTranslationLlmSubtitle'.tr(),
-          ),
-        ),
-        if (current != null)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: SolSpace.lg + 40,
-              end: SolSpace.lg,
-              bottom: SolSpace.md,
-            ),
-            child: DropdownButton<String>(
-              value: selected,
-              isExpanded: true,
-              underline: const SizedBox.shrink(),
-              borderRadius: SolRadius.controlRadius,
-              items: [
-                DropdownMenuItem(
-                  value: _googleValue,
-                  child: Text('settingsTranslationLlmModelNone'.tr()),
-                ),
-                for (final model in models)
-                  DropdownMenuItem(
-                    value: model.id,
-                    child: Text(model.id, overflow: TextOverflow.ellipsis),
-                  ),
-                // Already saved but no longer listed: it stays selectable, so
-                // a catalogue that failed to load cannot silently reset the
-                // reader's choice.
-                if (models.every((model) => model.id != current))
-                  DropdownMenuItem(
-                    value: current,
-                    child: Text(current, overflow: TextOverflow.ellipsis),
-                  ),
-              ],
-              onChanged: (value) async {
-                await ref
-                    .read(lyricsLlmModelProvider.notifier)
-                    .set(value == null || value == _googleValue ? null : value);
-                ref.invalidate(songLyricsTranslationProvider);
-              },
-            ),
-          )
-        else if (session != null && models.isEmpty)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: SolSpace.lg + 40,
-              end: SolSpace.lg,
-              bottom: SolSpace.md,
-            ),
-            child: Text(
-              'settingsTranslationLlmNoModels'.tr(),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  /// Asks the catalogue once, for a switch flipped before the provider had
-  /// finished loading.
-  static Future<String?> _firstAvailableModel(WidgetRef ref) async {
-    try {
-      final models = await ref.read(lyricsModelsProvider.future);
-      return models.isEmpty ? null : models.first.id;
-    } catch (_) {
-      return null;
-    }
-  }
-}

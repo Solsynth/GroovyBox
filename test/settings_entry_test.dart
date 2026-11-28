@@ -99,34 +99,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the AI translation row is off, and says what turns it on', (
-    tester,
-  ) async {
+  testWidgets('the translation row says an account is needed', (tester) async {
     await _pumpShell(tester, const Size(430, 860));
     await tester.tap(find.byIcon(Symbols.settings));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
     await tester.scrollUntilVisible(
-      find.text('Translate with Solink AI'),
+      find.text('Translation'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
     await tester.pumpAndSettle();
 
-    // No account on this device, so the switch cannot be flipped and the row
-    // names the step that would enable it instead of going quietly inert.
-    final row = tester.widget<SwitchListTile>(
-      find.ancestor(
-        of: find.text('Translate with Solink AI'),
-        matching: find.byType(SwitchListTile),
-      ),
-    );
-    expect(row.value, isFalse);
-    expect(row.onChanged, isNull);
+    // No account on this device, so the row names the step that would make
+    // translations possible instead of going quietly inert.
     expect(
-      find.text('Sign in with Solarpass under Solink to choose a model.'),
+      find.text('Sign in with Solarpass under Solink to translate lyrics.'),
       findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Show translated lines under foreign lyrics, translated by your Solar Network server.',
+      ),
+      findsNothing,
     );
   });
 
