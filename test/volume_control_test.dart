@@ -79,6 +79,9 @@ class _Playback extends Playback {
 
   @override
   Future<void> next() async {}
+
+  /// A MusicKit-style track: the platform owns the output level.
+  void lockVolume() => state = state.copyWith(volumeIsSystemControlled: true);
 }
 
 late _Playback _playback;
@@ -191,7 +194,7 @@ void main() {
     expect(_playback.volumes.last, 50);
   });
 
-  testWidgets('dragging the open slider sets the level', (tester) async {
+  testWidgets('the fader is vertical: up is louder', (tester) async {
     await _pump(tester);
 
     await tester.tap(find.byType(VolumeButton));
@@ -199,18 +202,54 @@ void main() {
     final slider = _volumeSlider;
     expect(slider, findsOneWidget);
 
-    final before = tester.getRect(slider);
+    // Taller than it is wide: the rail runs up the panel rather than across
+    // the page like the seek bar it sits over.
+    final box = tester.getRect(slider);
+    expect(box.height, greaterThan(box.width));
+
     final gesture = await tester.startGesture(
-      Offset(before.left + before.width * 0.25, before.center.dy),
+      Offset(box.center.dx, box.top + box.height * 0.75),
     );
-    await gesture.moveTo(
-      Offset(before.left + before.width * 0.8, before.center.dy),
-    );
+    await gesture.moveTo(Offset(box.center.dx, box.top + box.height * 0.15));
     await gesture.up();
     await tester.pumpAndSettle();
 
     expect(_playback.volumes, isNotEmpty);
     expect(_playback.volumes.last, greaterThan(60));
+  });
+
+  testWidgets('a platform-played track disables the button', (tester) async {
+    await _pump(tester);
+    _playback.lockVolume();
+    await tester.pumpAndSettle();
+
+    // MusicKit has no volume API: the control says the level belongs to the
+    // system instead of moving a rail that changes nothing.
+    final button = tester.widget<IconButton>(
+      find.descendant(
+        of: find.byType(VolumeButton),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(button.onPressed, isNull);
+    expect(
+      find.byTooltip('The system player owns the level of this track'),
+      findsOneWidget,
+    );
+
+    // Hovering must not raise a fader either.
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(
+      pointer.hover(tester.getCenter(find.byType(VolumeButton))),
+    );
+    await tester.pumpAndSettle();
+    expect(_volumeSlider, findsNothing);
+
+    // The arrow keys are the same handle: they must not move it either.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(_playback.volumes, isEmpty);
+    expect(find.text('55%'), findsNothing);
   });
 
   testWidgets('arrow keys raise the level pill and move the level', (

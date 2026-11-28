@@ -60,7 +60,6 @@
   "settingsSectionPlayback": "Playback",
   "playerVolume": "Volume",
   "playerVolumeSystemHint": "The system player owns the level of this track",
-  "playerVolumeSystem": "This track plays in the system player. Use the volume keys or Control Centre.",
   "playerVolumeHud": "Volume {}%",
   "settingsSectionLibraries": "Libraries",
   "settingsRemoveLibrary": "Remove",

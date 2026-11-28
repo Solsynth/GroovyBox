@@ -488,8 +488,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// A focused control keeps its own keys: Space activates the button the
   /// user tabbed to, which is what a keyboard user expects. These apply to
   /// the page's own focus, which is where the page starts and where a click
-  /// on empty space returns. The arrows still set the volume even though the
-  /// slider moved to Settings.
+  /// on empty space returns. The arrows still set the volume, which lives
+  /// beside the transport rather than in Settings.
   ///
   /// Reads the transport at key time rather than taking it as an argument:
   /// the page watches only the song, so a position tick does not rebuild the
@@ -519,10 +519,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         } else {
           _seekBy(playback.position, const Duration(seconds: 5));
         }
+      // A platform-played track owns its level: nudging the app's own number
+      // would show a change that never reaches the speakers.
       case LogicalKeyboardKey.arrowUp:
-        _nudgeVolume(playback.volume, 5);
+        if (!playback.volumeIsSystemControlled) {
+          _nudgeVolume(playback.volume, 5);
+        }
       case LogicalKeyboardKey.arrowDown:
-        _nudgeVolume(playback.volume, -5);
+        if (!playback.volumeIsSystemControlled) {
+          _nudgeVolume(playback.volume, -5);
+        }
       case LogicalKeyboardKey.keyL:
         if (!repeat) _showView(_PlayerView.lyrics);
       case LogicalKeyboardKey.keyQ:

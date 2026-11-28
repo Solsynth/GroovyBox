@@ -59,7 +59,6 @@
   "settingsSectionPlayback": "播放",
   "playerVolume": "音量",
   "playerVolumeSystemHint": "当前曲目的音量由系统播放器控制",
-  "playerVolumeSystem": "当前曲目由系统播放器播放。请使用音量键或控制中心。",
   "playerVolumeHud": "音量 {}%",
   "settingsSectionLibraries": "曲库",
   "settingsRemoveLibrary": "移除",

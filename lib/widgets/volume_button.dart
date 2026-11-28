@@ -11,6 +11,17 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Width of the popup panel, and the height it claims before it is laid out.
+///
+/// The panel is a fixed vertical fader: the number, the rail, the glyph. Its
+/// size is known up front because the choice of opening up or down has to be
+/// made in the same pass that positions it.
+const double _kPanelWidth = 64;
+const double _kPanelHeight = 212;
+
+/// Length of the rail itself, clear of the number above and the glyph below.
+const double _kRailLength = 128;
+
 /// The glyph a level deserves: silent, quiet, or full.
 ///
 /// One function for the button and the keyboard's own readout, so a nudged
@@ -21,13 +32,16 @@ IconData symbolForVolume(double volume) {
   return Symbols.volume_up_rounded;
 }
 
-/// The window's volume, as a button that opens into a slider.
+/// The window's volume, as a button that opens into a vertical fader.
 ///
 /// At rest it is one icon in a row of controls. Hovering it (or tapping it on
-/// a touch screen) raises a small slider beside it; the panel stays while the
-/// pointer is on either the button or the panel, and a tap elsewhere puts it
-/// away. The wheel over the button is the fast path: one notch is one 5%
-/// step, claimed so the page underneath does not scroll instead.
+/// a touch screen) raises a fader above it; the panel stays while the pointer
+/// is on either the button or the panel, and a tap elsewhere puts it away.
+/// The wheel over the button is the fast path: one notch is one 5% step,
+/// claimed so the page underneath does not scroll instead.
+///
+/// Disabled while the system player owns the level: MusicKit exposes no
+/// volume API, so a fader that moved without changing anything would lie.
 ///
 /// Watches only the level it draws, so a track's position tick does not
 /// repaint it, and a drag does not repaint the page around it.
@@ -43,8 +57,8 @@ class VolumeButton extends ConsumerStatefulWidget {
 }
 
 class _VolumeButtonState extends ConsumerState<VolumeButton> {
-  /// The slider panel, shown in the nearest overlay so it can rise above the
-  /// dock instead of being clipped by the capsule's own row.
+  /// The fader, shown in the nearest overlay so it can rise above the dock
+  /// instead of being clipped by the capsule's own row.
   final _portal = OverlayPortalController(debugLabel: 'volume');
 
   /// Whether the pointer is on the button or its panel. Drives the popup for
@@ -56,7 +70,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   bool _pinned = false;
 
   /// A grace period after the pointer leaves: moving from the button into the
-  /// panel crosses a narrow gap, and an instant close would make the slider
+  /// panel crosses a narrow gap, and an instant close would make the fader
   /// impossible to reach.
   Timer? _hoverClose;
 
@@ -66,6 +80,8 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   double? _pendingSave;
 
   bool get _showing => _hovering || _pinned;
+
+  bool get _locked => ref.read(playbackProvider).volumeIsSystemControlled;
 
   @override
   void dispose() {
@@ -84,7 +100,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
 
   void _setHovering(bool hovering) {
     _hoverClose?.cancel();
-    if (hovering == _hovering) return;
+    if (_locked || hovering == _hovering) return;
     setState(() => _hovering = hovering);
     _syncVisibility();
   }
@@ -97,6 +113,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   }
 
   void _togglePinned() {
+    if (_locked) return;
     setState(() => _pinned = !_pinned);
     _syncVisibility();
   }
@@ -135,7 +152,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   /// behind the dock.
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    if (ref.read(playbackProvider).volumeIsSystemControlled) return;
+    if (_locked) return;
     final dy = event.scrollDelta.dy;
     if (dy == 0) return;
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
@@ -148,6 +165,14 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
     final volume = ref.watch(playbackProvider.select((state) => state.volume));
     final system = ref.watch(
       playbackProvider.select((state) => state.volumeIsSystemControlled),
+    );
+    // The track can change under an open fader: once the system player owns
+    // the level, the panel has nothing truthful to move.
+    ref.listen(
+      playbackProvider.select((state) => state.volumeIsSystemControlled),
+      (_, next) {
+        if (next) _close();
+      },
     );
 
     final anchor = Listener(
@@ -166,7 +191,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
                 : 'playerVolume'.tr(),
             visualDensity: widget.compact ? VisualDensity.compact : null,
             iconSize: widget.compact ? 20 : 24,
-            onPressed: _togglePinned,
+            onPressed: system ? null : _togglePinned,
             icon: Icon(symbolForVolume(volume)),
           ),
         ),
@@ -180,16 +205,17 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
           info.childPaintTransform,
           Offset.zero & info.childSize,
         );
-        final panelWidth = math.min(264.0, info.overlaySize.width - 16);
-        final left = (rect.center.dx - panelWidth / 2)
-            .clamp(8.0, math.max(8.0, info.overlaySize.width - panelWidth - 8))
+        final left = (rect.center.dx - _kPanelWidth / 2)
+            .clamp(
+              8.0,
+              math.max(8.0, info.overlaySize.width - _kPanelWidth - 8),
+            )
             .toDouble();
-        // Anchored to the button's edge rather than to a guessed panel
-        // height, so the panel's own size decides how far it reaches: a
-        // reserved height that came up short would leave a gap the pointer
-        // could not cross. A control near the top of the page opens
-        // downwards; one on the floor opens up into the page.
-        final opensUp = rect.top > info.overlaySize.height * 0.45;
+        // A control near the top of the page — the corner rows — has a fader's
+        // height below it; one on the floor opens up into the page. The panel
+        // is measured here rather than guessed, so it never covers the button
+        // it belongs to.
+        final opensUp = rect.top >= _kPanelHeight + 8;
 
         return Positioned(
           left: left,
@@ -197,7 +223,6 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
           bottom: opensUp ? info.overlaySize.height - rect.top + 8 : null,
           child: _VolumePanel(
             groupId: this,
-            width: panelWidth,
             onHover: _setHovering,
             onClose: _close,
             onChanged: _setLevel,
@@ -210,11 +235,13 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   }
 }
 
-/// The slider the button opens into: the level, its percentage, and why it
-/// cannot move when the system player owns the output.
+/// The fader the button opens into: the level, its rail, and the glyph.
+///
+/// Vertical on purpose: it is the shape a volume control has beside a
+/// transport, and a horizontal slider in a popup over a docked capsule read as
+/// a second seek bar.
 class _VolumePanel extends ConsumerWidget {
   final Object groupId;
-  final double width;
   final ValueChanged<bool> onHover;
   final VoidCallback onClose;
   final ValueChanged<double> onChanged;
@@ -222,7 +249,6 @@ class _VolumePanel extends ConsumerWidget {
 
   const _VolumePanel({
     required this.groupId,
-    required this.width,
     required this.onHover,
     required this.onClose,
     required this.onChanged,
@@ -233,9 +259,6 @@ class _VolumePanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final volume = ref.watch(playbackProvider.select((state) => state.volume));
-    final system = ref.watch(
-      playbackProvider.select((state) => state.volumeIsSystemControlled),
-    );
 
     return TapRegion(
       groupId: groupId,
@@ -246,62 +269,48 @@ class _VolumePanel extends ConsumerWidget {
         child: PillSurface(
           radius: BorderRadius.circular(SolRadius.lg),
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: SolSpace.sm,
-            vertical: SolSpace.xs,
+            horizontal: SolSpace.xs,
+            vertical: SolSpace.md,
           ),
           child: SizedBox(
-            width: width,
+            width: _kPanelWidth,
+            height: _kPanelHeight - SolSpace.md * 2,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      symbolForVolume(volume),
-                      size: 20,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: volume.clamp(0, 100),
-                        max: 100,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: SolSpace.sm,
-                        ),
-                        onChanged: system ? null : onChanged,
-                        onChangeEnd: system ? null : onChangeEnd,
-                      ),
-                    ),
-                    // Watches the level itself, so the number moves with the
-                    // thumb rather than after the drag has been released.
-                    SizedBox(
-                      width: 40,
-                      child: Text(
-                        '${volume.round()}%',
-                        textAlign: TextAlign.end,
-                        style: theme.textTheme.labelMedium,
-                      ),
-                    ),
-                  ],
+                // Watches the level itself, so the number moves with the
+                // thumb rather than after the drag has been released.
+                Text(
+                  '${volume.round()}%',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                if (system)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      SolSpace.sm,
-                      0,
-                      SolSpace.sm,
-                      SolSpace.sm,
-                    ),
-                    child: Text(
-                      'playerVolumeSystem'.tr(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                const SizedBox(height: SolSpace.sm),
+                // A quarter turn anticlockwise puts the slider's minimum at
+                // the bottom: the rail is a fader, not a ruler read sideways.
+                SizedBox(
+                  height: _kRailLength,
+                  width: 40,
+                  child: RotatedBox(
+                    quarterTurns: 3,
+                    child: Slider(
+                      value: volume.clamp(0, 100),
+                      max: 100,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SolSpace.sm,
                       ),
+                      onChanged: onChanged,
+                      onChangeEnd: onChangeEnd,
                     ),
                   ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                Icon(
+                  symbolForVolume(volume),
+                  size: 20,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ],
             ),
           ),
