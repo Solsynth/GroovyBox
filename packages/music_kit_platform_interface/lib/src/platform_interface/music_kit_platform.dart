@@ -37,6 +37,16 @@ abstract class MusicKitPlatform extends PlatformInterface {
   Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
       null;
 
+  /// Opens an embedded Web MusicKit JS sign-in flow (WKWebView on macOS/iOS,
+  /// WebView2 on Windows, WebKitGTK on Linux, direct MusicKit JS on Web) to
+  /// obtain a web `Media-User-Token` (`musicUserToken`).
+  Future<String?> authorizeViaWeb({
+    required String developerToken,
+    String? appName,
+    String? appBuild,
+  }) async =>
+      null;
+
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) async {
     throw UnimplementedError('requestAuthorizationStatus() has not been implemented.');
   }

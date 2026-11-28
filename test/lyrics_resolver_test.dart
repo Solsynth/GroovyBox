@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/catalog.dart';
@@ -8,7 +9,11 @@ import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/lyrics_resolver.dart';
 import 'package:groovy_box/library/lyrics_store.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/netease_lyrics.dart';
+import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/pulsar/client.dart';
+import 'package:groovy_box/pulsar/fleet_lyrics.dart';
 
 /// A library whose answer the test controls, and which counts its calls.
 class _Library extends LibrarySource {
@@ -349,5 +354,53 @@ void main() {
       reason: 'the song and its words outlive the server that served them',
     );
     expect(await catalog.orphanCount(), 1);
+  });
+
+  group('source-aware lyrics priority', () {
+    final netease = NeteaseLyrics();
+    final lrclib = Lrclib(baseUrl: 'https://fleet.example/pulsar/lyrics/lrclib');
+    final fleet = FleetLyricsSource(
+      client: PulsarClient(dio: Dio(), baseUrl: 'https://fleet.example'),
+      trackKeyFor: (_) => 'k',
+    );
+    final base = <LyricsQuerySource>[netease, lrclib, fleet];
+
+    test('Apple Music prefers Pulsar before LRCLIB and NetEase', () {
+      final ordered = orderLyricsQuerySources(
+        base,
+        playingKind: LibraryKind.appleMusic,
+      );
+      expect(ordered, [fleet, lrclib, netease]);
+    });
+
+    test('NetEase prefers NetEase before Pulsar and LRCLIB', () {
+      final ordered = orderLyricsQuerySources(
+        base,
+        playingKind: LibraryKind.netease,
+      );
+      expect(ordered, [netease, fleet, lrclib]);
+    });
+
+    test('other sources prefer Pulsar before NetEase and LRCLIB', () {
+      final ordered = orderLyricsQuerySources(
+        base,
+        playingKind: LibraryKind.subsonic,
+      );
+      expect(ordered, [fleet, netease, lrclib]);
+    });
+
+    test('LyricsRequest preserves catalogId on stub for Apple Music tracks', () {
+      const song = LibrarySong(
+        sourceId: 'apple-1',
+        id: 'i.1',
+        title: 'Daytona Sand',
+        artist: 'Orville Peck',
+        duration: Duration(seconds: 195),
+        catalogId: '1607593874',
+      );
+      final req = LyricsRequest.of(song);
+      expect(req.catalogId, '1607593874');
+      expect(req.stub.catalogId, '1607593874');
+    });
   });
 }

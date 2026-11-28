@@ -1,31 +1,40 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// An artist as a card: the source's art when it has one, a person-shaped
-/// fallback when it does not, and the name under it.
+/// An artist as a card: the source's art when it has one, Apple Music /
+/// Pulsar fallback portrait when it does not, a person-shaped fallback while
+/// loading or unavailable, and the name under it.
 ///
 /// The grid card the album half uses, at the same size: three halves of one
 /// collection should not read as three designs.
-class ArtistCard extends StatefulWidget {
+class ArtistCard extends ConsumerStatefulWidget {
   final LibraryArtist artist;
   final VoidCallback onTap;
 
   const ArtistCard({super.key, required this.artist, required this.onTap});
 
   @override
-  State<ArtistCard> createState() => _ArtistCardState();
+  ConsumerState<ArtistCard> createState() => _ArtistCardState();
 }
 
-class _ArtistCardState extends State<ArtistCard> {
+class _ArtistCardState extends ConsumerState<ArtistCard> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasOwnArt =
+        widget.artist.artId != null && widget.artist.artId!.isNotEmpty;
+    final fallbackUrl = hasOwnArt
+        ? null
+        : ref.watch(artistFallbackArtworkProvider(widget.artist.name)).value;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -75,15 +84,24 @@ class _ArtistCardState extends State<ArtistCard> {
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
-                            LibraryArtwork(
-                              // A borrowed cover is resolved through the
-                              // library that minted its handle; the artist's
-                              // own source may never have seen the picture.
-                              sourceId: widget.artist.coverSourceId,
-                              artId: widget.artist.artId,
-                              radius: 0,
-                              fallbackIcon: Symbols.person_rounded,
-                            ),
+                            if (hasOwnArt)
+                              LibraryArtwork(
+                                // A borrowed cover is resolved through the
+                                // library that minted its handle; the artist's
+                                // own source may never have seen the picture.
+                                sourceId: widget.artist.coverSourceId,
+                                artId: widget.artist.artId,
+                                radius: 0,
+                                fallbackIcon: Symbols.person_rounded,
+                              )
+                            else if (fallbackUrl != null &&
+                                fallbackUrl.isNotEmpty)
+                              CachedNetworkImage(
+                                url: fallbackUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) =>
+                                    const SizedBox.shrink(),
+                              ),
                           ],
                         ),
                       ),

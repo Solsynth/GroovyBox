@@ -18,13 +18,15 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/lyrics_picker.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
-import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_versions.dart';
 import 'package:groovy_box/widgets/transport.dart';
+import 'package:groovy_box/widgets/volume_button.dart';
+import 'package:groovy_box/widgets/volume_hud.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:marqueer/marqueer.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -212,8 +214,9 @@ const EdgeInsets _kPanePadding = EdgeInsets.fromLTRB(
 
 /// Full-window player: large cover, scrubber and transport.
 ///
-/// The window's volume lives in Settings, not here: it is set once and rarely
-/// touched, and the column under the cover belongs to the track.
+/// The volume is a control of this page, not a Settings row: it sits beside
+/// the transport, opens a slider on hover or tap, and the arrow keys move it
+/// with a pill saying what the level became.
 ///
 /// This is the only place seeking happens from the page stack; the dock shows
 /// position but leaves dragging to a control with room for it.
@@ -423,6 +426,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return Padding(padding: _kPanePadding, child: pane);
   }
 
+  /// One arrow press's worth of level, and the pill that says what it became.
   void _nudgeVolume(double volume, double delta) {
     final next = (volume + delta).clamp(0.0, 100.0);
     ref.read(playbackProvider.notifier).setVolume(next);
@@ -430,6 +434,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _volumeSaveTimer = Timer(const Duration(milliseconds: 400), () {
       if (mounted) saveVolume(ref, next);
     });
+    // The receipt for a change that had no control under the user's hand.
+    ref.read(volumeHudProvider.notifier).show(next);
   }
 
   /// Seeks by [by], kept inside the track by the transport's own length.
@@ -700,6 +706,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              const VolumeButton(),
                               // Only while the words are up: the way to replace
                               // them belongs beside the view that is showing
                               // them, not in a menu the user has to find. A
@@ -765,6 +772,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  // The level beside the view toggles: the
+                                  // compact row has no corner room where the
+                                  // wide layout keeps it.
+                                  const VolumeButton(),
                                   // Same control, in the compact row: it is
                                   // the words that offer to replace
                                   // themselves, so it appears only while they
@@ -1625,9 +1636,18 @@ class _DockBar extends StatelessWidget {
             // move while they re-render once a second.
             SizedBox(height: metrics.seek, child: scrubber),
             const SizedBox(height: SolSpace.xs),
-            SizedBox(
-              height: _transportHeight(compact: true),
-              child: const Transport(compact: true),
+            // The level beside the capsule's own controls: the bar is the
+            // page's floor while the words are up, so it carries the volume
+            // too.
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: _transportHeight(compact: true),
+                  child: const VolumeButton(compact: true),
+                ),
+                const Transport(compact: true),
+              ],
             ),
           ],
         ),

@@ -75,6 +75,18 @@ public class MusicKitPlugin: NSObject, FlutterPlugin {
     case .duration:
       result(0.0)
 
+    case .authorizeViaWeb:
+      let arguments = call.arguments as? JSONObject ?? [:]
+      let developerToken = arguments["developerToken"] as? String ?? ""
+      let appName = arguments["appName"] as? String ?? "GroovyBox"
+      let appBuild = arguments["appBuild"] as? String ?? "1.0.0"
+      authorizeViaWeb(
+        developerToken: developerToken,
+        appName: appName,
+        appBuild: appBuild,
+        result: result
+      )
+
     case .authorizationStatus:
       authorizationStatus(result)
         

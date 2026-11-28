@@ -30,6 +30,7 @@ import 'plugins/plugin_schema.dart';
 import '../library_sync/queue.dart';
 import 'store.dart';
 import 'track_identity.dart';
+import '../pulsar/fleet_lyrics.dart';
 import '../pulsar/lyrics_providers.dart';
 import '../pulsar/providers.dart';
 import '../solarpass/providers.dart';
@@ -970,8 +971,56 @@ List<LyricsQuerySource> lyricsQuerySources(Ref ref) {
   ];
 }
 
+/// Reorders [base] query sources according to the currently playing library:
+///
+/// - **Apple Music**: after Apple Music's own TTML lyrics, prefer **Pulsar**
+///   first, then LRCLIB, then NetEase.
+/// - **NetEase**: after NetEase's own track lyrics, prefer **NetEase** (the
+///   playing account first), then Pulsar, then LRCLIB.
+/// - **All other sources** (Subsonic, Jellyfin, Local, YouTube Music, plugins):
+///   after the playing source's own lyrics, prefer **Pulsar** (when signed in),
+///   then NetEase, then LRCLIB.
+List<LyricsQuerySource> orderLyricsQuerySources(
+  List<LyricsQuerySource> base, {
+  LibraryKind? playingKind,
+  String? playingSourceId,
+}) {
+  final fleet = <LyricsQuerySource>[];
+  final netease = <LyricsQuerySource>[];
+  final lrclib = <LyricsQuerySource>[];
+  final other = <LyricsQuerySource>[];
+
+  for (final source in base) {
+    if (source is FleetLyricsSource) {
+      fleet.add(source);
+    } else if (source is NeteaseSource || source is NeteaseLyrics) {
+      netease.add(source);
+    } else if (source is Lrclib) {
+      lrclib.add(source);
+    } else {
+      other.add(source);
+    }
+  }
+
+  // If playing from a specific connected NetEase account, put that account
+  // ahead of any other NetEase query source.
+  if (playingSourceId != null && netease.length > 1) {
+    netease.sort((a, b) {
+      final aMatch = a is NeteaseSource && a.id == playingSourceId ? 0 : 1;
+      final bMatch = b is NeteaseSource && b.id == playingSourceId ? 0 : 1;
+      return aMatch.compareTo(bMatch);
+    });
+  }
+
+  return switch (playingKind) {
+    LibraryKind.appleMusic => [...fleet, ...lrclib, ...netease, ...other],
+    LibraryKind.netease => [...netease, ...fleet, ...lrclib, ...other],
+    _ => [...fleet, ...netease, ...lrclib, ...other],
+  };
+}
+
 /// Resolves lyrics: stored answer first, then the library, then the query
-/// sources.
+/// sources ordered for the playing library.
 @Riverpod(keepAlive: true)
 Future<LyricsResolver> lyricsResolver(Ref ref) async => LyricsResolver(
   catalog: ref.watch(libraryCatalogProvider),
@@ -979,6 +1028,14 @@ Future<LyricsResolver> lyricsResolver(Ref ref) async => LyricsResolver(
   // Called per lookup, so a service connected mid-session joins the chain
   // without the long-lived resolver being rebuilt.
   queries: () => ref.read(lyricsQuerySourcesProvider),
+  queriesFor: (song) {
+    final playing = ref.read(librarySourceByIdProvider)[song.sourceId];
+    return orderLyricsQuerySources(
+      ref.read(lyricsQuerySourcesProvider),
+      playingKind: playing?.config.kind,
+      playingSourceId: playing?.id,
+    );
+  },
   // Read per lookup, not watched: picking a model, or signing in, changes
   // which engine the next translation uses without rebuilding the resolver.
   enricherFor: () async => LyricsEnricher(

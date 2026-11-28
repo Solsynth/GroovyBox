@@ -78,6 +78,22 @@ class MusicKit {
   Future<String?> fetchLyrics(String songId, {String? storefront}) =>
       _platform.fetchLyrics(songId, storefront: storefront);
 
+  /// Opens the Web MusicKit JS sign-in flow on any platform (including macOS
+  /// and iOS via `WKWebView`) and returns the web `Media-User-Token`.
+  Future<String?> authorizeViaWeb({
+    String? developerToken,
+    String? appName,
+    String? appBuild,
+  }) =>
+      _platform.authorizeViaWeb(
+        developerToken:
+            (developerToken != null && developerToken.isNotEmpty)
+                ? developerToken
+                : kAppleMusicDeveloperToken,
+        appName: appName,
+        appBuild: appBuild,
+      );
+
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) =>
       _platform.requestAuthorizationStatus(startScreenMessage: startScreenMessage);
 

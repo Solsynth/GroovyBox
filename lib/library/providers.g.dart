@@ -658,7 +658,7 @@ final class LibraryAggregatorProvider
   }
 }
 
-String _$libraryAggregatorHash() => r'f1ea87b7710d29925baf59385b113e91f5cf83fc';
+String _$libraryAggregatorHash() => r'eee9f2ea764a150151b99989a0532e49ad189996';
 
 /// Recently added albums, merged across every library.
 ///

@@ -6,6 +6,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/services.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
@@ -389,6 +390,13 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         : 'setupConnect'.tr(),
                   ),
           ),
+        if (adapter is AppleMusicAdapter) ...[
+          const SizedBox(height: SolSpace.sm),
+          OutlinedButton(
+            onPressed: _busy ? null : _connectAppleViaWeb,
+            child: const Text('Sign in via Web (MusicKit JS)'),
+          ),
+        ],
         if (adapter.needsCredentials || adapter is OptionalCookieAdapter) ...[
           const SizedBox(height: SolSpace.sm),
           TextButton(
@@ -572,6 +580,27 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     messenger?.showSnackBar(
       SnackBar(content: Text('setupConnected'.tr(args: [config.displayName]))),
     );
+  }
+
+  Future<void> _connectAppleViaWeb() async {
+    final appleAdapter = adapter;
+    if (appleAdapter is! AppleMusicAdapter) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      final config = await appleAdapter.connectViaWebJs();
+      if (!mounted) return;
+      await _finish(config);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = describeServerError(error);
+        _busy = false;
+      });
+    }
   }
 
   /// Runs the adapter's connect flow, or returns null when the form is

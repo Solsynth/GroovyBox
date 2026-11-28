@@ -97,8 +97,9 @@ class AppleMusicAdapter implements LibraryAdapter {
     return config;
   }
 
-  /// Signs in explicitly using the Web MusicKit JS SDK (useful for obtaining a
-  /// web `Media-User-Token` to enable Apple Music TTML lyrics retrieval).
+  /// Signs in explicitly using the Web MusicKit JS SDK (works on macOS/iOS via
+  /// `WKWebView` as well as Web/Windows/Linux, obtaining a web
+  /// `Media-User-Token` for testing and Apple Music TTML lyrics retrieval).
   Future<SourceConfig> connectViaWebJs({
     String? developerToken,
     String? mediaUserToken,
@@ -106,35 +107,14 @@ class AppleMusicAdapter implements LibraryAdapter {
     final devToken = (developerToken != null && developerToken.isNotEmpty)
         ? developerToken
         : await _resolveCloudDeveloperToken();
-    await _musicKit.configure(
-      developerToken: devToken,
-      musicUserToken: mediaUserToken,
-    );
+    if (devToken.isEmpty) throw _noDeveloperToken;
+
     var userToken = mediaUserToken ?? '';
     if (userToken.isEmpty) {
-      final authorized = await _musicKit.requestAuthorization();
-      if (!authorized) throw _denied;
-      var resolvedDev = await _musicKit.developerToken();
-      if (resolvedDev.isEmpty) resolvedDev = devToken;
-      if (resolvedDev.isEmpty) throw _noDeveloperToken;
-      userToken = await _musicKit.userToken(resolvedDev);
+      userToken = await _musicKit.authorizeViaWeb(developerToken: devToken) ?? '';
       if (userToken.isEmpty) throw _denied;
-      final config = SourceConfig(
-        id: newSourceId(LibraryKind.appleMusic),
-        kind: LibraryKind.appleMusic,
-        baseUrl: _apiRoot,
-        displayName: 'Apple Music',
-        auth: {
-          'developerToken': resolvedDev,
-          'userToken': userToken,
-          'mediaUserToken': userToken,
-          'authMode': 'web_js',
-        },
-      );
-      await AppleMusicSource(config, musicKit: _musicKit).verify();
-      return config;
     }
-    if (devToken.isEmpty) throw _noDeveloperToken;
+
     final config = SourceConfig(
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
@@ -468,16 +448,76 @@ class AppleMusicSource extends LibrarySource
 
   @override
   Future<List<LibraryArtist>> artists() async {
-    final items = await _data('/v1/me/library/artists', query: {'limit': 100});
+    final items = await _data(
+      '/v1/me/library/artists',
+      query: {'limit': 100, 'include': 'catalog'},
+    );
+
+    // Library artists carry no artwork of their own; `include=catalog` embeds
+    // the matching store artist (with its portrait) or its catalog id so we
+    // can batch-fetch `/v1/catalog/{storefront}/artists?ids=...` in chunks of
+    // 25.
+    final artByLibraryId = <String, String>{};
+    final missingCatalogIds = <String, String>{}; // libraryId -> catalogId
+    for (final item in items) {
+      final libId = '${item['id']}';
+      final catalog = _firstRelated(item, 'catalog');
+      if (catalog == null) continue;
+      final template = _artTemplate(_attributes(catalog));
+      if (template != null) {
+        artByLibraryId[libId] = template;
+      } else {
+        final catId = catalog['id']?.toString();
+        if (catId != null && _isCatalogId(catId)) {
+          missingCatalogIds[libId] = catId;
+        }
+      }
+    }
+
+    if (missingCatalogIds.isNotEmpty) {
+      try {
+        final sf = await _storefront();
+        final uniqueIds = missingCatalogIds.values.toSet().toList();
+        final catalogArt = <String, String>{};
+        for (var i = 0; i < uniqueIds.length; i += 25) {
+          final batch = uniqueIds.sublist(i, min(i + 25, uniqueIds.length));
+          final batchItems = await _data(
+            '/v1/catalog/$sf/artists',
+            query: {'ids': batch.join(',')},
+          );
+          for (final artist in batchItems) {
+            final catId = artist['id']?.toString();
+            final template = _artTemplate(_attributes(artist));
+            if (catId != null && template != null) {
+              catalogArt[catId] = template;
+            }
+          }
+        }
+        for (final entry in missingCatalogIds.entries) {
+          final template = catalogArt[entry.value];
+          if (template != null) artByLibraryId[entry.key] = template;
+        }
+      } on LibraryException {
+        // Portrait enrichment is best-effort: a catalog failure must never
+        // blank the account's own artist list.
+      }
+    }
+
     return [
       for (final item in items)
         LibraryArtist(
           sourceId: id,
           id: '${item['id']}',
           name: _attributes(item)['name'] as String? ?? 'Unknown artist',
+          artId: artByLibraryId['${item['id']}'],
         ),
     ];
   }
+
+  /// Exposes the account's cached storefront id (e.g. `'us'`, `'jp'`) so
+  /// catalog metadata enrichment can query the same storefront without a
+  /// second `/v1/me/storefront` call.
+  Future<String> storefront() => _storefront();
 
   /// A store (catalog) id rather than one of the account's library. Apple's
   /// library resources id as dotted local names (`l.1`, `r.1`); the store's
@@ -946,7 +986,8 @@ class AppleMusicSource extends LibrarySource
 
   Future<String?> _catalogIdOf(LibrarySong song) async {
     final known = song.catalogId;
-    if (known != null) return known;
+    if (known != null && known.isNotEmpty) return known;
+    if (_isCatalogId(song.id)) return song.id;
     if (_partnerIds.containsKey(song.id)) return _partnerIds[song.id];
     try {
       final body = await _get(
@@ -1335,12 +1376,18 @@ class AppleMusicSource extends LibrarySource
 
   /// The first related resource's id, or null: catalog resources link their
   /// album and artist this way.
-  static String? _relationshipId(Map<String, dynamic> json, String kind) {
+  static String? _relationshipId(Map<String, dynamic> json, String kind) =>
+      _firstRelated(json, kind)?['id']?.toString();
+
+  static Map<String, dynamic>? _firstRelated(
+    Map<String, dynamic> json,
+    String kind,
+  ) {
     final relationships = json['relationships'];
     final section = relationships is Map ? relationships[kind] : null;
     final data = section is Map ? section['data'] : null;
     if (data is List && data.isNotEmpty && data.first is Map) {
-      return '${(data.first as Map)['id']}';
+      return Map<String, dynamic>.from(data.first as Map);
     }
     return null;
   }

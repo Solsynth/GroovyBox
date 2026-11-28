@@ -15,7 +15,6 @@ import 'package:groovy_box/library/lyrics_translator.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
-import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/solarpass/solarpass_section.dart';
@@ -49,10 +48,9 @@ const _listCardPadding = EdgeInsets.symmetric(vertical: SolSpace.sm);
 /// used: a card already says "these rows belong together", and a hairline
 /// between two of them would just be a third edge.
 ///
-/// Each card is its own [ConsumerWidget] and watches only what it draws. The
-/// page itself watches one boolean for the dock inset; dragging the volume
-/// slider, or a library reporting a fresh track count, rebuilds that card and
-/// nothing else.
+/// Each card is its own [ConsumerWidget] and watches only what it draws, so
+/// a library reporting a fresh track count rebuilds that card and nothing
+/// else.
 @RoutePage()
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -212,7 +210,10 @@ class _DashboardSection extends StatelessWidget {
   }
 }
 
-/// Volume, smart shuffle, infinite playback and the preferred library.
+/// Smart shuffle, infinite playback and the preferred library.
+///
+/// Volume is not here any more: it belongs beside the transport that it
+/// changes, in the player page and the dock.
 class _PlaybackSection extends ConsumerWidget {
   const _PlaybackSection();
 
@@ -226,8 +227,6 @@ class _PlaybackSection extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _VolumeControl(),
-              const SizedBox(height: SolSpace.lg),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Symbols.shuffle_rounded),
@@ -248,70 +247,6 @@ class _PlaybackSection extends ConsumerWidget {
               ),
               const _PreferredSourceTile(),
             ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The one volume handle in the app.
-///
-/// Its own consumer: the slider follows a nudge from the player's arrow keys
-/// live, and a drag must repaint this row rather than the whole page.
-class _VolumeControl extends ConsumerWidget {
-  const _VolumeControl();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final volume = ref.watch(playbackProvider.select((state) => state.volume));
-    // MusicKit has no volume API: while a platform-played track is on, the
-    // slider would move without changing anything, so it says whose the level
-    // is instead of lying.
-    final volumeIsSystem = ref.watch(
-      playbackProvider.select((state) => state.volumeIsSystemControlled),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'settingsVolumeLabel'.tr(),
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: SolSpace.md),
-        Row(
-          children: [
-            Icon(
-              volume <= 0 ? Symbols.volume_off_rounded : Symbols.volume_up_rounded,
-              size: 20,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            Expanded(
-              child: Slider(
-                value: volume.clamp(0, 100),
-                max: 100,
-                onChanged: volumeIsSystem
-                    ? null
-                    : (value) =>
-                          ref.read(playbackProvider.notifier).setVolume(value),
-                onChangeEnd: volumeIsSystem
-                    ? null
-                    : (value) => saveVolume(ref, value),
-              ),
-            ),
-          ],
-        ),
-        Text(
-          volumeIsSystem
-              ? 'settingsVolumeSystemHint'.tr()
-              : 'settingsVolumeHint'.tr(),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            height: 1.5,
           ),
         ),
       ],

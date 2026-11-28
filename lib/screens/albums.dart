@@ -1,12 +1,14 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
@@ -23,7 +25,7 @@ import 'package:material_ui/material_ui.dart';
 /// The cover lifts on hover instead of drawing a border: on a grid of
 /// artwork, a hairline around every tile is noise, and motion is the cheapest
 /// way to say "this is a target".
-class AlbumCard extends StatefulWidget {
+class AlbumCard extends ConsumerStatefulWidget {
   final LibraryAlbum album;
   final VoidCallback onTap;
 
@@ -38,15 +40,27 @@ class AlbumCard extends StatefulWidget {
   const AlbumCard({super.key, required this.album, required this.onTap});
 
   @override
-  State<AlbumCard> createState() => _AlbumCardState();
+  ConsumerState<AlbumCard> createState() => _AlbumCardState();
 }
 
-class _AlbumCardState extends State<AlbumCard> {
+class _AlbumCardState extends ConsumerState<AlbumCard> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasOwnArt =
+        widget.album.artId != null && widget.album.artId!.isNotEmpty;
+    final fallbackUrl = hasOwnArt
+        ? null
+        : ref
+              .watch(
+                albumFallbackArtworkProvider(
+                  title: widget.album.name,
+                  artist: widget.album.artist,
+                ),
+              )
+              .value;
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -80,13 +94,47 @@ class _AlbumCardState extends State<AlbumCard> {
                               ]
                             : null,
                       ),
-                      child: LibraryArtwork(
-                        sourceId: widget.album.sourceId,
-                        artId: widget.album.artId,
-                        pixelSize: AlbumCard.coverPixels,
-                        radius: SolRadius.md,
-                        fallbackIcon: Symbols.album,
-                      ),
+                      child:
+                          (!hasOwnArt &&
+                              fallbackUrl != null &&
+                              fallbackUrl.isNotEmpty)
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(SolRadius.md),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  ColoredBox(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    child: Center(
+                                      child: Icon(
+                                        Symbols.album,
+                                        size: 48,
+                                        color: theme
+                                            .colorScheme
+                                            .onSurfaceVariant
+                                            .withValues(alpha: 0.7),
+                                      ),
+                                    ),
+                                  ),
+                                  CachedNetworkImage(
+                                    url: fallbackUrl,
+                                    pixelSize: AlbumCard.coverPixels,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        const SizedBox.shrink(),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : LibraryArtwork(
+                              sourceId: widget.album.sourceId,
+                              artId: widget.album.artId,
+                              pixelSize: AlbumCard.coverPixels,
+                              radius: SolRadius.md,
+                              fallbackIcon: Symbols.album,
+                            ),
                     ),
                   ),
                 ),
@@ -164,6 +212,11 @@ class AlbumDetailScreen extends ConsumerWidget {
     final firstSong = tracks.value?.firstOrNull;
     final artist = firstSong?.artist ?? info?.artist;
     final title = info?.name ?? albumName ?? firstSong?.album;
+    final source = ref.watch(librarySourceByIdProvider)[sourceId];
+    final catalogId =
+        source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(albumId)
+        ? albumId
+        : null;
     final metadata = title == null
         ? const AsyncValue<PulsarEntityMetadata?>.data(null)
         : ref.watch(
@@ -171,6 +224,7 @@ class AlbumDetailScreen extends ConsumerWidget {
               title: title,
               artist: artist,
               language: Localizations.localeOf(context).languageCode,
+              catalogId: catalogId,
             ),
           );
     final profile = metadata.value;

@@ -168,6 +168,10 @@ class LyricsRequest {
   final Duration duration;
   final String? album;
 
+  /// Optional store/catalog id (e.g. Apple Music catalog song id), preserved
+  /// on [stub] so catalog-backed sources can fetch lyrics directly.
+  final String? catalogId;
+
   const LyricsRequest({
     required this.sourceId,
     required this.id,
@@ -175,6 +179,7 @@ class LyricsRequest {
     this.artist,
     this.duration = Duration.zero,
     this.album,
+    this.catalogId,
   });
 
   factory LyricsRequest.of(LibrarySong song) => LyricsRequest(
@@ -184,12 +189,18 @@ class LyricsRequest {
     artist: song.artist,
     duration: song.duration,
     album: song.album,
+    catalogId: song.catalogId,
   );
 
   /// The fields a server search needs; duration and album are irrelevant.
-  LibrarySong get stub =>
-      LibrarySong(sourceId: sourceId, id: id, title: title, artist: artist,
-        duration: Duration.zero);
+  LibrarySong get stub => LibrarySong(
+    sourceId: sourceId,
+    id: id,
+    title: title,
+    artist: artist,
+    duration: Duration.zero,
+    catalogId: catalogId,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -199,11 +210,12 @@ class LyricsRequest {
       other.artist == artist &&
       other.title == title &&
       other.duration == duration &&
-      other.album == album;
+      other.album == album &&
+      other.catalogId == catalogId;
 
   @override
   int get hashCode =>
-      Object.hash(sourceId, id, artist, title, duration, album);
+      Object.hash(sourceId, id, artist, title, duration, album, catalogId);
 }
 
 /// Index of the line playing at [position], or -1 before the first one.

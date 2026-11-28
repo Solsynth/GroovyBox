@@ -117,7 +117,7 @@ final class PulsarSessionProvider
   }
 }
 
-String _$pulsarSessionHash() => r'0f47f92904600208e14dfb12761846b9ae929966';
+String _$pulsarSessionHash() => r'cc50096e90e68d90cfb6fd212a14319570d5cceb';
 
 /// The account's playlists, as Pulsar holds them. Empty without a session:
 /// a signed-out window has no cloud playlists and that is not an error.
@@ -1325,22 +1325,86 @@ final class PulsarArtistMetadataFamily extends $Family
   String toString() => r'pulsarArtistMetadataProvider';
 }
 
-/// The fleet's record for one artist, as the artist page reads it.
+/// Apple Music Catalog metadata client, wired with the best available
+/// Developer Token (connected Apple Music source, compile-time token, Pulsar
+/// cloud-minted token, or native MusicKit) and falling back to the public
+/// iTunes Search API when unauthenticated.
+
+@ProviderFor(appleCatalogMetadata)
+final appleCatalogMetadataProvider = AppleCatalogMetadataProvider._();
+
+/// Apple Music Catalog metadata client, wired with the best available
+/// Developer Token (connected Apple Music source, compile-time token, Pulsar
+/// cloud-minted token, or native MusicKit) and falling back to the public
+/// iTunes Search API when unauthenticated.
+
+final class AppleCatalogMetadataProvider
+    extends
+        $FunctionalProvider<
+          AppleCatalogMetadataClient,
+          AppleCatalogMetadataClient,
+          AppleCatalogMetadataClient
+        >
+    with $Provider<AppleCatalogMetadataClient> {
+  /// Apple Music Catalog metadata client, wired with the best available
+  /// Developer Token (connected Apple Music source, compile-time token, Pulsar
+  /// cloud-minted token, or native MusicKit) and falling back to the public
+  /// iTunes Search API when unauthenticated.
+  AppleCatalogMetadataProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'appleCatalogMetadataProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$appleCatalogMetadataHash();
+
+  @$internal
+  @override
+  $ProviderElement<AppleCatalogMetadataClient> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  AppleCatalogMetadataClient create(Ref ref) {
+    return appleCatalogMetadata(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(AppleCatalogMetadataClient value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<AppleCatalogMetadataClient>(value),
+    );
+  }
+}
+
+String _$appleCatalogMetadataHash() =>
+    r'96f350fa049e96e52c5756a2f3264569185dcfa2';
+
+/// The resolved record for one artist, as the artist page and library cards
+/// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+/// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+/// lifespan, Wikipedia links) as fallback and enrichment.
 ///
-/// Signed out is not a failure: the endpoint is public, and the section
-/// simply shows what the request answered. Any failure — the fleet being
-/// down, a name MusicBrainz does not know — answers null so the page keeps
-/// the device's own libraries and never turns into an error screen.
+/// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+/// previewing when signed in.
 
 @ProviderFor(pulsarArtistProfile)
 final pulsarArtistProfileProvider = PulsarArtistProfileFamily._();
 
-/// The fleet's record for one artist, as the artist page reads it.
+/// The resolved record for one artist, as the artist page and library cards
+/// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+/// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+/// lifespan, Wikipedia links) as fallback and enrichment.
 ///
-/// Signed out is not a failure: the endpoint is public, and the section
-/// simply shows what the request answered. Any failure — the fleet being
-/// down, a name MusicBrainz does not know — answers null so the page keeps
-/// the device's own libraries and never turns into an error screen.
+/// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+/// previewing when signed in.
 
 final class PulsarArtistProfileProvider
     extends
@@ -1352,15 +1416,16 @@ final class PulsarArtistProfileProvider
     with
         $FutureModifier<PulsarEntityMetadata?>,
         $FutureProvider<PulsarEntityMetadata?> {
-  /// The fleet's record for one artist, as the artist page reads it.
+  /// The resolved record for one artist, as the artist page and library cards
+  /// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+  /// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+  /// lifespan, Wikipedia links) as fallback and enrichment.
   ///
-  /// Signed out is not a failure: the endpoint is public, and the section
-  /// simply shows what the request answered. Any failure — the fleet being
-  /// down, a name MusicBrainz does not know — answers null so the page keeps
-  /// the device's own libraries and never turns into an error screen.
+  /// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+  /// previewing when signed in.
   PulsarArtistProfileProvider._({
     required PulsarArtistProfileFamily super.from,
-    required (String, {String? language}) super.argument,
+    required (String, {String? language, String? catalogId}) super.argument,
   }) : super(
          retry: null,
          name: r'pulsarArtistProfileProvider',
@@ -1387,8 +1452,14 @@ final class PulsarArtistProfileProvider
 
   @override
   FutureOr<PulsarEntityMetadata?> create(Ref ref) {
-    final argument = this.argument as (String, {String? language});
-    return pulsarArtistProfile(ref, argument.$1, language: argument.language);
+    final argument =
+        this.argument as (String, {String? language, String? catalogId});
+    return pulsarArtistProfile(
+      ref,
+      argument.$1,
+      language: argument.language,
+      catalogId: argument.catalogId,
+    );
   }
 
   @override
@@ -1403,20 +1474,21 @@ final class PulsarArtistProfileProvider
 }
 
 String _$pulsarArtistProfileHash() =>
-    r'3005adb64960e6d7c7d4d25b3c0e3290de5a2cad';
+    r'dc9c9d97a460beb4f21797fbd883ffdde8359d02';
 
-/// The fleet's record for one artist, as the artist page reads it.
+/// The resolved record for one artist, as the artist page and library cards
+/// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+/// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+/// lifespan, Wikipedia links) as fallback and enrichment.
 ///
-/// Signed out is not a failure: the endpoint is public, and the section
-/// simply shows what the request answered. Any failure — the fleet being
-/// down, a name MusicBrainz does not know — answers null so the page keeps
-/// the device's own libraries and never turns into an error screen.
+/// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+/// previewing when signed in.
 
 final class PulsarArtistProfileFamily extends $Family
     with
         $FunctionalFamilyOverride<
           FutureOr<PulsarEntityMetadata?>,
-          (String, {String? language})
+          (String, {String? language, String? catalogId})
         > {
   PulsarArtistProfileFamily._()
     : super(
@@ -1427,31 +1499,37 @@ final class PulsarArtistProfileFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// The fleet's record for one artist, as the artist page reads it.
+  /// The resolved record for one artist, as the artist page and library cards
+  /// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+  /// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+  /// lifespan, Wikipedia links) as fallback and enrichment.
   ///
-  /// Signed out is not a failure: the endpoint is public, and the section
-  /// simply shows what the request answered. Any failure — the fleet being
-  /// down, a name MusicBrainz does not know — answers null so the page keeps
-  /// the device's own libraries and never turns into an error screen.
+  /// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+  /// previewing when signed in.
 
-  PulsarArtistProfileProvider call(String name, {String? language}) =>
-      PulsarArtistProfileProvider._(
-        argument: (name, language: language),
-        from: this,
-      );
+  PulsarArtistProfileProvider call(
+    String name, {
+    String? language,
+    String? catalogId,
+  }) => PulsarArtistProfileProvider._(
+    argument: (name, language: language, catalogId: catalogId),
+    from: this,
+  );
 
   @override
   String toString() => r'pulsarArtistProfileProvider';
 }
 
-/// The fleet's record for one album, asked by title and artist — the pair
-/// every connected library spells.
+/// The resolved record for one album, asked by title and artist: Apple Music
+/// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+/// enrichment.
 
 @ProviderFor(pulsarAlbumProfile)
 final pulsarAlbumProfileProvider = PulsarAlbumProfileFamily._();
 
-/// The fleet's record for one album, asked by title and artist — the pair
-/// every connected library spells.
+/// The resolved record for one album, asked by title and artist: Apple Music
+/// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+/// enrichment.
 
 final class PulsarAlbumProfileProvider
     extends
@@ -1463,11 +1541,18 @@ final class PulsarAlbumProfileProvider
     with
         $FutureModifier<PulsarEntityMetadata?>,
         $FutureProvider<PulsarEntityMetadata?> {
-  /// The fleet's record for one album, asked by title and artist — the pair
-  /// every connected library spells.
+  /// The resolved record for one album, asked by title and artist: Apple Music
+  /// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+  /// enrichment.
   PulsarAlbumProfileProvider._({
     required PulsarAlbumProfileFamily super.from,
-    required ({String title, String? artist, String? language}) super.argument,
+    required ({
+      String title,
+      String? artist,
+      String? language,
+      String? catalogId,
+    })
+    super.argument,
   }) : super(
          retry: null,
          name: r'pulsarAlbumProfileProvider',
@@ -1495,12 +1580,19 @@ final class PulsarAlbumProfileProvider
   @override
   FutureOr<PulsarEntityMetadata?> create(Ref ref) {
     final argument =
-        this.argument as ({String title, String? artist, String? language});
+        this.argument
+            as ({
+              String title,
+              String? artist,
+              String? language,
+              String? catalogId,
+            });
     return pulsarAlbumProfile(
       ref,
       title: argument.title,
       artist: argument.artist,
       language: argument.language,
+      catalogId: argument.catalogId,
     );
   }
 
@@ -1516,16 +1608,17 @@ final class PulsarAlbumProfileProvider
 }
 
 String _$pulsarAlbumProfileHash() =>
-    r'bd7c9681956d43cca86ccc070aee7e43d5460689';
+    r'c84dcdb32cc9ac18462ecfc368ad055199602dc1';
 
-/// The fleet's record for one album, asked by title and artist — the pair
-/// every connected library spells.
+/// The resolved record for one album, asked by title and artist: Apple Music
+/// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+/// enrichment.
 
 final class PulsarAlbumProfileFamily extends $Family
     with
         $FunctionalFamilyOverride<
           FutureOr<PulsarEntityMetadata?>,
-          ({String title, String? artist, String? language})
+          ({String title, String? artist, String? language, String? catalogId})
         > {
   PulsarAlbumProfileFamily._()
     : super(
@@ -1536,18 +1629,204 @@ final class PulsarAlbumProfileFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// The fleet's record for one album, asked by title and artist — the pair
-  /// every connected library spells.
+  /// The resolved record for one album, asked by title and artist: Apple Music
+  /// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+  /// enrichment.
 
   PulsarAlbumProfileProvider call({
     required String title,
     String? artist,
     String? language,
+    String? catalogId,
   }) => PulsarAlbumProfileProvider._(
-    argument: (title: title, artist: artist, language: language),
+    argument: (
+      title: title,
+      artist: artist,
+      language: language,
+      catalogId: catalogId,
+    ),
     from: this,
   );
 
   @override
   String toString() => r'pulsarAlbumProfileProvider';
+}
+
+/// Fallback portrait URL for a library artist card that has no `artId` from
+/// its own source (Apple Music -> Pulsar/MusicBrainz).
+
+@ProviderFor(artistFallbackArtwork)
+final artistFallbackArtworkProvider = ArtistFallbackArtworkFamily._();
+
+/// Fallback portrait URL for a library artist card that has no `artId` from
+/// its own source (Apple Music -> Pulsar/MusicBrainz).
+
+final class ArtistFallbackArtworkProvider
+    extends $FunctionalProvider<AsyncValue<String?>, String?, FutureOr<String?>>
+    with $FutureModifier<String?>, $FutureProvider<String?> {
+  /// Fallback portrait URL for a library artist card that has no `artId` from
+  /// its own source (Apple Music -> Pulsar/MusicBrainz).
+  ArtistFallbackArtworkProvider._({
+    required ArtistFallbackArtworkFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'artistFallbackArtworkProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$artistFallbackArtworkHash();
+
+  @override
+  String toString() {
+    return r'artistFallbackArtworkProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<String?> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<String?> create(Ref ref) {
+    final argument = this.argument as String;
+    return artistFallbackArtwork(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ArtistFallbackArtworkProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$artistFallbackArtworkHash() =>
+    r'66797eef028a8760f1ecc2706ad0f06884500afc';
+
+/// Fallback portrait URL for a library artist card that has no `artId` from
+/// its own source (Apple Music -> Pulsar/MusicBrainz).
+
+final class ArtistFallbackArtworkFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<String?>, String> {
+  ArtistFallbackArtworkFamily._()
+    : super(
+        retry: null,
+        name: r'artistFallbackArtworkProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Fallback portrait URL for a library artist card that has no `artId` from
+  /// its own source (Apple Music -> Pulsar/MusicBrainz).
+
+  ArtistFallbackArtworkProvider call(String name) =>
+      ArtistFallbackArtworkProvider._(argument: name, from: this);
+
+  @override
+  String toString() => r'artistFallbackArtworkProvider';
+}
+
+/// Fallback cover URL for a library album card that has no `artId` from its
+/// own source (Apple Music -> Pulsar/MusicBrainz).
+
+@ProviderFor(albumFallbackArtwork)
+final albumFallbackArtworkProvider = AlbumFallbackArtworkFamily._();
+
+/// Fallback cover URL for a library album card that has no `artId` from its
+/// own source (Apple Music -> Pulsar/MusicBrainz).
+
+final class AlbumFallbackArtworkProvider
+    extends $FunctionalProvider<AsyncValue<String?>, String?, FutureOr<String?>>
+    with $FutureModifier<String?>, $FutureProvider<String?> {
+  /// Fallback cover URL for a library album card that has no `artId` from its
+  /// own source (Apple Music -> Pulsar/MusicBrainz).
+  AlbumFallbackArtworkProvider._({
+    required AlbumFallbackArtworkFamily super.from,
+    required ({String title, String? artist}) super.argument,
+  }) : super(
+         retry: null,
+         name: r'albumFallbackArtworkProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$albumFallbackArtworkHash();
+
+  @override
+  String toString() {
+    return r'albumFallbackArtworkProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<String?> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<String?> create(Ref ref) {
+    final argument = this.argument as ({String title, String? artist});
+    return albumFallbackArtwork(
+      ref,
+      title: argument.title,
+      artist: argument.artist,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AlbumFallbackArtworkProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$albumFallbackArtworkHash() =>
+    r'8eb95bc91a8a26b7602f48a1ecca4242572d6b50';
+
+/// Fallback cover URL for a library album card that has no `artId` from its
+/// own source (Apple Music -> Pulsar/MusicBrainz).
+
+final class AlbumFallbackArtworkFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<String?>,
+          ({String title, String? artist})
+        > {
+  AlbumFallbackArtworkFamily._()
+    : super(
+        retry: null,
+        name: r'albumFallbackArtworkProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Fallback cover URL for a library album card that has no `artId` from its
+  /// own source (Apple Music -> Pulsar/MusicBrainz).
+
+  AlbumFallbackArtworkProvider call({required String title, String? artist}) =>
+      AlbumFallbackArtworkProvider._(
+        argument: (title: title, artist: artist),
+        from: this,
+      );
+
+  @override
+  String toString() => r'albumFallbackArtworkProvider';
 }

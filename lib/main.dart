@@ -30,6 +30,7 @@ import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/widgets/activity_indicator.dart';
 import 'package:groovy_box/widgets/artwork_pixels.dart';
+import 'package:groovy_box/widgets/volume_hud.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -395,7 +396,10 @@ class GroovyBoxApp extends ConsumerWidget {
               // Global rather than per page: a favourite write or a sync is
               // the window's work, and the surface that started it may close
               // before the network answers.
-              overlays: const [GlobalActivityIndicator()],
+              // The level pill joins the activity pill: both report window
+              // work over whatever page is on screen, and neither is a tap
+              // target.
+              overlays: const [GlobalActivityIndicator(), GlobalVolumeHud()],
               child: child ?? const SizedBox.shrink(),
             ),
           ),

@@ -12,6 +12,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
 import 'package:groovy_box/widgets/transport.dart';
+import 'package:groovy_box/widgets/volume_button.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -509,6 +510,11 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                           ),
                                         ),
                                       ],
+                                      // The level is one tap away without
+                                      // leaving the page: the dock is the
+                                      // collapsed player, so it carries the
+                                      // same handle the expanded page does.
+                                      const VolumeButton(compact: true),
                                       IconButton(
                                         tooltip: 'playerPrevious'.tr(),
                                         visualDensity: VisualDensity.compact,

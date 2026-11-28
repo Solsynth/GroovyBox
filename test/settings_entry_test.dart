@@ -16,16 +16,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 late _Idle _playback;
 
 class _Idle extends Playback {
-  final volumes = <double>[];
-
   @override
   PlaybackState build() => const PlaybackState();
-
-  @override
-  Future<void> setVolume(double volume) async {
-    volumes.add(volume);
-    state = state.copyWith(volume: volume);
-  }
 }
 
 Future<void> _pumpShell(
@@ -136,30 +128,6 @@ void main() {
       find.text('Sign in with Solarpass under Solink to choose a model.'),
       findsOneWidget,
     );
-  });
-
-  testWidgets('settings drives the transport volume', (tester) async {
-    await _pumpShell(tester, const Size(430, 860));
-    await tester.tap(find.byIcon(Symbols.settings));
-    await tester.pumpAndSettle();
-
-    // The slider is the only volume handle in the app: the player page no
-    // longer carries one, and the arrow keys nudge the same state. The
-    // dashboard card above Appearance pushes it below the first frame, so
-    // scroll to it before looking, as a user does on a phone window.
-    await tester.scrollUntilVisible(
-      find.text('Volume'),
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.pumpAndSettle();
-    final slider = find.byType(Slider);
-    expect(slider, findsOneWidget);
-    expect(find.text('Volume'), findsOneWidget);
-    await tester.drag(slider, const Offset(-200, 0));
-    await tester.pumpAndSettle();
-    expect(_playback.volumes, isNotEmpty);
-    expect(_playback.volumes.last, lessThan(100));
   });
 
   testWidgets('adding a library from settings allows navigating back', (

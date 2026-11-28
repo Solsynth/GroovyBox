@@ -23,6 +23,11 @@ abstract interface class MusicKitClient {
   /// Fetches Apple Music TTML lyrics via the Web MusicKit JS session, if active.
   Future<String?> fetchLyrics(String songId, {String? storefront});
 
+  /// Opens the Web MusicKit JS sign-in flow (WKWebView on macOS/iOS, WebView2
+  /// on Windows, WebKitGTK on Linux, MusicKit JS on Web) and returns the web
+  /// `Media-User-Token`.
+  Future<String?> authorizeViaWeb({required String developerToken});
+
   /// Asks the system for permission and returns whether it was granted.
   Future<bool> requestAuthorization();
 
@@ -161,6 +166,13 @@ class PluginMusicKit implements MusicKitClient {
   @override
   Future<String?> fetchLyrics(String songId, {String? storefront}) =>
       _kit.fetchLyrics(songId, storefront: storefront);
+
+  @override
+  Future<String?> authorizeViaWeb({required String developerToken}) =>
+      _kit.authorizeViaWeb(
+        developerToken: developerToken,
+        appName: 'GroovyBox',
+      );
 
   @override
   Future<bool> requestAuthorization() async {
@@ -362,6 +374,10 @@ class SilentMusicKit implements MusicKitClient {
 
   @override
   Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
+      null;
+
+  @override
+  Future<String?> authorizeViaWeb({required String developerToken}) async =>
       null;
 
   @override

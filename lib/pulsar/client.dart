@@ -559,6 +559,59 @@ class PulsarClient {
     return PulsarEntityMetadata.fromJson(data ?? const {});
   }
 
+  /// Submits enriched artist or album metadata (e.g. from Apple Music) to
+  /// Pulsar's catalog (`POST /pulsar/catalog`, find-or-create on
+  /// `provider` + `provider_key`) so web previews (`/m/:id`) and other devices
+  /// can display its artwork and metadata.
+  Future<CatalogItem> submitCatalogMetadata(
+    OAuthSession session,
+    PulsarEntityMetadata metadata, {
+    String provider = 'apple_music',
+    String? providerKey,
+  }) async {
+    final key = providerKey ?? metadata.urn;
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.post<Map<String, dynamic>>(
+        '$_basePath/catalog',
+        data: {
+          'domain': metadata.domain,
+          'provider': provider,
+          if (key != null && key.isNotEmpty) 'provider_key': key,
+          'title': metadata.title,
+          if (metadata.subtitle != null && metadata.subtitle!.isNotEmpty)
+            'subtitle': metadata.subtitle,
+          if (metadata.caption != null && metadata.caption!.isNotEmpty)
+            'caption': metadata.caption,
+          if (metadata.prose != null && metadata.prose!.isNotEmpty)
+            'description': metadata.prose,
+          if (metadata.artworkUrl != null && metadata.artworkUrl!.isNotEmpty)
+            'artwork_url': metadata.artworkUrl,
+          if (metadata.releaseDate != null && metadata.releaseDate!.isNotEmpty)
+            'release_date': metadata.releaseDate,
+          if (metadata.genres.isNotEmpty) 'genres': metadata.genres,
+          if (metadata.durationSeconds != null)
+            'duration_seconds': metadata.durationSeconds,
+          if (metadata.creators.isNotEmpty)
+            'creators': [
+              for (final credit in metadata.creators)
+                {'name': credit.name, 'role': credit.role},
+            ],
+          if (metadata.externalLinks.isNotEmpty)
+            'external_links': [
+              for (final link in metadata.externalLinks)
+                {
+                  'platform': link.platform,
+                  'label': link.label,
+                  'url': link.url,
+                },
+            ],
+        },
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return CatalogItem.fromJson(data ?? const {});
+  }
+
   // ── Shared lyrics and metadata suggestions ─────────────────────────────
 
   /// The catalog record a track key names, or null when the recording has

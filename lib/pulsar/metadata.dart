@@ -260,6 +260,100 @@ class PulsarEntityMetadata {
   PulsarExternalLink? get wikipedia =>
       PulsarExternalLink.firstOf(externalLinks, const {'wikipedia'});
 
+  /// Combines this record (primary) with [fallback], keeping every non-empty
+  /// field here and letting [fallback] fill whatever is missing.
+  ///
+  /// Used when Apple Music answers with artwork, editorial notes, and
+  /// discography while Pulsar/MusicBrainz carries biographical facts (type,
+  /// origin, lifespan), Wikipedia links, or a catalog id.
+  PulsarEntityMetadata mergeWith(PulsarEntityMetadata fallback) {
+    String? pick(String? primary, String? secondary) =>
+        (primary != null && primary.trim().isNotEmpty) ? primary : secondary;
+
+    final mergedGenres = <String>[];
+    final seenGenres = <String>{};
+    for (final genre in [...genres, ...fallback.genres]) {
+      final key = genre.trim().toLowerCase();
+      if (key.isNotEmpty && seenGenres.add(key)) mergedGenres.add(genre.trim());
+    }
+
+    final mergedLinks = <PulsarExternalLink>[];
+    final seenLinks = <String>{};
+    for (final link in [...externalLinks, ...fallback.externalLinks]) {
+      final key = '${link.platform.toLowerCase()}|${link.url.trim()}';
+      if (link.url.trim().isNotEmpty && seenLinks.add(key)) {
+        mergedLinks.add(link);
+      }
+    }
+
+    final mergedAlbums = <PulsarAlbumSummary>[];
+    final seenAlbums = <String>{};
+    for (final album in [...albums, ...fallback.albums]) {
+      final key = album.title.trim().toLowerCase();
+      if (key.isNotEmpty && seenAlbums.add(key)) mergedAlbums.add(album);
+    }
+
+    final mergedArtist = switch ((artist, fallback.artist)) {
+      (final a?, final b?) => PulsarArtistProfile(
+        mbid: pick(a.mbid, b.mbid),
+        type: pick(a.type, b.type),
+        sortName: pick(a.sortName, b.sortName),
+        disambiguation: pick(a.disambiguation, b.disambiguation),
+        country: pick(a.country, b.country),
+        area: pick(a.area, b.area),
+        beginArea: pick(a.beginArea, b.beginArea),
+        born: pick(a.born, b.born),
+        died: pick(a.died, b.died),
+        genres: mergedGenres,
+        url: pick(a.url, b.url),
+      ),
+      (final a?, null) => a,
+      (null, final b?) => b,
+      (null, null) => null,
+    };
+
+    final chosenBio = pick(bio, fallback.bio);
+    final chosenBioSource = (bio != null && bio!.trim().isNotEmpty)
+        ? bioSource
+        : fallback.bioSource;
+
+    return PulsarEntityMetadata(
+      // Preserve Pulsar's catalog id when the primary source (e.g. Apple Music)
+      // has none of its own, so suggestions and shares still target the row.
+      id: pick(id, fallback.id),
+      urn: pick(urn, fallback.urn),
+      domain: domain.isNotEmpty ? domain : fallback.domain,
+      slug: pick(slug, fallback.slug),
+      title: title.trim().isNotEmpty ? title : fallback.title,
+      subtitle: pick(subtitle, fallback.subtitle),
+      caption: pick(caption, fallback.caption),
+      description: pick(description, fallback.description),
+      artworkUrl: pick(artworkUrl, fallback.artworkUrl),
+      imageUrl: pick(imageUrl, fallback.imageUrl),
+      bannerUrl: pick(bannerUrl, fallback.bannerUrl),
+      durationSeconds: durationSeconds ?? fallback.durationSeconds,
+      releaseDate: pick(releaseDate, fallback.releaseDate),
+      genres: mergedGenres,
+      creators: creators.isNotEmpty ? creators : fallback.creators,
+      externalLinks: mergedLinks,
+      artist: mergedArtist,
+      tracks: tracks.isNotEmpty ? tracks : fallback.tracks,
+      albums: mergedAlbums,
+      releaseGroupCount: releaseGroupCount > fallback.releaseGroupCount
+          ? releaseGroupCount
+          : fallback.releaseGroupCount,
+      bio: chosenBio,
+      bioSource: chosenBioSource,
+      shareUrl: pick(shareUrl, fallback.shareUrl),
+      scrobbleCount: scrobbleCount > fallback.scrobbleCount
+          ? scrobbleCount
+          : fallback.scrobbleCount,
+      activeListenerCount: activeListenerCount > fallback.activeListenerCount
+          ? activeListenerCount
+          : fallback.activeListenerCount,
+    );
+  }
+
   factory PulsarEntityMetadata.fromJson(Map<String, dynamic> json) =>
       PulsarEntityMetadata(
         id: json['id']?.toString(),

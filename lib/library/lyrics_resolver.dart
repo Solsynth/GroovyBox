@@ -34,10 +34,11 @@ class LyricsResolver {
     required this.catalog,
     required this.store,
     required this.queries,
+    this.queriesFor,
     this.sourceFor,
     LyricsEnricher? enricher,
     this.enricherFor,
-  }) : _enricher = enricher;  // ignore: prefer_initializing_formals
+  }) : _enricher = enricher; // ignore: prefer_initializing_formals
 
   /// A fixed enricher, for tests and for the guest engine. Null in the app,
   /// where [enricherFor] builds one per lookup.
@@ -66,6 +67,11 @@ class LyricsResolver {
   /// Called per lookup rather than captured: an account connected mid-session
   /// must join the chain without the long-lived resolver being rebuilt.
   final List<LyricsQuerySource> Function() queries;
+
+  /// Optional per-song override that reorders [queries] for the currently
+  /// playing source (e.g. preferring Pulsar right after Apple Music, or
+  /// NetEase right after NetEase).
+  final List<LyricsQuerySource> Function(LyricsRequest song)? queriesFor;
   final LibrarySource? Function(String sourceId)? sourceFor;
 
   /// The library's answer, or null when it has none or cannot be reached.
@@ -149,7 +155,7 @@ class LyricsResolver {
     LyricsHit? timedHit;
     LyricsHit? plainHit;
     var allSettled = true;
-    final sources = queries();
+    final sources = queriesFor?.call(song) ?? queries();
     for (final query in sources) {
       final found = await query.findLyrics(song);
       if (!found.settled) allSettled = false;

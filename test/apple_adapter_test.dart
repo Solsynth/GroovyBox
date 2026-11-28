@@ -34,6 +34,10 @@ class _FakeMusicKit implements MusicKitClient {
       null;
 
   @override
+  Future<String?> authorizeViaWeb({required String developerToken}) async =>
+      userTokenValue;
+
+  @override
   Future<bool> requestAuthorization() async => authorized;
 
   @override

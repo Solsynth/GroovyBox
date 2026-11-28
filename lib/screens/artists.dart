@@ -2,6 +2,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -136,15 +137,22 @@ class _BodyState extends ConsumerState<_Body> {
         .firstOrNull;
     final artId = listed?.artId;
     final artSourceId = listed?.coverSourceId ?? widget.sourceId;
-    // The fleet's record for this act. Watched by name, so a page opened for
-    // a different artist asks again; a failure answers null and the page
-    // keeps everything its own libraries already gave it.
+    final source = ref.watch(librarySourceByIdProvider)[widget.sourceId];
+    final catalogId =
+        source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(widget.artistId)
+        ? widget.artistId
+        : null;
+    // The resolved record for this act (Apple Music first, merged with
+    // Pulsar/MusicBrainz). Watched by name, so a page opened for a different
+    // artist asks again; a failure answers null and the page keeps everything
+    // its own libraries already gave it.
     final profileState = artist == null
         ? const AsyncValue<PulsarEntityMetadata?>.data(null)
         : ref.watch(
             pulsarArtistProfileProvider(
               artist,
               language: Localizations.localeOf(context).languageCode,
+              catalogId: catalogId,
             ),
           );
     final profile = profileState.value;

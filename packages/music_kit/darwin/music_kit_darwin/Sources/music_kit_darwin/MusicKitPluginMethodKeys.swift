@@ -12,6 +12,7 @@ extension MusicKitPlugin {
     case configure
     case unauthorize
     case fetchLyrics
+    case authorizeViaWeb
     case authorizationStatus
     case requestAuthorizationStatus
     //

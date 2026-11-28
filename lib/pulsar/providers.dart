@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:music_kit/music_kit.dart';
 
 import '../solarpass/models.dart';
 
@@ -14,6 +15,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../core/activity.dart';
 import '../library/aggregate.dart';
 import '../library/apple_adapter.dart';
+import '../library/apple_catalog_metadata.dart';
+import '../library/apple_kit.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
@@ -984,52 +987,219 @@ Future<PulsarArtistMetadata?> pulsarArtistMetadata(Ref ref, String name) async {
   return PulsarArtistMetadata(creator: creator, catalog: catalog);
 }
 
-/// The fleet's record for one artist, as the artist page reads it.
+/// Apple Music Catalog metadata client, wired with the best available
+/// Developer Token (connected Apple Music source, compile-time token, Pulsar
+/// cloud-minted token, or native MusicKit) and falling back to the public
+/// iTunes Search API when unauthenticated.
+@Riverpod(keepAlive: true)
+AppleCatalogMetadataClient appleCatalogMetadata(Ref ref) {
+  return AppleCatalogMetadataClient(
+    developerTokenProvider: () async {
+      for (final source in ref.read(librarySourcesProvider)) {
+        if (source is AppleMusicSource) {
+          final token = source.config.auth['developerToken'];
+          if (token != null && token.isNotEmpty) return token;
+        }
+      }
+      if (kAppleMusicDeveloperToken.isNotEmpty) {
+        return kAppleMusicDeveloperToken;
+      }
+      final cloud = AppleMusicAdapter.cloudDeveloperTokenProvider;
+      if (cloud != null) {
+        try {
+          final minted = await cloud();
+          if (minted != null && minted.isNotEmpty) return minted;
+        } catch (_) {}
+      }
+      if (AppleMusicSource.isSupported) {
+        try {
+          final native = await MusicKitClient().developerToken();
+          if (native.isNotEmpty) return native;
+        } catch (_) {}
+      }
+      return null;
+    },
+    storefrontProvider: () async {
+      for (final source in ref.read(librarySourcesProvider)) {
+        if (source is AppleMusicSource) {
+          try {
+            return await source.storefront();
+          } catch (_) {}
+        }
+      }
+      return 'us';
+    },
+  );
+}
+
+/// Entities already submitted to Pulsar during this app process, so repeated
+/// page opens never re-POST the same catalog metadata.
+final Set<String> _submittedMetadataKeys = {};
+
+/// Submits Apple Music-resolved metadata to Pulsar (fire-and-forget) when the
+/// user is signed in, so web preview pages (`/m/:id`) and other devices get
+/// artwork and metadata. Also proposes missing fields on an existing Pulsar
+/// entity record when [pulsar] carries a catalog id.
+void _submitEnrichedMetadataToPulsar(
+  Ref ref, {
+  required PulsarEntityMetadata apple,
+  PulsarEntityMetadata? pulsar,
+}) {
+  final session = ref.read(pulsarSessionProvider).value;
+  if (session == null) return;
+  final key =
+      apple.urn ??
+      '${apple.title.trim().toLowerCase()}|${apple.subtitle?.trim().toLowerCase() ?? ''}';
+  if (key.isEmpty || !_submittedMetadataKeys.add(key)) return;
+
+  final client = ref.read(pulsarClientProvider);
+  unawaited(() async {
+    try {
+      await client.submitCatalogMetadata(session, apple);
+      final catalogId = pulsar?.id;
+      if (catalogId != null && catalogId.isNotEmpty) {
+        if ((pulsar?.artworkUrl == null || pulsar!.artworkUrl!.isEmpty) &&
+            apple.artworkUrl != null &&
+            apple.artworkUrl!.isNotEmpty) {
+          await client.suggestMetadata(
+            session,
+            catalogId: catalogId,
+            field: 'artwork_url',
+            value: apple.artworkUrl!,
+          );
+        }
+        if ((pulsar?.releaseDate == null || pulsar!.releaseDate!.isEmpty) &&
+            apple.releaseDate != null &&
+            apple.releaseDate!.isNotEmpty) {
+          await client.suggestMetadata(
+            session,
+            catalogId: catalogId,
+            field: 'release_date',
+            value: apple.releaseDate!,
+          );
+        }
+        if ((pulsar?.genres.isEmpty ?? true) && apple.genres.isNotEmpty) {
+          await client.suggestMetadata(
+            session,
+            catalogId: catalogId,
+            field: 'genre',
+            value: apple.genres.first,
+          );
+        }
+      }
+    } catch (error) {
+      debugPrint('[Pulsar] Metadata submission failed for $key: $error');
+    }
+  }());
+}
+
+/// The resolved record for one artist, as the artist page and library cards
+/// read it: Apple Music Catalog first (portraits, genres, editorial notes,
+/// discography), merged with Pulsar's MusicBrainz record (biography, origin,
+/// lifespan, Wikipedia links) as fallback and enrichment.
 ///
-/// Signed out is not a failure: the endpoint is public, and the section
-/// simply shows what the request answered. Any failure — the fleet being
-/// down, a name MusicBrainz does not know — answers null so the page keeps
-/// the device's own libraries and never turns into an error screen.
+/// Any Apple Music metadata resolved here is also submitted to Pulsar for web
+/// previewing when signed in.
 @riverpod
 Future<PulsarEntityMetadata?> pulsarArtistProfile(
   Ref ref,
   String name, {
   String? language,
+  String? catalogId,
 }) async {
   final trimmed = name.trim();
   if (trimmed.isEmpty) return null;
-  final client = ref.watch(pulsarClientProvider);
-  try {
-    return await client.artistMetadata(
-      trimmed,
-      language: language,
-      session: ref.read(pulsarSessionProvider).value,
-    );
-  } on PulsarException {
-    return null;
+  final appleClient = ref.watch(appleCatalogMetadataProvider);
+  final pulsarClient = ref.watch(pulsarClientProvider);
+  final session = ref.read(pulsarSessionProvider).value;
+
+  final results = await Future.wait<PulsarEntityMetadata?>([
+    appleClient
+        .fetchArtist(name: trimmed, catalogId: catalogId, language: language)
+        .catchError((Object _) => null),
+    pulsarClient
+        .artistMetadata(trimmed, language: language, session: session)
+        .then<PulsarEntityMetadata?>((value) => value)
+        .catchError((Object _) => null),
+  ]);
+
+  final apple = results[0];
+  final pulsar = results[1];
+
+  if (apple != null) {
+    _submitEnrichedMetadataToPulsar(ref, apple: apple, pulsar: pulsar);
+    return pulsar == null ? apple : apple.mergeWith(pulsar);
   }
+  return pulsar;
 }
 
-/// The fleet's record for one album, asked by title and artist — the pair
-/// every connected library spells.
+/// The resolved record for one album, asked by title and artist: Apple Music
+/// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
+/// enrichment.
 @riverpod
 Future<PulsarEntityMetadata?> pulsarAlbumProfile(
   Ref ref, {
   required String title,
   String? artist,
   String? language,
+  String? catalogId,
 }) async {
   final trimmed = title.trim();
   if (trimmed.isEmpty) return null;
-  final client = ref.watch(pulsarClientProvider);
-  try {
-    return await client.albumMetadata(
-      title: trimmed,
-      artist: artist,
-      language: language,
-      session: ref.read(pulsarSessionProvider).value,
-    );
-  } on PulsarException {
-    return null;
+  final appleClient = ref.watch(appleCatalogMetadataProvider);
+  final pulsarClient = ref.watch(pulsarClientProvider);
+  final session = ref.read(pulsarSessionProvider).value;
+
+  final results = await Future.wait<PulsarEntityMetadata?>([
+    appleClient
+        .fetchAlbum(
+          title: trimmed,
+          artist: artist,
+          catalogId: catalogId,
+          language: language,
+        )
+        .catchError((Object _) => null),
+    pulsarClient
+        .albumMetadata(
+          title: trimmed,
+          artist: artist,
+          language: language,
+          session: session,
+        )
+        .then<PulsarEntityMetadata?>((value) => value)
+        .catchError((Object _) => null),
+  ]);
+
+  final apple = results[0];
+  final pulsar = results[1];
+
+  if (apple != null) {
+    _submitEnrichedMetadataToPulsar(ref, apple: apple, pulsar: pulsar);
+    return pulsar == null ? apple : apple.mergeWith(pulsar);
   }
+  return pulsar;
+}
+
+/// Fallback portrait URL for a library artist card that has no `artId` from
+/// its own source (Apple Music -> Pulsar/MusicBrainz).
+@riverpod
+Future<String?> artistFallbackArtwork(Ref ref, String name) async {
+  final meta = await ref.watch(pulsarArtistProfileProvider(name).future);
+  final url = meta?.artworkUrl ?? meta?.imageUrl;
+  return (url != null && url.isNotEmpty) ? url : null;
+}
+
+/// Fallback cover URL for a library album card that has no `artId` from its
+/// own source (Apple Music -> Pulsar/MusicBrainz).
+@riverpod
+Future<String?> albumFallbackArtwork(
+  Ref ref, {
+  required String title,
+  String? artist,
+}) async {
+  final meta = await ref.watch(
+    pulsarAlbumProfileProvider(title: title, artist: artist).future,
+  );
+  final url = meta?.artworkUrl ?? meta?.imageUrl;
+  return (url != null && url.isNotEmpty) ? url : null;
 }

@@ -243,6 +243,24 @@ class MusicKitWeb extends MusicKitPlatform {
   }
 
   @override
+  Future<String?> authorizeViaWeb({
+    required String developerToken,
+    String? appName,
+    String? appBuild,
+  }) async {
+    await configure(
+      developerToken: developerToken,
+      appName: appName,
+      appBuild: appBuild,
+    );
+    final status = await requestAuthorizationStatus();
+    if (status is MusicAuthorizationStatusAuthorized) {
+      return status.musicUserToken;
+    }
+    return null;
+  }
+
+  @override
   Future<String?> fetchLyrics(String songId, {String? storefront}) async {
     if (songId.isEmpty) return null;
     try {

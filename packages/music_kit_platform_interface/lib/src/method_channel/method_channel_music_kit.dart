@@ -64,6 +64,37 @@ class MethodChannelMusicKit extends MusicKitPlatform {
   }
 
   @override
+  Future<String?> authorizeViaWeb({
+    required String developerToken,
+    String? appName,
+    String? appBuild,
+  }) async {
+    try {
+      return await methodChannel.invokeMethod<String>(
+        'authorizeViaWeb',
+        <String, dynamic>{
+          'developerToken': developerToken,
+          if (appName != null && appName.isNotEmpty) 'appName': appName,
+          if (appBuild != null && appBuild.isNotEmpty) 'appBuild': appBuild,
+        },
+      );
+    } on MissingPluginException {
+      // Fallback for platforms (Windows/Linux) whose standard authorization
+      // flow already runs inside the embedded MusicKit JS WebView.
+      await configure(
+        developerToken: developerToken,
+        appName: appName,
+        appBuild: appBuild,
+      );
+      final status = await requestAuthorizationStatus();
+      if (status is MusicAuthorizationStatusAuthorized) {
+        return status.musicUserToken;
+      }
+      return null;
+    }
+  }
+
+  @override
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) async {
     try {
       final resp = await methodChannel
