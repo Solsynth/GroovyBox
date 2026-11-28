@@ -107,11 +107,14 @@ void main() {
       expect(find.text('ここに来た'), findsOneWidget);
       expect(find.text('koko ni kita'), findsOneWidget);
       expect(find.text('Here comes the sun'), findsOneWidget);
+      // The words offer to be replaced while they are the pane on show.
+      expect(find.byTooltip('Find lyrics…'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.byTooltip('Hide lyrics'));
       await tester.pumpAndSettle();
       expect(find.byType(SongLyricsPane), findsNothing);
+      expect(find.byTooltip('Find lyrics…'), findsNothing);
     });
   }
 

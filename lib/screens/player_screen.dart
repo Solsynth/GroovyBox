@@ -18,6 +18,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/lyrics_picker.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -699,6 +700,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              // Only while the words are up: the way to replace
+                              // them belongs beside the view that is showing
+                              // them, not in a menu the user has to find. A
+                              // station has no lyric to replace.
+                              if (_view == _PlayerView.lyrics && !song.isRadio)
+                                IconButton(
+                                  tooltip: 'lyricsRescue'.tr(),
+                                  onPressed: () =>
+                                      LyricsPickerSheet.show(context, song),
+                                  icon: const Icon(Symbols.edit_note_rounded),
+                                ),
                               IconButton(
                                 tooltip: _view == _PlayerView.queue
                                     ? 'playerQueueHide'.tr()
@@ -753,6 +765,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  // Same control, in the compact row: it is
+                                  // the words that offer to replace
+                                  // themselves, so it appears only while they
+                                  // are the pane on show.
+                                  if (_view == _PlayerView.lyrics &&
+                                      !song.isRadio)
+                                    IconButton(
+                                      tooltip: 'lyricsRescue'.tr(),
+                                      onPressed: () =>
+                                          LyricsPickerSheet.show(context, song),
+                                      icon: const Icon(
+                                        Symbols.edit_note_rounded,
+                                      ),
+                                    ),
                                   IconButton(
                                     tooltip: _view == _PlayerView.queue
                                         ? 'playerQueueHide'.tr()
@@ -1969,6 +1995,17 @@ class _TrackMoreMenu extends ConsumerWidget {
                   ),
                 ),
           child: Text('playerGoToAlbum'.tr()),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Symbols.edit_note_rounded),
+          // A track can always gain different words, even when the ones on
+          // screen came from the library: a deliberate pick outlives every
+          // automatic fetch. A station is the one exception — it has no
+          // lyrics to replace.
+          onPressed: song.isRadio
+              ? null
+              : () => LyricsPickerSheet.show(context, song),
+          child: Text('lyricsRescue'.tr()),
         ),
         MenuItemButton(
           leadingIcon: const Icon(Symbols.info_rounded),
