@@ -468,6 +468,7 @@ class _PulsarPlaylistDetailScreenState
                                         ),
                                       ),
                                 onTap: onTap,
+                                showMenu: false,
                               );
                             }
                             return SongTrackRow(
@@ -475,10 +476,12 @@ class _PulsarPlaylistDetailScreenState
                               subtitle: songRowSubtitle(ref, song),
                               trailing: formatDuration(song.duration),
                               artwork: artwork,
+                              queue: playable,
+                              queueIndex: playable.indexOf(song),
+                              showMenu: !_selection.active,
+                              removeLabel: 'playlistRemoveTrack'.tr(),
+                              onRemove: () => _removeItem(playlist, item, song),
                               onTap: onTap,
-                              onLongPress: _selection.active
-                                  ? null
-                                  : () => _removeItem(playlist, item, song),
                             );
                           },
                         ),

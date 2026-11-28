@@ -327,6 +327,8 @@ class _QueueList extends StatelessWidget {
                 radius: SolRadius.sm,
               ),
               trailing: formatDuration(queue[index].duration),
+              queue: queue,
+              queueIndex: index,
               onTap: () => onPlay([for (final song in queue.skip(index)) song]),
             ),
         ],

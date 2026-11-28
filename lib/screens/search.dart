@@ -397,6 +397,8 @@ class _LibraryResultsState extends ConsumerState<_LibraryResults> {
                       size: 44,
                       radius: SolRadius.xs,
                     ),
+                    queue: tracks,
+                    queueIndex: index,
                     onTap: () => ref
                         .read(playbackProvider.notifier)
                         .playQueue(tracks, startIndex: index),

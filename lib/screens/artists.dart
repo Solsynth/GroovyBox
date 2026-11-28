@@ -290,6 +290,8 @@ class _BodyState extends ConsumerState<_Body> {
                               ),
                         ),
                         trailing: formatDuration(song.duration),
+                        queue: topTracks,
+                        queueIndex: index,
                         onTap: () => ref
                             .read(playbackProvider.notifier)
                             .playQueue(topTracks, startIndex: index),

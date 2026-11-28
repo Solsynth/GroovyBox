@@ -456,6 +456,75 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _saveSession();
   }
 
+  /// Puts [songs] immediately after the track that is playing now.
+  ///
+  /// With nothing queued this is an ordinary play: the menu says "Play next",
+  /// but a player with no current track has nowhere to put a track behind it.
+  Future<void> playNext(List<LibrarySong> songs) =>
+      _insertIntoQueue(songs, afterCurrent: true);
+
+  /// Appends [songs] to the end of the queue.
+  Future<void> addToQueue(List<LibrarySong> songs) =>
+      _insertIntoQueue(songs, afterCurrent: false);
+
+  /// Inserts tracks without disturbing the one on the air.
+  ///
+  /// The app's queue is the play order, so this is the only write: [_order]
+  /// follows it and [_sourceOrder] receives the same rows, keeping an undo of
+  /// shuffle honest. A queue edit while the platform player owns the run also
+  /// rewrites that run, or the system would advance past the inserted track
+  /// when the current one ends.
+  Future<void> _insertIntoQueue(
+    List<LibrarySong> songs, {
+    required bool afterCurrent,
+  }) async {
+    if (songs.isEmpty) return;
+    final index = state.currentIndex;
+    if (state.queue.isEmpty || index == null) {
+      await playQueue(songs);
+      return;
+    }
+
+    final at = afterCurrent ? index + 1 : state.queue.length;
+    final queue = List.of(_order)..insertAll(at, songs);
+    _order = queue;
+
+    // The unshuffled order is what turning shuffle off sorts by. New rows go
+    // beside the track they were queued from, or at the end when appended.
+    final anchor = state.queue[index];
+    var sourceAt = _sourceOrder.indexWhere(
+      (row) => row.sourceId == anchor.sourceId && row.id == anchor.id,
+    );
+    sourceAt = sourceAt < 0 ? _sourceOrder.length : sourceAt + 1;
+    if (!afterCurrent) sourceAt = _sourceOrder.length;
+    _sourceOrder = List.of(_sourceOrder)..insertAll(sourceAt, songs);
+
+    state = state.copyWith(queue: _order);
+    _publish();
+    _saveSession();
+    if (_appleMode) await _resyncAppleQueue();
+  }
+
+  /// Rewrites the platform player's run after a queue edit, keeping the
+  /// current track and its position where they were.
+  Future<void> _resyncAppleQueue() async {
+    final apple = _apple;
+    final index = state.currentIndex;
+    if (apple == null || index == null || index >= state.queue.length) return;
+    final position = state.position;
+    final wasPlaying = state.playing;
+    try {
+      await apple.resync(state.queue, index);
+      if (position > Duration.zero) await apple.seek(position);
+      if (wasPlaying) await apple.play();
+    } catch (error) {
+      // A refused rewrite is the platform's answer, not a reason to lose the
+      // queue the user just built in the app.
+      logAppleFailure(error);
+    }
+    _publish();
+  }
+
   @override
   Future<void> play() async {
     unawaited(_ensureNotificationPermission());

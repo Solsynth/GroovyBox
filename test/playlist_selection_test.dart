@@ -138,6 +138,26 @@ void main() {
     expect(_barCount('0'), findsOneWidget);
   });
 
+  testWidgets('a row opens the track menu', (tester) async {
+    final catalog = await _catalogWithPlaylist();
+    final id = (await catalog.ownedPlaylists()).single.id;
+    await _pump(tester, catalog, id);
+
+    // The more button is the visible way in; the native context menu uses
+    // the same item builder for right-click and long-press.
+    await tester.tap(
+      find.descendant(
+        of: _rowOf('Yellow'),
+        matching: find.byTooltip('playerMore'.tr()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('playerAddToPlaylist'.tr()), findsOneWidget);
+    expect(find.text('playerShare'.tr()), findsOneWidget);
+    expect(find.text('playlistRemoveTrack'.tr()), findsOneWidget);
+  });
+
   testWidgets('selection removes several tracks in one go', (tester) async {
     final catalog = await _catalogWithPlaylist();
     final id = (await catalog.ownedPlaylists()).single.id;

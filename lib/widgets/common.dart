@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../library/models.dart';
 import '../player/player.dart';
 import 'format.dart';
+import 'song_menu.dart';
 
 /// Centers a page's content in one column on wide windows.
 ///
@@ -412,6 +413,9 @@ class TrackRow extends StatelessWidget {
   final double leadingWidth;
   final Widget? artwork;
   final String? trailing;
+
+  /// A control after [trailing], where a row's own menu lives.
+  final Widget? trailingAction;
   final bool selected;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
@@ -424,6 +428,7 @@ class TrackRow extends StatelessWidget {
     this.leadingWidth = 28,
     this.artwork,
     this.trailing,
+    this.trailingAction,
     this.selected = false,
     this.onTap,
     this.onLongPress,
@@ -504,16 +509,23 @@ class TrackRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (trailing != null)
+                if (trailing != null || trailingAction != null)
                   Padding(
                     padding: const EdgeInsets.only(left: SolSpace.sm),
-                    child: Text(
-                      trailing!,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: selected
-                            ? colorScheme.onSecondaryContainer
-                            : colorScheme.onSurfaceVariant,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (trailing != null)
+                          Text(
+                            trailing!,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: selected
+                                  ? colorScheme.onSecondaryContainer
+                                  : colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ?trailingAction,
+                      ],
                     ),
                   ),
               ],
@@ -533,6 +545,10 @@ class TrackRow extends StatelessWidget {
 /// longer has to watch the whole [PlaybackState] to know it is the one on
 /// the air.
 ///
+/// Every song row also carries its own menu — play next, add to the queue,
+/// favourite, playlists, credits, download and share — through a more button
+/// and the platform's right-click / long-press gesture.
+///
 /// Rows that are not songs (an album's rank, a search hit the library cannot
 /// play) still use [TrackRow] directly.
 class SongTrackRow extends ConsumerWidget {
@@ -549,6 +565,20 @@ class SongTrackRow extends ConsumerWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
+  /// The collection the row is part of, so the menu's "Play now" starts the
+  /// track in its own sequence rather than replacing the queue with one song.
+  final List<LibrarySong>? queue;
+  final int? queueIndex;
+
+  /// A page's own destructive action, offered last in the menu. Playlist
+  /// pages use it to remove the entry; the downloads page to delete bytes.
+  final String? removeLabel;
+  final VoidCallback? onRemove;
+
+  /// Whether the row offers a menu at all. A page in selection mode keeps the
+  /// rows as targets rather than menus.
+  final bool showMenu;
+
   const SongTrackRow({
     super.key,
     required this.song,
@@ -560,6 +590,11 @@ class SongTrackRow extends ConsumerWidget {
     this.trailing,
     this.onTap,
     this.onLongPress,
+    this.queue,
+    this.queueIndex,
+    this.removeLabel,
+    this.onRemove,
+    this.showMenu = true,
   });
 
   @override
@@ -570,17 +605,28 @@ class SongTrackRow extends ConsumerWidget {
     final selected = ref.watch(
       playbackProvider.select((state) => state.isCurrentSong(song)),
     );
-    return TrackRow(
+    final config = SongMenuConfig(
+      queue: queue,
+      queueIndex: queueIndex,
+      removeLabel: removeLabel,
+      onRemove: onRemove,
+    );
+    final row = TrackRow(
       title: title ?? song.playing.title,
       subtitle: subtitle ?? songRowSubtitle(ref, song),
       leading: leading,
       leadingWidth: leadingWidth,
       artwork: artwork,
       trailing: trailing,
+      trailingAction: showMenu
+          ? SongMoreMenuButton(song: song, config: config)
+          : null,
       selected: selected,
       onTap: onTap,
       onLongPress: onLongPress,
     );
+    if (!showMenu) return row;
+    return SongContextMenu(song: song, config: config, child: row);
   }
 }
 

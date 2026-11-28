@@ -463,4 +463,82 @@ void main() {
     expect(found!.sourceId, 'jam');
     expect(found.id, 's-1');
   });
+
+  test('playNext slots a track behind the one playing', () async {
+    const current = LibrarySong(
+      sourceId: 'ne',
+      id: 'current',
+      title: 'Current',
+      duration: Duration(seconds: 100),
+    );
+    const later = LibrarySong(
+      sourceId: 'ne',
+      id: 'later',
+      title: 'Later',
+      duration: Duration(seconds: 100),
+    );
+    const next = LibrarySong(
+      sourceId: 'ne',
+      id: 'next',
+      title: 'Next',
+      duration: Duration(seconds: 100),
+    );
+    final container = await containerFor([_MintingSource('ne')]);
+    final playback = container.read(playbackProvider.notifier);
+
+    await playback.playQueue([current, later]);
+    await playback.playNext([next]);
+
+    final state = container.read(playbackProvider);
+    expect(state.queue.map((song) => song.id), ['current', 'next', 'later']);
+    expect(state.currentIndex, 0);
+  });
+
+  test('addToQueue appends after everything already queued', () async {
+    const current = LibrarySong(
+      sourceId: 'ne',
+      id: 'current',
+      title: 'Current',
+      duration: Duration(seconds: 100),
+    );
+    const later = LibrarySong(
+      sourceId: 'ne',
+      id: 'later',
+      title: 'Later',
+      duration: Duration(seconds: 100),
+    );
+    final container = await containerFor([_MintingSource('ne')]);
+    final playback = container.read(playbackProvider.notifier);
+
+    await playback.playQueue([current, later]);
+    await playback.addToQueue(const [
+      LibrarySong(
+        sourceId: 'ne',
+        id: 'last',
+        title: 'Last',
+        duration: Duration(seconds: 100),
+      ),
+    ]);
+
+    expect(
+      container.read(playbackProvider).queue.map((song) => song.id),
+      ['current', 'later', 'last'],
+    );
+  });
+
+  test('queueing with nothing playing starts what was queued', () async {
+    const next = LibrarySong(
+      sourceId: 'ne',
+      id: 'next',
+      title: 'Next',
+      duration: Duration(seconds: 100),
+    );
+    final container = await containerFor([_MintingSource('ne')]);
+
+    await container.read(playbackProvider.notifier).playNext([next]);
+
+    final state = container.read(playbackProvider);
+    expect(state.queue.single.id, 'next');
+    expect(state.current?.id, 'next');
+  });
 }

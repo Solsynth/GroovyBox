@@ -305,6 +305,8 @@ class AlbumDetailScreen extends ConsumerWidget {
                             ),
                             subtitle: song.artist ?? 'commonUnknownArtist'.tr(),
                             trailing: formatDuration(song.duration),
+                            queue: list,
+                            queueIndex: index,
                             onTap: () => ref
                                 .read(playbackProvider.notifier)
                                 .playQueue(list, startIndex: index),

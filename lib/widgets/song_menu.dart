@@ -1,0 +1,379 @@
+import 'dart:async';
+
+import 'package:auto_route/auto_route.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/router.gr.dart';
+import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/player/player.dart';
+import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:super_context_menu/super_context_menu.dart';
+
+/// One command in a track's menu.
+///
+/// The same list feeds the app's [MenuAnchor] (the visible more button) and
+/// the native [ContextMenuWidget] (right-click on desktop, long-press on
+/// touch), so the two surfaces can never drift apart. A null action means the
+/// command is not offered for this track at all.
+class SongMenuItem {
+  final String label;
+  final IconData icon;
+  final bool destructive;
+  final VoidCallback? onSelected;
+
+  const SongMenuItem({
+    required this.label,
+    required this.icon,
+    this.onSelected,
+    this.destructive = false,
+  });
+
+  bool get enabled => onSelected != null;
+}
+
+/// Extra context a page can add to a row's menu.
+///
+/// A queue lets "Play now" continue the collection the row belongs to. The
+/// custom removal is the page's own write — a playlist entry, a download —
+/// and is placed last, where the destructive action belongs.
+class SongMenuConfig {
+  final List<LibrarySong>? queue;
+  final int? queueIndex;
+  final String? removeLabel;
+  final VoidCallback? onRemove;
+
+  const SongMenuConfig({
+    this.queue,
+    this.queueIndex,
+    this.removeLabel,
+    this.onRemove,
+  });
+}
+
+/// Builds the menu for one track, from what the track and its source can do.
+///
+/// Reads are synchronous: the menu is opened by a gesture, so this is a
+/// deliberate "describe the track now" moment rather than a background fetch.
+List<List<SongMenuItem>> buildSongMenuSections(
+  BuildContext context,
+  LibrarySong song,
+  SongMenuConfig config,
+) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final source = container.read(librarySourceByIdProvider)[song.sourceId];
+  final playback = container.read(playbackProvider.notifier);
+  final actions = SongActions(
+    source is RatedSource ? source : null,
+    source is ExtendableSource ? source : null,
+    song,
+  );
+  final favourited =
+      container.read(solarFavouriteStateProvider(song)).value ?? false;
+  final downloaded =
+      !song.isRadio &&
+      (container
+              .read(
+                isDownloadedProvider((sourceId: song.sourceId, id: song.id)),
+              )
+              .value ??
+          false);
+
+  final playable = source != null && song.sourceId.isNotEmpty;
+  final track = song.playing;
+
+  void say(String key, [List<String> args = const []]) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(key.tr(args: args))));
+  }
+
+  void playNow() {
+    final queue = config.queue;
+    final index = config.queueIndex;
+    if (queue != null && index != null && index >= 0 && index < queue.length) {
+      unawaited(playback.playQueue(queue, startIndex: index));
+      return;
+    }
+    unawaited(playback.playQueue([song]));
+  }
+
+  void playNext() {
+    unawaited(playback.playNext([song]));
+    say('playerQueuedNext', [song.playing.title]);
+  }
+
+  void addToQueue() {
+    unawaited(playback.addToQueue([song]));
+    say('playerQueued', [song.playing.title]);
+  }
+
+  void remember() {
+    unawaited(SongActionsRunner.toggleFavourite(context, actions));
+  }
+
+  void addToPlaylist() {
+    unawaited(SongActionsRunner.pickPlaylist(context, actions));
+  }
+
+  void share() {
+    unawaited(SongActionsRunner.share(context, song));
+  }
+
+  void download() {
+    unawaited(_toggleDownload(context, container, song, downloaded));
+  }
+
+  final sections = <List<SongMenuItem>>[];
+
+  void add(List<SongMenuItem> items) {
+    final offered = [
+      for (final item in items)
+        if (item.enabled) item,
+    ];
+    if (offered.isNotEmpty) sections.add(offered);
+  }
+
+  add([
+    SongMenuItem(
+      label: 'playerPlayNow'.tr(),
+      icon: Symbols.play_arrow_rounded,
+      onSelected: playable ? playNow : null,
+    ),
+    SongMenuItem(
+      label: 'playerPlayNext'.tr(),
+      icon: Symbols.skip_next_rounded,
+      onSelected: playable && !song.isRadio ? playNext : null,
+    ),
+    SongMenuItem(
+      label: 'playerAddToQueue'.tr(),
+      icon: Symbols.queue_music_rounded,
+      onSelected: playable && !song.isRadio ? addToQueue : null,
+    ),
+  ]);
+
+  add([
+    SongMenuItem(
+      label: favourited ? 'playerUnfavourite'.tr() : 'playerFavourite'.tr(),
+      icon: favourited
+          ? Symbols.favorite_rounded
+          : Symbols.favorite_border_rounded,
+      onSelected: actions.canFavourite ? remember : null,
+    ),
+    SongMenuItem(
+      label: 'playerAddToPlaylist'.tr(),
+      icon: Symbols.playlist_add_rounded,
+      onSelected: actions.canAddToPlaylist ? addToPlaylist : null,
+    ),
+  ]);
+
+  add([
+    SongMenuItem(
+      label: 'playerGoToArtist'.tr(),
+      icon: Symbols.person_rounded,
+      onSelected: track.artistId == null || track.isRadio
+          ? null
+          : () => context.router.push(
+              ArtistDetailRoute(
+                sourceId: song.sourceId,
+                artistId: track.artistId!,
+                artistName: track.artist ?? track.subtitle,
+              ),
+            ),
+    ),
+    SongMenuItem(
+      label: 'playerGoToAlbum'.tr(),
+      icon: Symbols.album_rounded,
+      onSelected: track.albumId == null || track.isRadio
+          ? null
+          : () => context.router.push(
+              AlbumDetailRoute(
+                sourceId: song.sourceId,
+                albumId: track.albumId!,
+                albumName: track.album,
+              ),
+            ),
+    ),
+  ]);
+
+  add([
+    SongMenuItem(
+      label: downloaded
+          ? 'downloadsRemoveTrack'.tr()
+          : 'downloadsDownloadTrack'.tr(),
+      icon: downloaded
+          ? Symbols.download_done_rounded
+          : Symbols.download_rounded,
+      onSelected: song.isRadio ? null : download,
+    ),
+    SongMenuItem(
+      label: 'playerShare'.tr(),
+      icon: Symbols.ios_share_rounded,
+      onSelected: share,
+    ),
+  ]);
+
+  add([
+    SongMenuItem(
+      label: config.removeLabel ?? 'commonRemove'.tr(),
+      icon: Symbols.delete_rounded,
+      destructive: true,
+      onSelected: config.onRemove,
+    ),
+  ]);
+
+  return sections;
+}
+
+Future<void> _toggleDownload(
+  BuildContext context,
+  ProviderContainer container,
+  LibrarySong song,
+  bool downloaded,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final controller = container.read(downloadsControllerProvider.notifier);
+  if (downloaded) {
+    await controller.remove(song);
+    return;
+  }
+  await controller.downloadAll([song]);
+  final failure = container.read(
+    downloadsControllerProvider,
+  )[DownloadsController.keyOf(song)];
+  if (failure?.phase == DownloadPhase.failed) {
+    messenger?.showSnackBar(
+      SnackBar(content: Text(failure?.error ?? 'downloadsFailed'.tr())),
+    );
+  }
+}
+
+/// A row wrapped in the native context-menu gesture.
+///
+/// Desktop opens it on right-click (or Control-click on macOS); touch opens
+/// it on long-press. The child stays the row the page already draws, so the
+/// menu is an addition rather than a new row shape.
+class SongContextMenu extends StatelessWidget {
+  final LibrarySong song;
+  final SongMenuConfig config;
+  final Widget child;
+
+  const SongContextMenu({
+    super.key,
+    required this.song,
+    required this.config,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ContextMenuWidget(
+      previewBuilder: (context, child) =>
+          Material(color: Theme.of(context).colorScheme.surface, child: child),
+      menuProvider: (_) {
+        final sections = buildSongMenuSections(context, song, config);
+        return Menu(
+          children: [
+            for (var i = 0; i < sections.length; i++) ...[
+              if (i > 0) MenuSeparator(),
+              for (final item in sections[i])
+                MenuAction(
+                  title: item.label,
+                  image: MenuImage.icon(item.icon),
+                  attributes: MenuActionAttributes(
+                    destructive: item.destructive,
+                  ),
+                  callback: item.onSelected!,
+                ),
+            ],
+          ],
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// The visible way into [SongContextMenu].
+///
+/// Long-press is not discoverable on a list that is mostly read, so every row
+/// also ends with the same menu behind a compact more button. The item list is
+/// built only when the menu opens: watching every track's favourite and
+/// download state while the rows are at rest would turn a scrolling list into
+/// a subscription.
+class SongMoreMenuButton extends StatelessWidget {
+  final LibrarySong song;
+  final SongMenuConfig config;
+
+  const SongMoreMenuButton({
+    super.key,
+    required this.song,
+    required this.config,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // The anchor, not a menu item: material_ui deactivates the item's element
+    // before it runs the handler, so writes and navigation must use this.
+    final hostContext = context;
+    return MenuAnchor(
+      animated: true,
+      menuChildren: [
+        Consumer(
+          builder: (_, ref, _) {
+            // The menu is short-lived, so it can afford to wait for these two
+            // answers: without the watches a track could read "Favourite" the
+            // first time its menu opens, before the account has answered.
+            ref.watch(solarFavouriteStateProvider(song));
+            if (!song.isRadio) {
+              ref.watch(
+                isDownloadedProvider((sourceId: song.sourceId, id: song.id)),
+              );
+            }
+            final sections = buildSongMenuSections(hostContext, song, config);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < sections.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  for (final item in sections[i])
+                    MenuItemButton(
+                      leadingIcon: Icon(
+                        item.icon,
+                        color: item.destructive
+                            ? Theme.of(context).colorScheme.error
+                            : null,
+                      ),
+                      onPressed: item.onSelected,
+                      child: Text(
+                        item.label,
+                        style: item.destructive
+                            ? TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
+              ],
+            );
+          },
+        ),
+      ],
+      builder: (context, controller, child) => IconButton(
+        tooltip: 'playerMore'.tr(),
+        visualDensity: VisualDensity.compact,
+        iconSize: 20,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Symbols.more_horiz_rounded),
+      ),
+    );
+  }
+}

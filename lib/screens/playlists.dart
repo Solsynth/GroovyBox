@@ -145,6 +145,8 @@ class PlaylistDetailScreen extends ConsumerWidget {
                               size: 44,
                               radius: SolRadius.xs,
                             ),
+                            queue: list,
+                            queueIndex: index,
                             onTap: () => ref
                                 .read(playbackProvider.notifier)
                                 .playQueue(list, startIndex: index),

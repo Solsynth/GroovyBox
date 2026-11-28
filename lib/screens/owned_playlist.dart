@@ -356,6 +356,11 @@ class _OwnedPlaylistDetailScreenState
                             ),
                           ),
                           trailing: formatDuration(song.duration),
+                          queue: trackList,
+                          queueIndex: entry.position,
+                          showMenu: !_selection.active,
+                          removeLabel: 'playlistRemoveTrack'.tr(),
+                          onRemove: () => _removeEntry(entry),
                           onTap: () {
                             if (_selection.active) {
                               _selection.toggle(key);
@@ -368,9 +373,6 @@ class _OwnedPlaylistDetailScreenState
                                   startIndex: entry.position,
                                 );
                           },
-                          onLongPress: _selection.active
-                              ? null
-                              : () => _removeEntry(entry),
                         );
                       },
                     ),

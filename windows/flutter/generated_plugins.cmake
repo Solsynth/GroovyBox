@@ -8,9 +8,11 @@ list(APPEND FLUTTER_PLUGIN_LIST
   file_saver
   flutter_js
   gal
+  irondash_engine_context
   media_kit_libs_windows_audio
   permission_handler_windows
   share_plus
+  super_native_extensions
   url_launcher_windows
   window_to_front
 )

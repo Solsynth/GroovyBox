@@ -17,8 +17,8 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// A page rather than a sheet: downloads are a collection the user manages —
 /// what is here, what it costs, what to delete — and a list that scrolls past
-/// a phone window needs a page of its own. Removing one is a long press, the
-/// gesture every other removable row in the app uses.
+/// a phone window needs a page of its own. Removing one lives in the row's
+/// menu, beside the other things a track can do.
 @RoutePage()
 class DownloadsScreen extends ConsumerWidget {
   const DownloadsScreen({super.key});
@@ -64,14 +64,17 @@ class DownloadsScreen extends ConsumerWidget {
                             trailing: formatDuration(
                               Duration(milliseconds: track.row.durationMs),
                             ),
+                            queue: [for (final row in list) row.song],
+                            queueIndex: index,
+                            removeLabel: 'downloadsRemoveTrack'.tr(),
+                            onRemove: () =>
+                                _confirmRemove(context, ref, track.song),
                             onTap: () => ref
                                 .read(playbackProvider.notifier)
                                 .playQueue(
                                   [for (final row in list) row.song],
                                   startIndex: index,
                                 ),
-                            onLongPress: () =>
-                                _confirmRemove(context, ref, track.song),
                           );
                         },
                       ),

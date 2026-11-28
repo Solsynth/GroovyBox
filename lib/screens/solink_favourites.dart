@@ -518,7 +518,11 @@ class _CloudFavouriteRow extends ConsumerWidget {
             : formatDuration(local.duration),
         artwork: artwork,
         onTap: onPlay,
-        onLongPress: onLongPress,
+        showMenu: onLongPress != null,
+        removeLabel: onLongPress == null
+            ? null
+            : 'libraryCloudFavouriteRemove'.tr(),
+        onRemove: onLongPress,
       );
     }
     final theme = Theme.of(context);

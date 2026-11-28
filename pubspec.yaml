@@ -69,6 +69,10 @@ dependencies:
   music_kit:
     path: packages/music_kit
   skeletonizer: ^3.0.0
+  # Native right-click / long-press menus on track rows. The package pins
+  # device_info_plus below 12; the app's update check needs 13, and the one
+  # call it makes (Android SDK level) is unchanged there.
+  super_context_menu: ^0.9.1
   marqueer: ^2.7.0
   package_info_plus: ^10.2.2
   wakelock_plus: ^1.8.2
@@ -109,6 +113,9 @@ dev_dependencies:
 # data layer, which never touches window_manager, so the hosted version wins.
 dependency_overrides:
   window_manager: ^0.6.0
+  # super_context_menu 0.9.1 still declares device_info_plus <12 while the
+  # update check moved to 13; the SDK-level read it uses is unchanged.
+  device_info_plus: ^13.3.0
 
 flutter:
   uses-material-design: true
