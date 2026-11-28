@@ -936,22 +936,19 @@ Lrclib lrclib(Ref ref) {
 @Riverpod(keepAlive: true)
 NeteaseLyrics neteaseLyrics(Ref ref) => NeteaseLyrics();
 
-/// Every service that can find a song's words by title and artist, in the
-/// order they are asked.
+/// Every service that can find a song's words by title and artist.
 ///
-/// A signed-in NetEase account goes first: its catalogue carries the CJK
-/// releases — the ones with romanization beside the words and a translation
-/// layer already written — that LRCLIB's volunteer submissions often lack, and
-/// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. When no signed-in NetEase library is connected, the
-/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
-/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
-/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
-/// or a release NetEase has never carried. The fleet's listener contributions
-/// come last, and win only by being timed where the services above returned a
-/// plain block — they exist for the recordings no service carries at all.
-/// Adding a service here is what puts it in the chain; the resolver never names
-/// one.
+/// The list is the chain's tie-break order, not its ranking: the resolver asks
+/// by `LyricsWeights` first (NetEase, then LRCLIB/Apple Music, then the fleet)
+/// and compares `weight * accuracy`, so a signed-in NetEase account's CJK
+/// release wins over an equally accurate LRCLIB block, while an accurate
+/// LRCLIB answer still beats an inaccurate NetEase one. When no signed-in
+/// NetEase library is connected, the direct unauthenticated [NeteaseLyrics]
+/// client takes that slot as a best-effort lookup. LRCLIB answers for everything
+/// NetEase cannot — a rate limit, an expired session, a release NetEase has
+/// never carried — and the fleet's listener contributions exist for the
+/// recordings no service carries at all. Adding a service here is what puts it
+/// in the chain; the resolver never names one.
 @Riverpod(keepAlive: true)
 List<LyricsQuerySource> lyricsQuerySources(Ref ref) {
   final connectedNetease = [
@@ -971,15 +968,14 @@ List<LyricsQuerySource> lyricsQuerySources(Ref ref) {
   ];
 }
 
-/// Reorders [base] query sources according to the currently playing library:
+/// Reorders [base] query sources according to the currently playing library.
 ///
-/// - **Apple Music**: after Apple Music's own TTML lyrics, prefer **Pulsar**
-///   first, then LRCLIB, then NetEase.
-/// - **NetEase**: after NetEase's own track lyrics, prefer **NetEase** (the
-///   playing account first), then Pulsar, then LRCLIB.
-/// - **All other sources** (Subsonic, Jellyfin, Local, YouTube Music, plugins):
-///   after the playing source's own lyrics, prefer **Pulsar** (when signed in),
-///   then NetEase, then LRCLIB.
+/// The resolver ranks answers by `weight * accuracy` first, so this order is
+/// the tie-break — which equally accurate answer wins — and the order the same
+/// weight is asked in. It follows the playing library: Apple Music prefers
+/// Pulsar, then LRCLIB, then NetEase; NetEase prefers its own playing account,
+/// then Pulsar, then LRCLIB; everything else prefers Pulsar, then NetEase, then
+/// LRCLIB.
 List<LyricsQuerySource> orderLyricsQuerySources(
   List<LyricsQuerySource> base, {
   LibraryKind? playingKind,

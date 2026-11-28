@@ -1,25 +1,24 @@
-/// Where a song's lyrics come from, and in what order.
+/// Where a song's lyrics come from, and how competing answers are ranked.
 ///
-/// The library is asked first — it is the server the user already pays for and
-/// its lyrics are usually the ones that line up with the master it streams —
-/// but only the cache and the query sources can turn a timed lyric into a
-/// *better* timed lyric, so the preferences are:
+/// A stored answer wins outright; everything else competes. A timed lyric
+/// always beats a plain one, because a pane can follow timed lines and can only
+/// scroll a block. Within a tier the rank is `weight * accuracy`
+/// ([LyricsWeights]): an accurate NetEase answer leads, an accurate LRCLIB or
+/// Apple Music answer follows, and their inaccurate answers come after. That
+/// is why a weak NetEase row still beats a weak LRCLIB one, while an accurate
+/// LRCLIB answer beats an inaccurate NetEase one.
 ///
-///   1. a stored answer, whatever its origin;
-///   2. the library's own lyrics, if it produced timed lines;
-///   3. the query sources, in the order they are registered — a signed-in
-///      NetEase account first, then LRCLIB;
-///   4. the library's plain block, when no service had anything.
-///
-/// Every answer is written to the local library, including "nobody has it", so
-/// a replay never walks the network again. Nothing here throws: a lyrics pane
-/// with no words is a normal state, and a dead server must not turn it into an
-/// error card.
+/// Sources are asked heaviest first and the chain stops as soon as the best
+/// timed answer in hand cannot be beaten. A stored answer is remembered under
+/// the source that actually won, including "nobody has it", so a replay never
+/// walks the network again. Nothing here throws: a lyrics pane with no words is
+/// a normal state, and a dead server must not turn it into an error card.
 library;
 
 import 'catalog.dart';
 import 'lyrics.dart';
 import 'lyrics_enricher.dart';
+import 'lyrics_match.dart';
 import 'lyrics_query.dart';
 import 'lyrics_store.dart';
 import 'source.dart';
@@ -141,51 +140,57 @@ class LyricsResolver {
     }
 
     final library = await _fromLibrary(song);
-    if (library != null && library.synced) {
-      final withReadings = await enricher.addPronunciation(library);
-      await remember(withReadings, LyricsOrigin.library);
-      return withReadings;
+    final candidates = <_LyricsCandidate>[];
+    if (library != null) {
+      candidates.add(
+        _LyricsCandidate(
+          hit: LyricsHit(lyrics: library, origin: LyricsOrigin.library),
+          weight: _libraryWeight(song),
+          order: -1,
+        ),
+      );
     }
 
-    // Each service is asked in turn and the first timed answer wins: a lookup
-    // is a network round trip, and a later service having the same words adds
-    // nothing. A plain block is kept as a fallback, so a service that only has
-    // unsynced text still beats having nothing.
-    LyricsHit? timedHit;
-    LyricsHit? plainHit;
+    // Sources are asked heaviest first, so the answer most likely to win is in
+    // hand before the rest of the chain costs a round trip. The order is a
+    // preference only: `weight * accuracy` still compares every answer.
+    final sources = _byWeightDescending(queriesFor?.call(song) ?? queries());
     var allSettled = true;
-    final sources = queriesFor?.call(song) ?? queries();
-    for (final query in sources) {
+    for (var index = 0; index < sources.length; index++) {
+      final query = sources[index];
       final found = await query.findLyrics(song);
       if (!found.settled) allSettled = false;
       final hit = found.result;
-      if (hit == null) continue;
-      if (hit.lyrics.synced) {
-        timedHit = hit;
-        break;
+      if (hit != null) {
+        candidates.add(
+          _LyricsCandidate(hit: hit, weight: query.weight, order: index),
+        );
       }
-      plainHit ??= hit;
+
+      // A timed answer is the one the pane can follow. Once it is better than
+      // anything a remaining source could reach, the chain can stop.
+      final timed = _bestCandidate(candidates, synced: true);
+      if (timed == null) continue;
+      var remainingMax = 0.0;
+      for (var rest = index + 1; rest < sources.length; rest++) {
+        if (sources[rest].weight > remainingMax) {
+          remainingMax = sources[rest].weight;
+        }
+      }
+      if (timed.score >= remainingMax) break;
     }
 
-    final remote = timedHit ?? plainHit;
-    if (remote != null) {
-      // A plain block from the library is still a lyric worth keeping; a timed
-      // answer from a service only wins because its version follows the audio.
-      final useRemote = remote.lyrics.synced || library == null;
-      final withReadings = await enricher.addPronunciation(
-        useRemote ? remote.lyrics : library,
-      );
-      await remember(
-        withReadings,
-        useRemote ? remote.origin : LyricsOrigin.library,
-        remoteId: useRemote ? remote.id : null,
-      );
-      return withReadings;
-    }
-
-    if (library != null) {
-      final withReadings = await enricher.addPronunciation(library);
-      await remember(withReadings, LyricsOrigin.library);
+    // A timed answer always leads. When nothing timed exists, the library's
+    // own plain block still wins over another service's plain one: it belongs
+    // to the track that is playing, while a remote block may be another
+    // version's words. Only then does the weighted rank choose among plains.
+    final best =
+        _bestCandidate(candidates, synced: true) ??
+        _libraryPlainCandidate(candidates) ??
+        _bestCandidate(candidates, synced: false);
+    if (best != null) {
+      final withReadings = await enricher.addPronunciation(best.hit.lyrics);
+      await remember(withReadings, best.hit.origin, remoteId: best.hit.id);
       return withReadings;
     }
 
@@ -195,6 +200,65 @@ class LyricsResolver {
       await remember(Lyrics.empty, LyricsOrigin.none);
     }
     return Lyrics.empty;
+  }
+
+  /// The winning answer among [candidates] in one sync tier.
+  ///
+  /// A timed answer always beats a plain one, whatever their scores: a pane
+  /// can follow timed lines and can only scroll a block. Inside a tier the
+  /// rank is [LyricsWeights] times [LyricsHit.accuracy]. Ties go to the more
+  /// accurate answer, then to the earlier source in the chain (and the
+  /// playing library before any of them).
+  static _LyricsCandidate? _bestCandidate(
+    List<_LyricsCandidate> candidates, {
+    required bool synced,
+  }) {
+    _LyricsCandidate? best;
+    for (final candidate in candidates) {
+      if (candidate.hit.lyrics.synced != synced) continue;
+      if (best == null || candidate.beats(best)) best = candidate;
+    }
+    return best;
+  }
+
+  /// The playing library's own plain block, when it has one.
+  static _LyricsCandidate? _libraryPlainCandidate(
+    List<_LyricsCandidate> candidates,
+  ) {
+    for (final candidate in candidates) {
+      if (candidate.hit.origin == LyricsOrigin.library &&
+          !candidate.hit.lyrics.synced) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /// The query sources ordered by weight, keeping their relative order on a
+  /// tie.
+  static List<LyricsQuerySource> _byWeightDescending(
+    List<LyricsQuerySource> sources,
+  ) {
+    final indexed = sources.indexed.toList();
+    indexed.sort((a, b) {
+      final byWeight = b.$2.weight.compareTo(a.$2.weight);
+      return byWeight != 0 ? byWeight : a.$1.compareTo(b.$1);
+    });
+    return [for (final entry in indexed) entry.$2];
+  }
+
+  /// The base trust of the playing library's own answer.
+  ///
+  /// A NetEase track's `/lyric` is the same service a lookup would ask, and
+  /// Apple Music's TTML is the store's own text; everything else is a
+  /// library's plain copy and ranks below the lookup services.
+  double _libraryWeight(LyricsRequest song) {
+    final kind = sourceFor?.call(song.sourceId)?.config.kind;
+    return switch (kind) {
+      LibraryKind.netease => LyricsWeights.netease,
+      LibraryKind.appleMusic => LyricsWeights.appleMusic,
+      _ => LyricsWeights.library,
+    };
   }
 
   /// The translation layer for what [resolve] put on screen.
@@ -273,5 +337,29 @@ class LyricsResolver {
       await store?.write(trackId, enriched, origin: LyricsOrigin.manual);
     }
     return enriched;
+  }
+}
+
+/// One answer in the resolver's rank: what it says, which source said it, and
+/// how much that source and its match are worth.
+class _LyricsCandidate {
+  final LyricsHit hit;
+  final double weight;
+  final int order;
+
+  const _LyricsCandidate({
+    required this.hit,
+    required this.weight,
+    required this.order,
+  });
+
+  double get score => weight * hit.accuracy;
+
+  bool beats(_LyricsCandidate other) {
+    if (score != other.score) return score > other.score;
+    if (hit.accuracy != other.hit.accuracy) {
+      return hit.accuracy > other.hit.accuracy;
+    }
+    return order < other.order;
   }
 }

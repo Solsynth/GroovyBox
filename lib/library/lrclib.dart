@@ -15,32 +15,28 @@ import 'package:dio/dio.dart';
 
 import '../core/identity.dart';
 import 'lyrics.dart';
+import 'lyrics_match.dart';
 import 'lyrics_query.dart';
 import 'lyrics_store.dart';
+import 'track_identity.dart';
 
 /// Client for the LRCLIB records Pulsar proxies.
 class Lrclib implements LyricsQuerySource {
-  Lrclib({
-    required String baseUrl,
-    Dio? dio,
-    this.identity = defaultIdentity,
-  }) : _dio =
-           dio ??
-           Dio(
-             BaseOptions(
-               baseUrl: baseUrl,
-               connectTimeout: const Duration(seconds: 8),
-               receiveTimeout: const Duration(seconds: 12),
-               responseType: ResponseType.json,
-               headers: {
-                 'User-Agent': identity,
-                 'Accept': 'application/json',
-               },
-               // A 404 is the API's "no such track"; it is read from the
-               // response rather than thrown. Only 5xx is a transport failure.
-               validateStatus: (status) => status != null && status < 500,
-             ),
-           );
+  Lrclib({required String baseUrl, Dio? dio, this.identity = defaultIdentity})
+    : _dio =
+          dio ??
+          Dio(
+            BaseOptions(
+              baseUrl: baseUrl,
+              connectTimeout: const Duration(seconds: 8),
+              receiveTimeout: const Duration(seconds: 12),
+              responseType: ResponseType.json,
+              headers: {'User-Agent': identity, 'Accept': 'application/json'},
+              // A 404 is the API's "no such track"; it is read from the
+              // response rather than thrown. Only 5xx is a transport failure.
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          );
 
   /// LRCLIB asks every client to name itself and to leave a way to be reached.
   /// Pulsar sends the upstream identity now; this header names the app to the
@@ -69,6 +65,9 @@ class Lrclib implements LyricsQuerySource {
   /// Set from `Retry-After` on a 429; nothing is sent until it passes.
   DateTime? _blockedUntil;
 
+  @override
+  double get weight => LyricsWeights.lrclib;
+
   /// Looks up one song.
   @override
   Future<LyricsLookup> findLyrics(LyricsRequest song) {
@@ -93,8 +92,46 @@ class Lrclib implements LyricsQuerySource {
           settled: exact.settled && search.settled,
         );
       }
-      return LyricsLookup(result: await _toHit(best), settled: true);
+      final hit = await _toHit(best);
+      if (hit == null) return LyricsLookup.missing;
+      return LyricsLookup(
+        result: LyricsHit(
+          lyrics: hit.lyrics,
+          origin: hit.origin,
+          id: hit.id,
+          accuracy: lyricsAccuracy(_confidenceOf(best, song)),
+        ),
+        settled: true,
+      );
     });
+  }
+
+  /// How well one search row matches the request, as a 0..1 confidence.
+  ///
+  /// LRCLIB search is by title and artist, but its rows still drift: a cover,
+  /// a live take, a translation. The same identity rules the rest of the app
+  /// uses decide whether the answer is accurate or merely the best available.
+  static double _confidenceOf(Map row, LyricsRequest song) {
+    final title = _text(row['trackName']);
+    if (title == null) return 0.5;
+    final seconds = (row['duration'] as num?)?.toDouble();
+    final match = matchLyrics(
+      TrackIdentity.ofRequest(
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        duration: song.duration,
+      ),
+      TrackIdentity.ofRequest(
+        title: title,
+        artist: _text(row['artistName']),
+        album: _text(row['albumName']),
+        duration: seconds == null
+            ? Duration.zero
+            : Duration(milliseconds: (seconds * 1000).round()),
+      ),
+    );
+    return match?.confidence ?? 0.5;
   }
 
   /// Free-text search for the manual lyrics picker: everything the service
@@ -119,17 +156,19 @@ class Lrclib implements LyricsQuerySource {
         final hit = await _toHit(entry);
         if (hit == null) continue;
         final seconds = (entry['duration'] as num?)?.toDouble();
-        candidates.add(LyricsCandidate(
-          origin: LyricsOrigin.lrclib,
-          id: hit.id,
-          title: _text(entry['trackName']) ?? trimmed,
-          artistName: _text(entry['artistName']),
-          albumName: _text(entry['albumName']),
-          duration: seconds == null
-              ? null
-              : Duration(milliseconds: (seconds * 1000).round()),
-          lyrics: hit.lyrics,
-        ));
+        candidates.add(
+          LyricsCandidate(
+            origin: LyricsOrigin.lrclib,
+            id: hit.id,
+            title: _text(entry['trackName']) ?? trimmed,
+            artistName: _text(entry['artistName']),
+            albumName: _text(entry['albumName']),
+            duration: seconds == null
+                ? null
+                : Duration(milliseconds: (seconds * 1000).round()),
+            lyrics: hit.lyrics,
+          ),
+        );
       }
       return candidates;
     });
@@ -226,8 +265,8 @@ class Lrclib implements LyricsQuerySource {
       if (known) {
         final rowSeconds = (row['duration'] as num?)?.toDouble();
         if (rowSeconds == null) continue;
-        final gapMs =
-            ((rowSeconds * 1000).round() - duration.inMilliseconds).abs();
+        final gapMs = ((rowSeconds * 1000).round() - duration.inMilliseconds)
+            .abs();
         if (gapMs > durationTolerance.inMilliseconds) continue;
         score += 1 - gapMs / durationTolerance.inMilliseconds;
       }
@@ -321,9 +360,7 @@ class Lrclib implements LyricsQuerySource {
     final raw = headers.value('retry-after');
     final seconds = int.tryParse(raw?.trim() ?? '') ?? 30;
     final jitter = math.Random().nextDouble() * seconds * 0.3;
-    return Duration(
-      milliseconds: (seconds * 1000 + jitter * 1000).round(),
-    );
+    return Duration(milliseconds: (seconds * 1000 + jitter * 1000).round());
   }
 
   /// LRCLIB accepts 1–3600 whole seconds; anything else is left out.

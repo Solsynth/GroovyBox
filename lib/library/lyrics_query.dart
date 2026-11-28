@@ -25,7 +25,20 @@ class LyricsHit {
   /// from. Null when the service does not number its rows.
   final int? id;
 
-  const LyricsHit({required this.lyrics, required this.origin, this.id});
+  /// How strongly the service's answer matches the requested recording:
+  /// 1.0 when the act and length agree, 0.5 when the row is only a loose fit.
+  ///
+  /// The resolver multiplies this by the source's weight, so an accurate
+  /// lower-weight source beats an inaccurate higher-weight one. A source that
+  /// has no better evidence (the fleet, a library's own words) answers 1.0.
+  final double accuracy;
+
+  const LyricsHit({
+    required this.lyrics,
+    required this.origin,
+    this.id,
+    this.accuracy = 1.0,
+  });
 }
 
 /// One lookup's outcome.
@@ -74,6 +87,13 @@ class LyricsCandidate {
 
 /// A service that can find words for a song it does not necessarily hold.
 abstract interface class LyricsQuerySource {
+  /// Base trust in this source's answer at equal match accuracy.
+  ///
+  /// See `LyricsWeights`: the resolver ranks answers by `weight * accuracy`,
+  /// and stops asking lower-weight sources once the best answer in hand can no
+  /// longer be beaten.
+  double get weight;
+
   /// Looks [song] up by title and artist.
   ///
   /// Never throws: a service that cannot be reached answers

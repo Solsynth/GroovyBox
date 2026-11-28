@@ -1054,6 +1054,9 @@ class NeteaseSource extends LibrarySource
   /// capability: the resolver falls through to the services that still can.
   bool get canQueryLyrics => (config.auth['cookie'] ?? '').isNotEmpty;
 
+  @override
+  double get weight => LyricsWeights.netease;
+
   /// Finds words for a song this account does not necessarily hold.
   ///
   /// The catalogue is searched by title and artist (the bridge's
@@ -1083,7 +1086,7 @@ class NeteaseSource extends LibrarySource
     // another spelling can be buried below the first query's answers.
     final queries = [credit, if (title.isNotEmpty && title != credit) title];
 
-    var ranked = const <LibrarySong>[];
+    var ranked = const <({LibrarySong song, double confidence})>[];
     // A lone answer is the search's own guess. It is kept as a last resort for
     // the case the tags cannot meet — a translated title, for instance — but
     // never displaces a row whose title and length agree.
@@ -1105,8 +1108,8 @@ class NeteaseSource extends LibrarySource
       return LyricsLookup.unknown;
     }
     final lone = loneCandidate;
-    if (lone != null && !ranked.any((row) => row.id == lone.id)) {
-      ranked = [...ranked, lone];
+    if (lone != null && !ranked.any((row) => row.song.id == lone.id)) {
+      ranked = [...ranked, (song: lone, confidence: 0.5)];
     }
     if (ranked.isEmpty) return LyricsLookup.missing;
 
@@ -1115,13 +1118,14 @@ class NeteaseSource extends LibrarySource
     // reporting a miss, because the service does have a lyric for this song.
     for (final candidate in ranked.take(_lyricFetchAttempts)) {
       try {
-        final found = await lyrics(candidate);
+        final found = await lyrics(candidate.song);
         if (found.isEmpty) continue;
         return LyricsLookup(
           result: LyricsHit(
             lyrics: found,
             origin: LyricsOrigin.netease,
-            id: int.tryParse(candidate.id),
+            id: int.tryParse(candidate.song.id),
+            accuracy: lyricsAccuracy(candidate.confidence),
           ),
           settled: true,
         );
@@ -1137,27 +1141,36 @@ class NeteaseSource extends LibrarySource
 
   /// The catalogue rows that could be [wanted], best first.
   ///
-  /// Same score as the unauthenticated client's lookup ([lyricsMatchScore]),
-  /// so an account and a guest accept exactly the same tag drift. The ranking
+  /// Same match as the unauthenticated client's lookup ([matchLyrics]), so an
+  /// account and a guest accept the same tag drift. NetEase's title is the
+  /// least reliable field it sends, so it is a preference and never a veto;
+  /// the act and length decide whether the row is the recording. The ranking
   /// keeps a cover or an instrumental duplicate from crowding out the row the
   /// service actually has words for.
-  static List<LibrarySong> _rankedLyricCandidates(
+  static List<({LibrarySong song, double confidence})> _rankedLyricCandidates(
     TrackIdentity wanted,
     List<LibrarySong> candidates,
     Map<String, List<String>> titles,
   ) {
-    final scored = <({LibrarySong song, double score})>[];
+    final scored = <({LibrarySong song, double score, double confidence})>[];
     for (final candidate in candidates) {
-      final score = lyricsMatchScore(
+      final match = matchLyrics(
         wanted,
         TrackIdentity.of(candidate),
         candidateTitles: titles[candidate.id] ?? const [],
+        ignoreTitle: true,
       );
-      if (score == null) continue;
-      scored.add((song: candidate, score: score));
+      if (match == null) continue;
+      scored.add((
+        song: candidate,
+        score: match.score,
+        confidence: match.confidence,
+      ));
     }
     scored.sort((a, b) => b.score.compareTo(a.score));
-    return [for (final row in scored) row.song];
+    return [
+      for (final row in scored) (song: row.song, confidence: row.confidence),
+    ];
   }
 
   /// Free-text search over the catalogue, for the manual picker.

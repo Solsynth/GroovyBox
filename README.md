@@ -141,11 +141,16 @@ than block you behind a form.
   words they annotate) and LRC text. `lib/widgets/lyrics_view.dart` draws the
   Apple Music–style column: the sung line in full tone, the rest dimmed, the
   playhead parked a third of the way down, a tap on a line seeking to it.
-  `lib/library/lyrics_resolver.dart` decides where the words come from: the
-  library first when it has *timed* lines, otherwise
-  [LRCLIB](https://lrclib.net) (`lib/library/lrclib.dart`, asked through Pulsar
-  so the fleet keeps one shared request gap and `Retry-After` window), otherwise
-  the library's plain block. Every answer is stored in `lyrics_entries`
+  `lib/library/lyrics_resolver.dart` decides where the words come from. A timed
+  lyric always beats a plain one; within a tier the resolver ranks answers by
+  `weight * accuracy` (`lib/library/lyrics_match.dart`): NetEase accurate >
+  [LRCLIB](https://lrclib.net) accurate = Apple Music accurate > NetEase
+  inaccurate > LRCLIB inaccurate, with the fleet and a library's own plain block
+  behind those. NetEase's title is a preference rather than a veto, so a
+  translated title does not lose a correctly timed result. LRCLIB
+  (`lib/library/lrclib.dart`) is asked through Pulsar so the fleet keeps one
+  shared request gap and `Retry-After` window. Every answer is stored in
+  `lyrics_entries`
   (`lib/library/lyrics_store.dart`) against the canonical track, so the second
   play — and any play offline — never asks the network, and a re-tagged or
   re-linked song keeps its words. A confirmed miss is cached for a day; a

@@ -866,6 +866,7 @@ void main() {
       expect(found.result!.lyrics.synced, isTrue);
       expect(found.result!.lyrics.lines.first.text, 'Look at the stars');
       expect(found.result!.origin, LyricsOrigin.netease);
+      expect(found.result!.accuracy, 1.0);
       // The catalogue was searched, and the chosen row's own id was asked for
       // it — not the id the request carried, which belongs to another library.
       expect(server.lastQuery['/cloudsearch']?['keywords'], 'Coldplay Yellow');
@@ -895,6 +896,29 @@ void main() {
       // The same case the unauthenticated client already accepts: a romanized
       // credit with the title and runtime agreeing.
       expect(found.result, isNotNull);
+    },
+  );
+
+  test(
+    'a row under another title is found when act and length agree',
+    () async {
+      server.catalogueSongs = [
+        _FakeNetease._song(890, '向夜晚奔去', artist: 'YOASOBI', ms: 261000),
+      ];
+      final source = signedIn();
+
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'apple',
+          id: 'am-4',
+          title: '夜に駆ける',
+          artist: 'YOASOBI',
+          duration: Duration(seconds: 261),
+        ),
+      );
+
+      expect(found.result, isNotNull);
+      expect(server.lastQuery['/lyric']?['id'], '890');
     },
   );
 

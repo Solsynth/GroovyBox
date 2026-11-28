@@ -10,6 +10,7 @@ library;
 
 import 'package:dio/dio.dart';
 
+import '../library/lyrics_match.dart';
 import '../library/lyrics_query.dart';
 import '../library/lyrics.dart';
 import '../library/lyrics_store.dart';
@@ -31,6 +32,7 @@ class FleetLyricsSource implements LyricsQuerySource {
   });
 
   final PulsarClient _client;
+
   /// Maps a request to the identity the fleet files tracks under.
   final String? Function(LyricsRequest song) trackKeyFor;
 
@@ -40,6 +42,9 @@ class FleetLyricsSource implements LyricsQuerySource {
   /// The reader's language, so a contribution in it is preferred. Null asks
   /// for the best standing in any language.
   final String? language;
+
+  @override
+  double get weight => LyricsWeights.fleet;
 
   @override
   Future<LyricsLookup> findLyrics(LyricsRequest song) async {

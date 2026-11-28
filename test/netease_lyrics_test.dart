@@ -151,6 +151,7 @@ void main() {
     expect(lookup.result, isNotNull);
     expect(lookup.result!.origin, LyricsOrigin.netease);
     expect(lookup.result!.id, 1409311773);
+    expect(lookup.result!.accuracy, 1.0);
     expect(lookup.result!.lyrics.synced, isTrue);
     expect(lookup.result!.lyrics.lines, hasLength(2));
     expect(lookup.result!.lyrics.lines.first.text, '沈むように溶けてゆくように');
@@ -229,6 +230,27 @@ void main() {
     expect(lookup.result!.id, 42);
   });
 
+  test('accepts a different title when act and length agree', () async {
+    fake.searchSongs = [_songRow(id: 74, name: '向夜晚奔去', durationMs: 261000)];
+    fake.lyricsById[74] = {
+      'code': 200,
+      'lrc': {'lyric': '[00:01.00] 沈むように'},
+    };
+
+    const request = LyricsRequest(
+      sourceId: 'apple',
+      id: 'am-5',
+      title: '夜に駆ける',
+      artist: 'YOASOBI',
+      duration: Duration(milliseconds: 261000),
+    );
+    final lookup = await _client(fake).findLyrics(request);
+
+    expect(lookup.result, isNotNull);
+    expect(lookup.result!.id, 74);
+    expect(lookup.result!.accuracy, 1.0);
+  });
+
   test(
     'accepts a translated title the service lists as another name',
     () async {
@@ -275,7 +297,16 @@ void main() {
       fake.onSearch = (query) {
         searches++;
         if (query == '夜に駆ける YOASOBI') {
-          return [_songRow(id: 1, name: 'Unrelated Song', durationMs: 261000)];
+          // A different act and length: with the title ignored this is still
+          // not this recording, so the title-only pass has to run.
+          return [
+            _songRow(
+              id: 1,
+              name: 'Unrelated Song',
+              artist: 'Somebody Else',
+              durationMs: 200000,
+            ),
+          ];
         }
         return [_songRow(id: 2, name: '夜に駆ける', durationMs: 261000)];
       };

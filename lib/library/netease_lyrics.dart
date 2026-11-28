@@ -77,9 +77,13 @@ class NeteaseLyrics implements LyricsQuerySource {
   DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _blockedUntil;
 
-  /// In-memory `trackFingerprint -> NetEase songId` cache so repeated lookups
-  /// for the same track skip `/api/search/get`.
-  final Map<String, int> _songIdCache = {};
+  /// In-memory `trackFingerprint -> chosen song` cache so repeated lookups
+  /// for the same track skip `/api/search/get` without losing the match
+  /// confidence the first search earned.
+  final Map<String, ({int id, double confidence})> _songIdCache = {};
+
+  @override
+  double get weight => LyricsWeights.netease;
 
   @override
   Future<LyricsLookup> findLyrics(LyricsRequest song) {
@@ -104,9 +108,9 @@ class NeteaseLyrics implements LyricsQuerySource {
         duration: song.duration,
       );
 
-      int? songId = _songIdCache[fingerprint];
-      if (songId == null) {
-        _NeteaseSong? best;
+      var cached = _songIdCache[fingerprint];
+      if (cached == null) {
+        ({_NeteaseSong song, double confidence})? best;
         for (final query in queries) {
           final search = await _searchSongs(query, limit: 10);
           if (!search.settled) return LyricsLookup.unknown;
@@ -114,11 +118,11 @@ class NeteaseLyrics implements LyricsQuerySource {
           if (best != null) break;
         }
         if (best == null) return LyricsLookup.missing;
-        songId = best.id;
-        _rememberSongId(fingerprint, songId);
+        cached = (id: best.song.id, confidence: best.confidence);
+        _rememberSongId(fingerprint, cached);
       }
 
-      final fetched = await _fetchLyric(songId);
+      final fetched = await _fetchLyric(cached.id);
       if (!fetched.settled) return LyricsLookup.unknown;
       final lyrics = fetched.lyrics;
       if (lyrics == null || lyrics.isEmpty) return LyricsLookup.missing;
@@ -126,7 +130,8 @@ class NeteaseLyrics implements LyricsQuerySource {
         result: LyricsHit(
           lyrics: lyrics,
           origin: LyricsOrigin.netease,
-          id: songId,
+          id: cached.id,
+          accuracy: lyricsAccuracy(cached.confidence),
         ),
         settled: true,
       );
@@ -168,11 +173,11 @@ class NeteaseLyrics implements LyricsQuerySource {
     });
   }
 
-  void _rememberSongId(String fingerprint, int songId) {
+  void _rememberSongId(String fingerprint, ({int id, double confidence}) song) {
     if (_songIdCache.length >= _maxSongIdCacheEntries) {
       _songIdCache.remove(_songIdCache.keys.first);
     }
-    _songIdCache[fingerprint] = songId;
+    _songIdCache[fingerprint] = song;
   }
 
   Future<T> _serialized<T>(T fallback, Future<T> Function() task) {
@@ -294,7 +299,7 @@ class NeteaseLyrics implements LyricsQuerySource {
   /// edition suffix, a translated title, or an artist credited in another
   /// script. The service's own aliases travel with the row and are matched
   /// too.
-  static _NeteaseSong? _pickBest(
+  static ({_NeteaseSong song, double confidence})? _pickBest(
     List<_NeteaseSong> candidates,
     LyricsRequest song,
   ) {
@@ -307,11 +312,11 @@ class NeteaseLyrics implements LyricsQuerySource {
       duration: song.duration,
     );
 
-    _NeteaseSong? best;
+    ({_NeteaseSong song, double confidence})? best;
     var bestScore = -1.0;
 
     for (final candidate in candidates) {
-      final score = lyricsMatchScore(
+      final match = matchLyrics(
         wanted,
         TrackIdentity.ofRequest(
           title: candidate.title,
@@ -320,10 +325,13 @@ class NeteaseLyrics implements LyricsQuerySource {
           duration: candidate.duration,
         ),
         candidateTitles: candidate.aliases,
+        // NetEase's own title is the least reliable field it sends: the act
+        // and length are what say this is the recording.
+        ignoreTitle: true,
       );
-      if (score == null || score <= bestScore) continue;
-      bestScore = score;
-      best = candidate;
+      if (match == null || match.score <= bestScore) continue;
+      bestScore = match.score;
+      best = (song: candidate, confidence: match.confidence);
     }
 
     return best;
