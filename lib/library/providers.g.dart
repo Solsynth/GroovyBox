@@ -2672,13 +2672,13 @@ String _$lyricsQuerySourcesHash() =>
     r'fbfd47d275ea04f6847153c31c7649c8162dc804';
 
 /// Resolves lyrics: stored answer first, then the library, then the query
-/// sources.
+/// sources ordered for the playing library.
 
 @ProviderFor(lyricsResolver)
 final lyricsResolverProvider = LyricsResolverProvider._();
 
 /// Resolves lyrics: stored answer first, then the library, then the query
-/// sources.
+/// sources ordered for the playing library.
 
 final class LyricsResolverProvider
     extends
@@ -2689,7 +2689,7 @@ final class LyricsResolverProvider
         >
     with $FutureModifier<LyricsResolver>, $FutureProvider<LyricsResolver> {
   /// Resolves lyrics: stored answer first, then the library, then the query
-  /// sources.
+  /// sources ordered for the playing library.
   LyricsResolverProvider._()
     : super(
         from: null,
@@ -2716,7 +2716,7 @@ final class LyricsResolverProvider
   }
 }
 
-String _$lyricsResolverHash() => r'7e83fd993674b198c51f6b0fa37cff74a376d3a2';
+String _$lyricsResolverHash() => r'711a1558b4605a5611596234339856ef1cdc5d84';
 
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.

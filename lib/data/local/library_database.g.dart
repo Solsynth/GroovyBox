@@ -1654,9 +1654,10 @@ class LyricsRow extends DataClass implements Insertable<LyricsRow> {
   /// reader who has since switched to Chinese.
   final String? translationLanguage;
 
-  /// Which engine wrote it: `'google'` or `'llm'`. Kept with the layer so
-  /// turning the opt-in model on (or off) re-translates from the stored words
-  /// instead of serving the other engine's voice until the row expires.
+  /// Which engine wrote it: `'pulsar'` for the app's translation pass. Kept
+  /// with the layer so a change of translation service re-translates from the
+  /// stored words instead of serving the old engine's voice until the row
+  /// expires.
   final String? translationEngine;
   const LyricsRow({
     required this.trackId,

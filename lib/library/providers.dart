@@ -1036,8 +1036,8 @@ Future<LyricsResolver> lyricsResolver(Ref ref) async => LyricsResolver(
       playingSourceId: playing?.id,
     );
   },
-  // Read per lookup, not watched: picking a model, or signing in, changes
-  // which engine the next translation uses without rebuilding the resolver.
+  // Read per lookup, not watched: signing in changes which account the next
+  // translation uses without rebuilding the resolver.
   enricherFor: () async => LyricsEnricher(
     translator: await ref.read(lyricsLineTranslatorProvider.future),
   ),
@@ -1063,7 +1063,7 @@ Future<Lyrics> songLyrics(Ref ref, LyricsRequest song) async {
 /// Auto-disposed: the pane watching it is the only thing that wants it, and a
 /// finished translation is already in the stored row, so the next read is a
 /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-/// — a model completing a page of lyrics takes seconds, and the words must not
+/// — a server completing a page of lyrics takes seconds, and the words must not
 /// wait behind that.
 ///
 /// [languageCode] is the app's current language: a language change gives the

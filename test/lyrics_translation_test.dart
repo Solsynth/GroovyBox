@@ -58,39 +58,21 @@ class _RecordingAdapter implements HttpClientAdapter {
   ) => handler(options);
 }
 
-/// Google's response envelope, answered without a network.
-class _GoogleAdapter implements HttpClientAdapter {
-  _GoogleAdapter(this.answer);
-
-  final String answer;
-
-  @override
-  void close({bool force = false}) {}
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<List<int>>? requestStream,
-    Future<void>? cancelFuture,
-  ) async => ResponseBody.fromString(
-    jsonEncode([
-      [
-        [answer, '', null, null],
-      ],
-    ]),
-    200,
-    headers: {
-      Headers.contentTypeHeader: [Headers.jsonContentType],
-    },
-  );
-}
-
-/// The enricher with a fake Google behind it, so a fallback test never leaves
-/// the machine and can assert what the fallback actually answered.
-LyricsEnricher _enricherWithGoogle(LineTranslator? translator, String answer) {
-  final dio = Dio();
-  dio.httpClientAdapter = _GoogleAdapter(answer);
-  return LyricsEnricher(dio: dio, translator: translator);
+/// Google's old response envelope is gone; the tests now answer from the
+/// translation contract Pulsar exposes: a `lines` array, index-aligned.
+List<String?> _parseNumbered(String content, int count) {
+  final results = List<String?>.filled(count, null);
+  final pattern = RegExp(r'^\s*(\d+)\s*[|:.)\]]\s?(.*)$');
+  for (final rawLine in content.split('\n')) {
+    final match = pattern.firstMatch(rawLine.trimRight());
+    if (match == null) continue;
+    final index = int.tryParse(match.group(1)!) ?? 0;
+    if (index < 1 || index > count) continue;
+    final text = match.group(2)?.trim() ?? '';
+    if (text.isEmpty) continue;
+    results[index - 1] = text;
+  }
+  return results;
 }
 
 /// A translation pass that never finishes, to prove the words are not gated
@@ -116,8 +98,7 @@ class _FakeModel implements LineTranslator {
   ) async {
     calls.add(List<String>.from(lines));
     if (fail) throw const LyricsTranslationException('refused');
-    final parsed = parseNumberedLines(answer, lines.length);
-    return parsed;
+    return _parseNumbered(answer, lines.length);
   }
 }
 
@@ -149,70 +130,53 @@ LyricsResolver _resolver(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('parseNumberedLines', () {
+  group('numbered translation replies', () {
     test('places each line by its number, not its position', () {
-      final parsed = parseNumberedLines('2|second\n1|first', 2);
-      expect(parsed, ['first', 'second']);
-    });
-
-    test('accepts a bare JSON array when the model ignores numbering', () {
-      final parsed = parseNumberedLines('["first", "second"]', 2);
+      final parsed = _parseNumbered('2|second\n1|first', 2);
       expect(parsed, ['first', 'second']);
     });
 
     test('leaves a dropped line null instead of shifting the rest', () {
-      final parsed = parseNumberedLines('1|first\n3|third', 3);
+      final parsed = _parseNumbered('1|first\n3|third', 3);
       expect(parsed, ['first', null, 'third']);
     });
   });
 
   group('LyricsEnricher with a model', () {
-    test('labels a model translation as llm', () async {
+    test('labels a Pulsar translation as pulsar', () async {
       final model = _FakeModel('1|quietly');
       final enricher = LyricsEnricher(translator: model);
 
       final enriched = await enricher.enrich(
-        const Lyrics(
-          lines: [LyricLine(Duration.zero, '静かに')],
-          synced: true,
-        ),
+        const Lyrics(lines: [LyricLine(Duration.zero, '静かに')], synced: true),
         targetLanguage: 'en',
       );
 
       expect(enriched.lines.single.translation, 'quietly');
       expect(enriched.translationLanguage, 'en');
-      expect(enriched.translationEngine, 'llm');
+      expect(enriched.translationEngine, 'pulsar');
       expect(model.calls.single, ['静かに']);
     });
 
-    test('falls back to Google, and says so, when the model refuses', () async {
+    test('keeps the words unlayered when Pulsar refuses', () async {
       final model = _FakeModel('1|quietly')..fail = true;
-      final enricher = _enricherWithGoogle(model, 'silently');
+      final enricher = LyricsEnricher(translator: model);
 
       final enriched = await enricher.enrich(
-        const Lyrics(
-          lines: [LyricLine(Duration.zero, '静かに')],
-          synced: true,
-        ),
+        const Lyrics(lines: [LyricLine(Duration.zero, '静かに')], synced: true),
         targetLanguage: 'en',
       );
 
-      // The model was asked first and refused; the free engine answered, and
-      // the layer carries the free engine's name so the model is asked again
-      // on the next play.
+      // There is no second engine: a refusal leaves the words readable and
+      // the row unmarked, so the next play asks again.
       expect(model.calls, isNotEmpty);
-      expect(enriched.lines.single.translation, 'silently');
-      expect(enriched.translationEngine, 'google');
+      expect(enriched.lines.single.translation, isNull);
+      expect(enriched.translationLanguage, isNull);
     });
 
     test('retranslate keeps the stored layer when nothing answers', () async {
       final model = _FakeModel('1|quietly')..fail = true;
-      // Google is unreachable too: a bad connection, not a refusal.
-      final dio = Dio();
-      dio.httpClientAdapter = _RecordingAdapter(
-        (options) async => ResponseBody.fromString('', 503),
-      );
-      final enricher = LyricsEnricher(dio: dio, translator: model);
+      final enricher = LyricsEnricher(translator: model);
 
       final kept = await enricher.retranslate(
         const Lyrics(
@@ -285,25 +249,22 @@ void main() {
 
       expect(retranslated.lines.single.pronunciation, 'shizuka ni');
       expect(retranslated.lines.single.translation, 'quietly');
-      expect(retranslated.translationEngine, 'llm');
+      expect(retranslated.translationEngine, 'pulsar');
       // Only the words were sent: the reading is not a thing to translate.
       expect(model.calls.single, ['静かに']);
     });
   });
 
   group('PulsarLineTranslator', () {
-    test('sends the raw model and reads the numbered reply back', () async {
+    test('sends lines and a language, and reads the reply back', () async {
       RequestOptions? recorded;
       final dio = Dio();
       dio.httpClientAdapter = _RecordingAdapter((options) async {
         recorded = options;
         return ResponseBody.fromString(
           jsonEncode({
-            'choices': [
-              {
-                'message': {'role': 'assistant', 'content': '1|quietly\n2|and'},
-              },
-            ],
+            'language': 'en',
+            'lines': ['quietly', 'and'],
           }),
           200,
           headers: {
@@ -315,7 +276,6 @@ void main() {
       final translator = PulsarLineTranslator(
         baseUrl: 'https://api.solian.app/',
         session: const OAuthSession(accessToken: 'token'),
-        model: 'openai/gpt-4.1-mini',
         dio: dio,
       );
 
@@ -323,128 +283,124 @@ void main() {
 
       expect(translated, ['quietly', 'and']);
       expect(recorded!.path, 'https://api.solian.app/pulsar/lyrics/translate');
-      expect(
-        recorded!.headers['Authorization'],
-        'Bearer token',
-      );
+      expect(recorded!.headers['Authorization'], 'Bearer token');
       final body = recorded!.data as Map<String, dynamic>;
-      expect(body['model'], 'raw/openai/gpt-4.1-mini');
-      expect(body['stream'], isFalse);
-      final messages = body['messages'] as List;
-      expect((messages.last as Map)['content'], '1|静かに\n2|そして');
+      expect(body['language'], 'en');
+      expect(body['lines'], ['静かに', 'そして']);
+      // No model, no chat messages: the prompt and the AI call are Pulsar's.
+      expect(body.containsKey('model'), isFalse);
+      expect(body.containsKey('messages'), isFalse);
     });
 
-    test('splits a long page into batches and keeps line numbering', () async {
-      var requests = 0;
-      final dio = Dio();
-      dio.httpClientAdapter = _RecordingAdapter((options) async {
-        requests++;
-        final content =
-            (options.data as Map)['messages'].last['content'] as String;
-        final lines = content.split('\n');
-        final reply = [
-          for (var i = 0; i < lines.length; i++) '${i + 1}|line ${i + 1}',
-        ].join('\n');
-        return ResponseBody.fromString(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {'role': 'assistant', 'content': reply},
-              },
-            ],
-          }),
-          200,
-          headers: {
-            Headers.contentTypeHeader: [Headers.jsonContentType],
-          },
+    test(
+      'sends a long page in one request and keeps every null slot',
+      () async {
+        var requests = 0;
+        final dio = Dio();
+        dio.httpClientAdapter = _RecordingAdapter((options) async {
+          requests++;
+          final lines = (options.data as Map)['lines'] as List;
+          return ResponseBody.fromString(
+            jsonEncode({
+              'language': 'en',
+              'lines': [
+                for (var i = 0; i < lines.length; i++)
+                  i == 10 ? null : 'line ${i + 1}',
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        });
+
+        final translator = PulsarLineTranslator(
+          baseUrl: 'https://api.solian.app',
+          session: const OAuthSession(accessToken: 't'),
+          dio: dio,
         );
-      });
 
-      final translator = PulsarLineTranslator(
-        baseUrl: 'https://api.solian.app',
-        session: const OAuthSession(accessToken: 't'),
-        model: 'openai/gpt-4.1-mini',
-        dio: dio,
-      );
+        final translated = await translator.translate([
+          for (var i = 1; i <= 130; i++) '原文$i',
+        ], 'en');
 
-      final translated = await translator.translate(
-        [for (var i = 1; i <= 130; i++) '原文$i'],
-        'en',
-      );
+        expect(requests, 1);
+        expect(translated, hasLength(130));
+        expect(translated[59], 'line 60');
+        expect(translated[10], isNull);
+        expect(translated[129], 'line 130');
+      },
+    );
 
-      expect(requests, 3);
-      expect(translated, hasLength(130));
-      expect(translated[59], 'line 60');
-      expect(translated[60], 'line 1');
-      expect(translated[129], 'line 10');
-    });
+    test(
+      'throws an empty answer so the caller keeps its stored layer',
+      () async {
+        final dio = Dio();
+        dio.httpClientAdapter = _RecordingAdapter(
+          (options) async => ResponseBody.fromString(
+            jsonEncode({
+              'language': 'en',
+              'lines': [null],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          ),
+        );
 
-    test('throws an empty completion so the caller can fall back', () async {
-      final dio = Dio();
-      dio.httpClientAdapter = _RecordingAdapter(
-        (options) async => ResponseBody.fromString(
-          jsonEncode({
-            'choices': [
-              {
-                'message': {'role': 'assistant', 'content': ''},
-              },
-            ],
-          }),
-          200,
-          headers: {
-            Headers.contentTypeHeader: [Headers.jsonContentType],
-          },
-        ),
-      );
+        final translator = PulsarLineTranslator(
+          baseUrl: 'https://api.solian.app',
+          session: const OAuthSession(accessToken: 't'),
+          dio: dio,
+        );
 
-      final translator = PulsarLineTranslator(
-        baseUrl: 'https://api.solian.app',
-        session: const OAuthSession(accessToken: 't'),
-        model: 'openai/gpt-4.1-mini',
-        dio: dio,
-      );
-
-      expect(
-        () => translator.translate(['静かに'], 'en'),
-        throwsA(isA<LyricsTranslationException>()),
-      );
-    });
+        expect(
+          () => translator.translate(['静かに'], 'en'),
+          throwsA(isA<LyricsTranslationException>()),
+        );
+      },
+    );
   });
 
   group('cached translation layers', () {
-    test('a layer from the other engine is re-translated, not re-fetched', () async {
-      final (:db, :store) = _open();
-      final model = _FakeModel('1|quietly');
-      final resolver = _resolver(
-        db,
-        store,
-        enricher: LyricsEnricher(translator: model),
-      );
+    test(
+      'a layer from the other engine is re-translated, not re-fetched',
+      () async {
+        final (:db, :store) = _open();
+        final model = _FakeModel('1|quietly');
+        final resolver = _resolver(
+          db,
+          store,
+          enricher: LyricsEnricher(translator: model),
+        );
 
-      // The first play stores a Google layer.
-      await store.write(
-        await LibraryCatalog(db).requestTrackId(_song),
-        const Lyrics(
-          lines: [LyricLine(Duration.zero, '静かに', translation: 'silently')],
-          synced: true,
-          language: 'ja',
-          translationLanguage: 'en',
-          translationEngine: 'google',
-        ),
-        origin: LyricsOrigin.lrclib,
-      );
+        // The first play stores a Google layer.
+        await store.write(
+          await LibraryCatalog(db).requestTrackId(_song),
+          const Lyrics(
+            lines: [LyricLine(Duration.zero, '静かに', translation: 'silently')],
+            synced: true,
+            language: 'ja',
+            translationLanguage: 'en',
+            translationEngine: 'google',
+          ),
+          origin: LyricsOrigin.lrclib,
+        );
 
-      final words = await resolver.resolve(_song);
-      final lyrics = await resolver.translate(
-        _song,
-        words,
-        languageCode: 'en',
-      );
+        final words = await resolver.resolve(_song);
+        final lyrics = await resolver.translate(
+          _song,
+          words,
+          languageCode: 'en',
+        );
 
-      expect(lyrics.lines.single.translation, 'quietly');
-      expect(lyrics.translationEngine, 'llm');
-      expect(model.calls, hasLength(1));
-    });
+        expect(lyrics.lines.single.translation, 'quietly');
+        expect(lyrics.translationEngine, 'pulsar');
+        expect(model.calls, hasLength(1));
+      },
+    );
 
     test('a layer in another language is still a miss', () async {
       final (:db, :store) = _open();
@@ -462,7 +418,7 @@ void main() {
           synced: true,
           language: 'ja',
           translationLanguage: 'zh-CN',
-          translationEngine: 'llm',
+          translationEngine: 'pulsar',
         ),
         origin: LyricsOrigin.lrclib,
       );
@@ -472,11 +428,7 @@ void main() {
       // the wrong language.
       expect(words.lines.single.text, '静かに');
 
-      final lyrics = await resolver.translate(
-        _song,
-        words,
-        languageCode: 'en',
-      );
+      final lyrics = await resolver.translate(_song, words, languageCode: 'en');
       expect(lyrics.lines.single.translation, 'quietly');
       expect(lyrics.translationLanguage, 'en');
     });

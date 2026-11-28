@@ -7,9 +7,7 @@ import 'package:groovy_box/library/track_identity.dart';
 
 /// An in-memory library, so the suite never touches the device's real file.
 /// [now] is mutable so a test can age a row without waiting a day.
-({LibraryDatabase db, LyricsStore store}) _open({
-  DateTime Function()? now,
-}) {
+({LibraryDatabase db, LyricsStore store}) _open({DateTime Function()? now}) {
   final db = LibraryDatabase(NativeDatabase.memory());
   addTearDown(db.close);
   return (db: db, store: LyricsStore(db, clock: now ?? DateTime.now));
@@ -74,13 +72,13 @@ void main() {
         synced: true,
         language: 'ja',
         translationLanguage: 'en',
-        translationEngine: 'llm',
+        translationEngine: 'pulsar',
       ),
       origin: LyricsOrigin.lrclib,
     );
 
     final stored = await store.read(trackId);
-    expect(stored!.lyrics.translationEngine, 'llm');
+    expect(stored!.lyrics.translationEngine, 'pulsar');
     expect(stored.lyrics.translationLanguage, 'en');
   });
 
@@ -143,36 +141,43 @@ void main() {
     expect(await store.count(), 0);
   });
 
-  test('a second source serving the same song reads the stored words', () async {
-    final (:db, :store) = _open();
-    final onServer = await db.resolveTrack(
-      TrackIdentity(
-        title: 'Yellow',
-        artist: 'Coldplay',
-        duration: const Duration(seconds: 266),
-      ),
-      sourceId: 'jellyfin',
-      externalId: 'movie-1',
-    );
-    await store.write(onServer, _timed(), origin: LyricsOrigin.lrclib);
+  test(
+    'a second source serving the same song reads the stored words',
+    () async {
+      final (:db, :store) = _open();
+      final onServer = await db.resolveTrack(
+        TrackIdentity(
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: const Duration(seconds: 266),
+        ),
+        sourceId: 'jellyfin',
+        externalId: 'movie-1',
+      );
+      await store.write(onServer, _timed(), origin: LyricsOrigin.lrclib);
 
-    // Same song, different server: the title is tagged differently and the
-    // length is a second off, which is what a second scanner looks like.
-    final onOtherServer = await db.resolveTrack(
-      TrackIdentity(
-        title: 'Yellow (Remastered 2011)',
-        artist: 'coldplay',
-        duration: const Duration(seconds: 267),
-      ),
-      sourceId: 'subsonic',
-      externalId: 'song-9',
-    );
+      // Same song, different server: the title is tagged differently and the
+      // length is a second off, which is what a second scanner looks like.
+      final onOtherServer = await db.resolveTrack(
+        TrackIdentity(
+          title: 'Yellow (Remastered 2011)',
+          artist: 'coldplay',
+          duration: const Duration(seconds: 267),
+        ),
+        sourceId: 'subsonic',
+        externalId: 'song-9',
+      );
 
-    expect(onOtherServer, onServer, reason: 'one row per song, not per source');
-    expect(
-      (await store.read(onOtherServer))!.lyrics.lines,
-      hasLength(2),
-      reason: 'the words follow the song, not the server',
-    );
-  });
+      expect(
+        onOtherServer,
+        onServer,
+        reason: 'one row per song, not per source',
+      );
+      expect(
+        (await store.read(onOtherServer))!.lyrics.lines,
+        hasLength(2),
+        reason: 'the words follow the song, not the server',
+      );
+    },
+  );
 }

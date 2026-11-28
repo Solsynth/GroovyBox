@@ -225,13 +225,12 @@ class LyricsTranslationEnabled extends Notifier<bool> {
   }
 }
 
-/// The Persona model (`provider/model-name`) that translates lyrics, or null
-/// for Google Translate.
+/// The Persona model (`provider/model-name`) a previous device chose for
+/// lyric translation.
 ///
-/// This one pref *is* the opt-in: nothing optional is sent anywhere until a
-/// model is named here, and clearing it returns the device to the free engine.
-/// Stored as the catalogue id rather than a display name so the same choice
-/// survives a friendly rename of the agent.
+/// Kept so an old backup can still restore it, but no longer used: Pulsar now
+/// owns the translation agent and model, and the app only sends text and a
+/// language. New devices simply leave this unset.
 @Riverpod(keepAlive: true)
 class LyricsLlmModel extends Notifier<String?> {
   @override

@@ -1,11 +1,9 @@
 /// Romanizes CJK lyrics and generates translations when missing.
 library;
 
-import 'dart:convert';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
-import 'package:dio/dio.dart';
 import 'package:kana_kit/kana_kit.dart';
 import 'package:kuromoji/kuromoji.dart';
 // ignore: implementation_imports
@@ -18,28 +16,18 @@ import 'lyrics_translator.dart';
 /// Detects CJK text, generates Romanization (Romaji for Japanese, Pinyin for
 /// Chinese, Hangul Romanization for Korean), and translates lines.
 ///
-/// Translation runs on Google's free web endpoint unless the caller hands in a
-/// [LineTranslator] — the opt-in LLM path — and falls back to Google when that
-/// translator fails, so a refused or unreachable model costs a worse
-/// translation rather than none.
+/// Translation goes through the signed-in account's Pulsar server. Pulsar owns
+/// the prompt, batching and AI call; the app never asks Google or an AI
+/// provider directly.
 class LyricsEnricher {
-  LyricsEnricher({Dio? dio, this.translator})
-      : _dio = dio ??
-            Dio(
-              BaseOptions(
-                connectTimeout: const Duration(seconds: 4),
-                receiveTimeout: const Duration(seconds: 5),
-              ),
-            );
+  LyricsEnricher({this.translator});
 
-  final Dio _dio;
-
-  /// The opt-in engine, or null for Google Translate alone.
+  /// The translation engine, or null when no account is signed in.
   final LineTranslator? translator;
 
   /// Which engine a translation written by this enricher is labelled with:
   /// what the stored layer is cached under and compared against later.
-  String get engine => translator == null ? 'google' : 'llm';
+  String get engine => 'pulsar';
 
   static Tokenizer? _tokenizer;
   static bool _initialized = false;
@@ -136,10 +124,18 @@ class LyricsEnricher {
   /// [targetLanguage] is the language the reader wants. A layer in another
   /// language is stale too — and left alone by [needsLayers], which says
   /// nothing about the language it is layered over.
-  bool needsTranslation(Lyrics lyrics, {String? targetLanguage, String? engine}) {
+  bool needsTranslation(
+    Lyrics lyrics, {
+    String? targetLanguage,
+    String? engine,
+  }) {
     if (lyrics.isEmpty) return false;
     if (_hasDuplicateLayers(lyrics)) return true;
-    if (translationIsStale(lyrics, targetLanguage: targetLanguage, engine: engine)) {
+    if (translationIsStale(
+      lyrics,
+      targetLanguage: targetLanguage,
+      engine: engine,
+    )) {
       return true;
     }
     return lyrics.lines.any(
@@ -151,7 +147,7 @@ class LyricsEnricher {
   /// engine this device no longer translates with.
   ///
   /// A stale layer is replaced, not filled in: [translate] leaves an existing
-  /// line alone, so a Google sentence would survive a switch to the model.
+  /// line alone, so an older engine's sentence would survive a switch.
   /// A layer this app did not generate has no engine and is left to the
   /// translation pass to fill around, never to throw away.
   bool translationIsStale(
@@ -328,12 +324,11 @@ class LyricsEnricher {
     }
   }
 
-  /// Translates lyric lines, preferring the opt-in [translator] and falling
-  /// back to Google's web endpoint.
+  /// Translates lyric lines through the account's Pulsar server.
   ///
   /// The engine that answered is returned with the lines: the layer is cached
-  /// under it, so a song translated by the fallback is re-translated when the
-  /// chosen engine works again instead of being served as the model's.
+  /// under it, so a song translated before the engine changed is re-translated
+  /// instead of being served as the current engine's.
   Future<({String engine, List<String?> lines})> _translateBatch(
     List<String> lines,
     String targetLang,
@@ -347,48 +342,14 @@ class LyricsEnricher {
         final translated = await llm.translate(lines, targetLang);
         if (translated.length == lines.length &&
             translated.any((line) => line != null && line.trim().isNotEmpty)) {
-          return (engine: 'llm', lines: translated);
+          return (engine: engine, lines: translated);
         }
       } catch (_) {
-        // Refused, unreachable or empty: Google still gets a turn, and the
-        // layer is labelled `google`, so the model is asked again next time.
+        // Refused, unreachable or empty: the words stay readable without a
+        // translation, and the next play asks again.
       }
     }
-    return (
-      engine: 'google',
-      lines: await _translateWithGoogle(lines, targetLang),
-    );
-  }
-
-  /// Google Translate's free web endpoint, one joined request per batch.
-  Future<List<String?>> _translateWithGoogle(
-    List<String> lines,
-    String targetLang,
-  ) async {
-    try {
-      final response = await _dio.get(
-        'https://translate.googleapis.com/translate_a/single',
-        queryParameters: {
-          'client': 'gtx',
-          'sl': 'auto',
-          'tl': targetLang,
-          'dt': 't',
-          'q': lines.join('\n'),
-        },
-        options: Options(responseType: ResponseType.plain),
-      );
-      final decoded = jsonDecode(response.data as String);
-      if (decoded is List && decoded.isNotEmpty && decoded[0] is List) {
-        final text = (decoded[0] as List)
-            .map((item) => item is List && item.isNotEmpty ? item[0] : '')
-            .join();
-        final split = text.split('\n');
-        if (split.length == lines.length) {
-          return split.map((s) => s.trim().isEmpty ? null : s.trim()).toList();
-        }
-      }
-    } catch (_) {}
-    return List<String?>.filled(lines.length, null);
+    return (engine: engine, lines: List<String?>.filled(lines.length, null));
   }
 
   /// Enriches [lyrics] by generating Romanization for CJK lines and translating
@@ -422,8 +383,9 @@ class LyricsEnricher {
       return [for (final line in lyrics.lines) _romanize(line, songLang)];
     }
 
-    final withPronunciation =
-        _needsIsolate(lyrics.lines) ? await Isolate.run(romanizeAll) : await romanizeAll();
+    final withPronunciation = _needsIsolate(lyrics.lines)
+        ? await Isolate.run(romanizeAll)
+        : await romanizeAll();
 
     return Lyrics(
       lines: [for (final line in withPronunciation) _withoutDuplicates(line)],
@@ -509,16 +471,17 @@ class LyricsEnricher {
           translated.toLowerCase() != original &&
           translated.toLowerCase() !=
               finalLines[index].pronunciation?.trim().toLowerCase()) {
-        finalLines[index] =
-            finalLines[index].withLayers(translation: translated);
+        finalLines[index] = finalLines[index].withLayers(
+          translation: translated,
+        );
         applied++;
       }
     }
 
     // A line that already carried a translation is not evidence this batch
     // worked: only a line this pass filled counts as a landing. Claiming the
-    // engine off an old line would cache a Google layer as the model's and
-    // never ask the model again.
+    // engine off an old line would cache another engine's layer as this one's
+    // and never ask again.
     final landed = applied > 0;
     return Lyrics(
       lines: finalLines,
@@ -538,10 +501,7 @@ class LyricsEnricher {
   /// Used when the stored layer came from another engine: the words and their
   /// readings are already there and are kept, so switching translators costs
   /// one translation request, not another lyric lookup.
-  Future<Lyrics> retranslate(
-    Lyrics lyrics, {
-    String? targetLanguage,
-  }) async {
+  Future<Lyrics> retranslate(Lyrics lyrics, {String? targetLanguage}) async {
     if (lyrics.isEmpty) return lyrics;
     final retranslated = await translate(
       Lyrics(
@@ -560,10 +520,10 @@ class LyricsEnricher {
       ),
       targetLanguage: targetLanguage ?? resolveTargetLanguage(),
     );
-    // Neither engine answered — offline, refused, expired token. The stored
-    // layer is still readable, and losing it would make flipping the switch
-    // on a bad connection cost the reader their translation; the stale engine
-    // stays labelled, so the re-translation is tried again on the next play.
+    // Pulsar did not answer — offline, refused, expired token. The stored
+    // layer is still readable, and losing it would make a bad connection cost
+    // the reader their translation; the stale engine stays labelled, so the
+    // re-translation is tried again on the next play.
     final landed = retranslated.lines.any((line) => line.translation != null);
     return landed ? retranslated : lyrics;
   }

@@ -516,33 +516,30 @@ abstract class _$LyricsTranslationEnabled extends $Notifier<bool> {
   }
 }
 
-/// The Persona model (`provider/model-name`) that translates lyrics, or null
-/// for Google Translate.
+/// The Persona model (`provider/model-name`) a previous device chose for
+/// lyric translation.
 ///
-/// This one pref *is* the opt-in: nothing optional is sent anywhere until a
-/// model is named here, and clearing it returns the device to the free engine.
-/// Stored as the catalogue id rather than a display name so the same choice
-/// survives a friendly rename of the agent.
+/// Kept so an old backup can still restore it, but no longer used: Pulsar now
+/// owns the translation agent and model, and the app only sends text and a
+/// language. New devices simply leave this unset.
 
 @ProviderFor(LyricsLlmModel)
 final lyricsLlmModelProvider = LyricsLlmModelProvider._();
 
-/// The Persona model (`provider/model-name`) that translates lyrics, or null
-/// for Google Translate.
+/// The Persona model (`provider/model-name`) a previous device chose for
+/// lyric translation.
 ///
-/// This one pref *is* the opt-in: nothing optional is sent anywhere until a
-/// model is named here, and clearing it returns the device to the free engine.
-/// Stored as the catalogue id rather than a display name so the same choice
-/// survives a friendly rename of the agent.
+/// Kept so an old backup can still restore it, but no longer used: Pulsar now
+/// owns the translation agent and model, and the app only sends text and a
+/// language. New devices simply leave this unset.
 final class LyricsLlmModelProvider
     extends $NotifierProvider<LyricsLlmModel, String?> {
-  /// The Persona model (`provider/model-name`) that translates lyrics, or null
-  /// for Google Translate.
+  /// The Persona model (`provider/model-name`) a previous device chose for
+  /// lyric translation.
   ///
-  /// This one pref *is* the opt-in: nothing optional is sent anywhere until a
-  /// model is named here, and clearing it returns the device to the free engine.
-  /// Stored as the catalogue id rather than a display name so the same choice
-  /// survives a friendly rename of the agent.
+  /// Kept so an old backup can still restore it, but no longer used: Pulsar now
+  /// owns the translation agent and model, and the app only sends text and a
+  /// language. New devices simply leave this unset.
   LyricsLlmModelProvider._()
     : super(
         from: null,
@@ -572,13 +569,12 @@ final class LyricsLlmModelProvider
 
 String _$lyricsLlmModelHash() => r'897f68444528c4ba77907eb1e6e806ed6bfe2501';
 
-/// The Persona model (`provider/model-name`) that translates lyrics, or null
-/// for Google Translate.
+/// The Persona model (`provider/model-name`) a previous device chose for
+/// lyric translation.
 ///
-/// This one pref *is* the opt-in: nothing optional is sent anywhere until a
-/// model is named here, and clearing it returns the device to the free engine.
-/// Stored as the catalogue id rather than a display name so the same choice
-/// survives a friendly rename of the agent.
+/// Kept so an old backup can still restore it, but no longer used: Pulsar now
+/// owns the translation agent and model, and the app only sends text and a
+/// language. New devices simply leave this unset.
 
 abstract class _$LyricsLlmModel extends $Notifier<String?> {
   String? build();

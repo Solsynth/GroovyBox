@@ -45,9 +45,9 @@ class LyricsResolver {
   final LyricsEnricher? _enricher;
 
   /// Builds the enricher for one lookup — normally one that carries the
-  /// opt-in translator when the account has one. Read per call rather than
-  /// captured, so picking a model mid-session joins the next lookup without
-  /// the long-lived resolver being rebuilt.
+  /// account's Pulsar translator. Read per call rather than captured, so
+  /// signing in mid-session joins the next lookup without the long-lived
+  /// resolver being rebuilt.
   final Future<LyricsEnricher> Function()? enricherFor;
 
   /// The enricher this lookup uses.
@@ -131,14 +131,13 @@ class LyricsResolver {
       }
     }
 
-    Future<void> remember(Lyrics lyrics, LyricsOrigin origin, {int? remoteId}) async {
+    Future<void> remember(
+      Lyrics lyrics,
+      LyricsOrigin origin, {
+      int? remoteId,
+    }) async {
       if (trackId == null) return;
-      await store?.write(
-        trackId,
-        lyrics,
-        origin: origin,
-        remoteId: remoteId,
-      );
+      await store?.write(trackId, lyrics, origin: origin, remoteId: remoteId);
     }
 
     final library = await _fromLibrary(song);
@@ -269,14 +268,10 @@ class LyricsResolver {
     final targetLang = languageCode == null
         ? null
         : LyricsEnricher.targetLanguageFor(languageCode);
-    final enriched = await enricher.enrich(
-      lyrics,
-      targetLanguage: targetLang,
-    );
+    final enriched = await enricher.enrich(lyrics, targetLanguage: targetLang);
     if (trackId != null) {
       await store?.write(trackId, enriched, origin: LyricsOrigin.manual);
     }
     return enriched;
   }
-
 }
