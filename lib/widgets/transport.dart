@@ -202,34 +202,37 @@ class Transport extends ConsumerWidget {
     final skipSize = compact ? 22.0 : 32.0;
     final gap = compact ? SolSpace.sm : SolSpace.md;
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        IconButton(
-          tooltip: 'playerPrevious'.tr(),
-          onPressed: controller.previous,
-          visualDensity: compact ? VisualDensity.compact : null,
-          iconSize: skipSize,
-          icon: const Icon(Symbols.skip_previous_rounded),
-        ),
-        SizedBox(width: gap),
-        IconButton.filled(
-          tooltip: state.playing ? 'playerPause'.tr() : 'playerPlay'.tr(),
-          onPressed: controller.togglePlayPause,
-          visualDensity: compact ? VisualDensity.compact : null,
-          iconSize: playSize,
-          padding: EdgeInsets.all(compact ? 10 : SolSpace.lg),
-          icon: PlayPauseIcon(playing: state.playing, size: playSize),
-        ),
-        SizedBox(width: gap),
-        IconButton(
-          tooltip: 'playerNext'.tr(),
-          onPressed: state.advances ? controller.next : null,
-          visualDensity: compact ? VisualDensity.compact : null,
-          iconSize: skipSize,
-          icon: const Icon(Symbols.skip_next_rounded),
-        ),
-      ],
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          IconButton(
+            tooltip: 'playerPrevious'.tr(),
+            onPressed: controller.previous,
+            visualDensity: compact ? VisualDensity.compact : null,
+            iconSize: skipSize,
+            icon: const Icon(Symbols.skip_previous_rounded),
+          ),
+          SizedBox(width: gap),
+          IconButton.filled(
+            tooltip: state.playing ? 'playerPause'.tr() : 'playerPlay'.tr(),
+            onPressed: controller.togglePlayPause,
+            visualDensity: compact ? VisualDensity.compact : null,
+            iconSize: playSize,
+            padding: EdgeInsets.all(compact ? 10 : SolSpace.lg),
+            icon: PlayPauseIcon(playing: state.playing, size: playSize),
+          ),
+          SizedBox(width: gap),
+          IconButton(
+            tooltip: 'playerNext'.tr(),
+            onPressed: state.advances ? controller.next : null,
+            visualDensity: compact ? VisualDensity.compact : null,
+            iconSize: skipSize,
+            icon: const Icon(Symbols.skip_next_rounded),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -19,7 +19,6 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
-import 'package:groovy_box/widgets/lyrics_picker.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
@@ -243,8 +242,17 @@ class PlayerScreen extends ConsumerStatefulWidget {
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
 
+/// Persisted key for the player's last active view (`cover`, `lyrics`, `queue`).
+const _kPlayerViewKey = 'app_player_view';
+
 /// What the page's slot shows instead of the cover.
 enum _PlayerView { cover, lyrics, queue }
+
+_PlayerView _parsePlayerView(String? raw) => switch (raw) {
+  'lyrics' => _PlayerView.lyrics,
+  'queue' => _PlayerView.queue,
+  _ => _PlayerView.cover,
+};
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with TickerProviderStateMixin {
@@ -278,7 +286,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     duration: const Duration(milliseconds: 480),
   );
 
-  late final Animation<double> _morphT = CurvedAnimation(
+  late final CurvedAnimation _morphT = CurvedAnimation(
     parent: _morph,
     curve: const _EndExact(Curves.easeInOutCubic),
     reverseCurve: const _EndExact(Curves.easeInOutCubic),
@@ -292,7 +300,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     duration: const Duration(milliseconds: 360),
   );
 
-  late final Animation<double> _swapT = CurvedAnimation(
+  late final CurvedAnimation _swapT = CurvedAnimation(
     parent: _swap,
     curve: const _EndExact(Curves.easeInOutCubic),
     reverseCurve: const _EndExact(Curves.easeInOutCubic),
@@ -311,6 +319,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void initState() {
     super.initState();
+    // Restore the last view the user chose so reopening the player (or
+    // relaunching the app) keeps lyrics/queue active until they switch away.
+    final saved = _parsePlayerView(
+      ref.read(sharedPreferencesProvider).getString(_kPlayerViewKey),
+    );
+    if (saved != _PlayerView.cover) {
+      _view = saved;
+      _pane = saved;
+      _morph.value = 1.0;
+    }
     // The lyrics pane is only built while the morph is off its cover end, so
     // the last frame has to rebuild once the controller settles back at 0.
     _morph.addStatusListener(_onMorphStatus);
@@ -351,8 +369,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _volumeSaveTimer?.cancel();
     _shortcutFocus.dispose();
     _morph.removeStatusListener(_onMorphStatus);
+    _morphT.dispose();
     _morph.dispose();
     _swap.removeStatusListener(_onSwapStatus);
+    _swapT.dispose();
     _swap.dispose();
     super.dispose();
   }
@@ -395,6 +415,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       _view = next;
     });
+    unawaited(
+      ref.read(sharedPreferencesProvider).setString(_kPlayerViewKey, next.name),
+    );
     if (next == _PlayerView.cover) {
       _swap.stop();
       _morph.reverse();
@@ -574,7 +597,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // the same builder so the hand-off is between identical subtrees, and
     // only while it is needed, so a closed player holds one panel not two.
     final leaving = _swapFrom == null ? null : _paneWidget(_swapFrom!);
-    final body = isWideScreen(context)
+    final wide = isWideScreen(context);
+    final body = wide
         ? _WidePlayerBody(
             song: song,
             scrubber: bottom,
@@ -582,7 +606,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             leaving: leaving,
             swap: _swapT,
             morph: _morphT,
-            alternateAlive: _view != _PlayerView.cover,
           )
         : _CompactPlayerBody(
             song: song,
@@ -614,19 +637,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               child: RepaintBoundary(
                 child: ClipRect(
                   child: ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                    child: Opacity(
-                      opacity: 0.4,
-                      child: LibraryArtwork(
-                        sourceId: song.sourceId,
-                        artId: song.artId,
-                        radius: 0,
-                        // Blurred past recognition: detail here would be
-                        // decoded and thrown away, so ask for a thumbnail,
-                        // not the cover.
-                        pixelSize: 256,
-                        fallbackIcon: Symbols.music_note_rounded,
-                      ),
+                    imageFilter: ImageFilter.compose(
+                      outer: ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+                      // Fold the 0.4 alpha into the same filter pass instead of
+                      // wrapping an extra Opacity saveLayer inside the blur.
+                      inner: const ColorFilter.matrix(<double>[
+                        1, 0, 0, 0, 0, //
+                        0, 1, 0, 0, 0, //
+                        0, 0, 1, 0, 0, //
+                        0, 0, 0, 0.4, 0, //
+                      ]),
+                    ),
+                    child: LibraryArtwork(
+                      sourceId: song.sourceId,
+                      artId: song.artId,
+                      radius: 0,
+                      // Blurred past recognition: detail here would be
+                      // decoded and thrown away, so ask for a thumbnail,
+                      // not the cover.
+                      pixelSize: 256,
+                      fallbackIcon: Symbols.music_note_rounded,
                     ),
                   ),
                 ),
@@ -677,7 +707,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       // Floated off the edges rather than flush with them: the
                       // page is full-bleed, so a control on the glass edge
                       // reads as cropped instead of placed.
-                      if (isWideScreen(context)) ...[
+                      if (wide) ...[
                         Positioned(
                           top: _kCornerInset,
                           left: _kCornerInset,
@@ -717,13 +747,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               // them belongs beside the view that is showing
                               // them, not in a menu the user has to find. A
                               // station has no lyric to replace.
-                              if (_view == _PlayerView.lyrics && !song.isRadio)
-                                IconButton(
-                                  tooltip: 'lyricsRescue'.tr(),
-                                  onPressed: () =>
-                                      LyricsPickerSheet.show(context, song),
-                                  icon: const Icon(Symbols.edit_note_rounded),
-                                ),
                               IconButton(
                                 tooltip: _view == _PlayerView.queue
                                     ? 'playerQueueHide'.tr()
@@ -786,16 +809,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   // the words that offer to replace
                                   // themselves, so it appears only while they
                                   // are the pane on show.
-                                  if (_view == _PlayerView.lyrics &&
-                                      !song.isRadio)
-                                    IconButton(
-                                      tooltip: 'lyricsRescue'.tr(),
-                                      onPressed: () =>
-                                          LyricsPickerSheet.show(context, song),
-                                      icon: const Icon(
-                                        Symbols.edit_note_rounded,
-                                      ),
-                                    ),
                                   IconButton(
                                     tooltip: _view == _PlayerView.queue
                                         ? 'playerQueueHide'.tr()
@@ -926,8 +939,28 @@ class _CompactPlayerBody extends StatelessWidget {
           _kDockSleeve,
           _kDockSleeve,
         );
-        final coverPixelSize =
-            (coverSize * MediaQuery.devicePixelRatioOf(context)).round();
+        final coverPixelSize = LibraryArtwork.quantizedPixelsFor(
+          coverSize,
+          MediaQuery.devicePixelRatioOf(context),
+        );
+        // Built once per layout pass, not per animation frame: the tails and
+        // the slot do not depend on `morph.value`, so keeping their widget
+        // references stable lets Flutter skip rebuilding _TrackCopy,
+        // _MarqueeTitle (and its TextPainter), Scrubber, Transport and
+        // PillSurface on every tick of the 480ms morph.
+        final morphSlot = _MorphSlot(
+          t: morph,
+          alternate: alternate,
+          leaving: leaving,
+          swap: swap,
+          alternateAlive: alternateAlive,
+        );
+        final pageTail = _PageTail(
+          song: song,
+          scrubber: scrubber,
+          width: controlsWidth,
+        );
+        final dockBar = _DockBar(song: song, scrubber: scrubber);
         return AnimatedBuilder(
           animation: morph,
           builder: (context, _) {
@@ -986,16 +1019,7 @@ class _CompactPlayerBody extends StatelessWidget {
                     children: [
                       // The slot takes what the tail does not: the cover, or
                       // the words and the queue in its place.
-                      SizedBox(
-                        height: slotHeight,
-                        child: _MorphSlot(
-                          t: morph,
-                          alternate: alternate,
-                          leaving: leaving,
-                          swap: swap,
-                          alternateAlive: alternateAlive,
-                        ),
-                      ),
+                      SizedBox(height: slotHeight, child: morphSlot),
                       // One frame holds whichever tail is on show; the two
                       // trade places on the morph. Only the visible one is
                       // mounted, so a page at rest has one seek bar and one
@@ -1017,11 +1041,7 @@ class _CompactPlayerBody extends StatelessWidget {
                                     ignoring: copyOut < 1,
                                     child: Opacity(
                                       opacity: copyOut,
-                                      child: _PageTail(
-                                        song: song,
-                                        scrubber: scrubber,
-                                        width: controlsWidth,
-                                      ),
+                                      child: pageTail,
                                     ),
                                   ),
                                 ),
@@ -1039,10 +1059,7 @@ class _CompactPlayerBody extends StatelessWidget {
                                     ignoring: barIn < 1,
                                     child: Opacity(
                                       opacity: barIn,
-                                      child: _DockBar(
-                                        song: song,
-                                        scrubber: scrubber,
-                                      ),
+                                      child: dockBar,
                                     ),
                                   ),
                                 ),
@@ -1161,6 +1178,10 @@ class _MorphSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Built once per slot build, not per animation frame.
+    final pane = leaving == null
+        ? alternate
+        : _PaneSwap(swap: swap, leaving: leaving!, child: alternate);
     return AnimatedBuilder(
       animation: t,
       builder: (context, _) {
@@ -1174,19 +1195,17 @@ class _MorphSlot extends StatelessWidget {
         if (!alternateAlive && into <= 0) {
           return const SizedBox.shrink();
         }
-        // The pane, cross-faded with the one it is replacing when the slot is
-        // handing over between the queue and the words. Aligned to the same
-        // bottom edge so a panel entering from below does not jump the row.
-        final pane = leaving == null
-            ? alternate
-            : _PaneSwap(swap: swap, leaving: leaving!, child: alternate);
+        final scale = 0.97 + 0.03 * into;
+        final matrix = Matrix4.translationValues(0, 24 * (1 - into), 0)
+          ..scaleByDouble(scale, scale, 1, 1);
         return IgnorePointer(
           ignoring: into < 1,
           child: Opacity(
             opacity: into,
-            child: Transform.translate(
-              offset: Offset(0, 24 * (1 - into)),
-              child: Transform.scale(scale: 0.97 + 0.03 * into, child: pane),
+            child: Transform(
+              alignment: Alignment.center,
+              transform: matrix,
+              child: pane,
             ),
           ),
         );
@@ -1264,11 +1283,11 @@ class _PaneSwap extends StatelessWidget {
 /// object, and a card over it would only add a tonal rectangle on top of the
 /// artwork it is meant to show.
 ///
-/// The frame's width, its height and the cover's size are plain measurements
-/// of the current arrangement; the containers below animate the change
-/// between them. The controls still hand off with the page's morph: they are
-/// on the right for the cover and under the artwork for the words, and each
-/// copy fades on its own ramp so there is no frame with no transport.
+/// Every box that differs between the cover and the words — the frame's width,
+/// the cover's side, the row's height, and the controls' hand-off — rides the
+/// single [morph] clock directly rather than competing implicit animations, so
+/// resizing the window mid-morph updates geometry immediately without letting
+/// either column collapse below [_kControlsMinWidth].
 ///
 /// The body is centred in the room the floating corner controls leave, not in
 /// the whole window: the controls are not a bar, so the page owns their row,
@@ -1282,11 +1301,6 @@ class _WidePlayerBody extends StatelessWidget {
   final Animation<double> swap;
   final Animation<double> morph;
 
-  /// Whether the alternate is wanted at all. The frame sizes for the words
-  /// when it is and for the cover when it is not, and the containers below
-  /// animate the change.
-  final bool alternateAlive;
-
   const _WidePlayerBody({
     required this.song,
     required this.scrubber,
@@ -1294,14 +1308,24 @@ class _WidePlayerBody extends StatelessWidget {
     required this.leaving,
     required this.swap,
     required this.morph,
-    required this.alternateAlive,
   });
+
+  /// Clamps the cover's side so both the cover column and the right-hand
+  /// column stay wide enough for the transport when space allows, and never
+  /// starve the right column if the window is squeezed.
+  static double _clampedCoverSize({
+    required double inner,
+    required double fraction,
+    required double maxHeight,
+  }) {
+    final target = math.min(inner * fraction, maxHeight);
+    final floor = math.min(_kControlsMinWidth, inner / 2);
+    final ceiling = math.max(inner - _kControlsMinWidth, inner / 2);
+    return target.clamp(floor, math.max(floor, ceiling));
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Built once per page build, not per animation frame: the animated
-    // wrappers change every tick, these subtrees do not, so they can be reused
-    // by identity and skipped by the element tree.
-    final cover = _Cover(song: song, size: null);
     // One column shape, reused at both ends of the morph so the handoff is
     // between identical blocks. Its width always follows the artwork: at the
     // cover end the right column is exactly the cover's width, and under the
@@ -1321,190 +1345,203 @@ class _WidePlayerBody extends StatelessWidget {
         const Transport(),
       ],
     );
+    final leftControlsChild = Padding(
+      padding: const EdgeInsets.only(top: SolSpace.lg),
+      child: controls,
+    );
+    final pane = leaving == null
+        ? alternate
+        : _PaneSwap(swap: swap, leaving: leaving!, child: alternate);
 
-    return AnimatedBuilder(
-      animation: morph,
-      builder: (context, _) {
-        final t = morph.value;
-        final screen = MediaQuery.sizeOf(context);
-
-        // The column is exactly one cover wide at both arrangements. Sizing
-        // it as a fraction of the frame instead let the scrubber outgrow the
-        // square above it, and a progress bar wider than the artwork reads
-        // as a separate control rather than as the artwork's own ruler.
-        final viewport = math.max(screen.width - SolSpace.xxl * 2, 320.0);
-        final width = math.min(alternateAlive ? 1120.0 : 1000.0, viewport);
-        final inner = math.max(width - SolSpace.xxxl, 0.0);
-        // The window's own margin, and the height the right column's copy
-        // and controls need at the reader's type size.
+    return LayoutBuilder(
+      builder: (context, constraints) {
         // Same linear factor as the compact body: the engine's
         // `scaleFontSize` asserts when the platform's configuration goes
         // stale mid-layout.
         // ignore: deprecated_member_use
         final textScale = MediaQuery.textScalerOf(context).textScaleFactor;
+        final availWidth = constraints.maxWidth;
+        final availHeight = constraints.maxHeight;
+
+        // The column is exactly one cover wide at both arrangements. Sizing
+        // it as a fraction of the frame instead let the scrubber outgrow the
+        // square above it, and a progress bar wider than the artwork reads
+        // as a separate control rather than as the artwork's own ruler.
+        final viewport = math.max(availWidth - SolSpace.xxl * 2, 0.0);
+        final coverFrameWidth = math.min(1000.0, viewport);
+        final altFrameWidth = math.min(1120.0, viewport);
+        final coverInner = math.max(coverFrameWidth - SolSpace.xxxl, 0.0);
+        final altInner = math.max(altFrameWidth - SolSpace.xxxl, 0.0);
+
         // The corner controls float over the body rather than taking a row of
         // their own, so the room the body may use starts under them — the
         // same runway the compact page reserves. Measured here rather than
         // added to the scroll's padding so the leftover can be split evenly.
         final topInset = _kTopInset;
         final bodyHeight = math.max(
-          screen.height - topInset - _kPageMargin,
+          availHeight - topInset - _kPageMargin,
           240.0,
         );
         final controlsHeight = textScale * _kBodyTail;
-        // Under half the column, and never taller than the window can show:
-        // the cover is a companion to the controls, not the page itself. The
-        // floor is the controls' own width, because the column beside the
-        // square is exactly the square's width and a shorter square would
-        // clip the transport's outer buttons.
-        final coverSize = math.max(
-          math.min(
-            inner * (alternateAlive ? 0.40 : 0.44),
-            math.min(screen.height * 0.58, bodyHeight),
+        final maxCoverHeight = math.min(availHeight * 0.58, bodyHeight);
+
+        final coverSizeAt0 = _clampedCoverSize(
+          inner: coverInner,
+          fraction: 0.44,
+          maxHeight: maxCoverHeight,
+        );
+        final coverSizeAt1 = _clampedCoverSize(
+          inner: altInner,
+          fraction: 0.40,
+          maxHeight: maxCoverHeight,
+        );
+
+        // Quantized once per layout pass rather than letting LibraryArtwork's
+        // LayoutBuilder mint a new provider on every Hero/morph size bucket.
+        final coverPixelSize = LibraryArtwork.quantizedPixelsFor(
+          math.max(coverSizeAt0, coverSizeAt1),
+          MediaQuery.devicePixelRatioOf(context),
+        );
+        final cover = Center(
+          child: AspectRatio(
+            aspectRatio: 1,
+            child: _Cover(song: song, size: null, pixelSize: coverPixelSize),
           ),
-          math.min(_kControlsMinWidth, inner),
-        );
-        // The controls hand off rather than cross-fade in place: they are on
-        // the right for the cover and under the artwork for the words, and
-        // the second copy fades in as the first lets go on the morph, so
-        // there is no value of t at which the page has no transport at all.
-        final rightControls = (1 - t / 0.52).clamp(0.0, 1.0);
-        final leftControls = ((t - 0.26) / 0.74).clamp(0.0, 1.0);
-        final words = ((t - 0.40) / 0.60).clamp(0.0, 1.0);
-
-        // At the cover end the row is as tall as the artwork (or the controls
-        // beside it, because they cannot shrink); under the words it is the
-        // pane's height. The floor under both grows with the second copy of
-        // the controls: that copy only exists while it hands off to the
-        // words' column, so resting on the cover never reserves room for a
-        // controls column it is not showing — which left the cover sitting
-        // on top of blank space and the reader's controls drifting below it.
-        final wordsHeight = math.max(
-          alternateAlive
-              ? (bodyHeight * 0.9).clamp(400.0, 780.0)
-              : math.max(coverSize, controlsHeight),
-          coverSize + (SolSpace.lg + controlsHeight) * leftControls,
         );
 
-        // The leftover goes above and below rather than under the block: the
-        // body sits in the middle of the room under the corner controls, the
-        // way the compact page splits its own slack. A page too short for its
-        // content still scrolls; the padding only ever adds room.
-        final slack = math.max(bodyHeight - wordsHeight, 0.0);
-        return Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              SolSpace.xxl,
-              topInset + slack / 2,
-              SolSpace.xxl,
-              _kPageMargin + slack / 2,
-            ),
-            child: AnimatedContainer(
-              width: width,
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  AnimatedContainer(
-                    width: coverSize,
-                    height: wordsHeight,
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    child: Column(
-                      // Centred, like the compact page's column: with an
-                      // alternate open the row is taller than the cover and
-                      // its controls, and a block pinned to the top of that
-                      // row drifted up towards the corner controls while the
-                      // words ran the height of the window beside it.
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // The square is the measurement, not a leftover: its
-                        // side is exactly the column's width, so the scrubber
-                        // under it can never be wider than the art it rules.
-                        // Sizing it from the row height instead left a gap
-                        // whenever the words made the row taller than the
-                        // square.
-                        AnimatedContainer(
-                          width: coverSize,
-                          height: coverSize,
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          child: Center(
-                            child: AspectRatio(aspectRatio: 1, child: cover),
+        final coverHeight = math.max(coverSizeAt0, controlsHeight);
+        final altHeight = math.max(
+          (bodyHeight * 0.9).clamp(400.0, 780.0),
+          coverSizeAt1 + SolSpace.lg + controlsHeight,
+        );
+
+        return AnimatedBuilder(
+          animation: morph,
+          builder: (context, _) {
+            final t = morph.value;
+            final width = lerpDouble(coverFrameWidth, altFrameWidth, t)!;
+            final coverSize = lerpDouble(coverSizeAt0, coverSizeAt1, t)!;
+
+            // The controls hand off rather than cross-fade in place: they are
+            // on the right for the cover and under the artwork for the words,
+            // and the second copy fades in as the first lets go on the morph,
+            // so there is no value of t at which the page has no transport at
+            // all.
+            final rightControls =
+                1 - _eased(Curves.linear, (t / 0.52).clamp(0.0, 1.0));
+            final leftControls = _eased(
+              Curves.linear,
+              ((t - 0.26) / 0.74).clamp(0.0, 1.0),
+            );
+            final words = _eased(
+              Curves.linear,
+              ((t - 0.40) / 0.60).clamp(0.0, 1.0),
+            );
+
+            // At the cover end the row is as tall as the artwork (or the
+            // controls beside it, because they cannot shrink); under the words
+            // it is the pane's height.
+            final wordsHeight = math.max(
+              lerpDouble(coverHeight, altHeight, t)!,
+              coverSize + (SolSpace.lg + controlsHeight) * leftControls,
+            );
+
+            // The leftover goes above and below rather than under the block:
+            // the body sits in the middle of the room under the corner
+            // controls, the way the compact page splits its own slack. A page
+            // too short for its content still scrolls; the padding only ever
+            // adds room.
+            final slack = math.max(bodyHeight - wordsHeight, 0.0);
+            return Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  SolSpace.xxl,
+                  topInset + slack / 2,
+                  SolSpace.xxl,
+                  _kPageMargin + slack / 2,
+                ),
+                child: SizedBox(
+                  width: width,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: coverSize,
+                        height: wordsHeight,
+                        child: Column(
+                          // Centred, like the compact page's column: with an
+                          // alternate open the row is taller than the cover
+                          // and its controls, and a block pinned to the top of
+                          // that row drifted up towards the corner controls
+                          // while the words ran the height of the window
+                          // beside it.
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // The square is the measurement, not a leftover:
+                            // its side is exactly the column's width, so the
+                            // scrubber under it can never be wider than the
+                            // art it rules.
+                            SizedBox.square(dimension: coverSize, child: cover),
+                            if (leftControls > 0)
+                              ClipRect(
+                                child: Align(
+                                  alignment: Alignment.topCenter,
+                                  heightFactor: leftControls,
+                                  child: Opacity(
+                                    opacity: leftControls,
+                                    child: leftControlsChild,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: SolSpace.xxxl),
+                      Expanded(
+                        child: SizedBox(
+                          height: wordsHeight,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (rightControls > 0)
+                                IgnorePointer(
+                                  ignoring: rightControls < 1,
+                                  child: Opacity(
+                                    opacity: rightControls,
+                                    child: Center(
+                                      // The same width as the art at the cover
+                                      // end, where the right pane is already
+                                      // exactly one cover wide.
+                                      child: SizedBox(
+                                        width: coverSize,
+                                        child: controls,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (words > 0)
+                                IgnorePointer(
+                                  ignoring: words < 1,
+                                  child: Opacity(
+                                    opacity: words,
+                                    child: Transform.translate(
+                                      offset: Offset(28 * (1 - words), 0),
+                                      child: pane,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        if (leftControls > 0)
-                          ClipRect(
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              heightFactor: leftControls,
-                              child: Opacity(
-                                opacity: leftControls,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                    top: SolSpace.lg,
-                                  ),
-                                  child: controls,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: SolSpace.xxxl),
-                  Expanded(
-                    child: AnimatedContainer(
-                      height: wordsHeight,
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (rightControls > 0)
-                            IgnorePointer(
-                              ignoring: rightControls < 1,
-                              child: Opacity(
-                                opacity: rightControls,
-                                child: Center(
-                                  // The same width as the art at the cover
-                                  // end, where the right pane is already
-                                  // exactly one cover wide.
-                                  child: SizedBox(
-                                    width: coverSize,
-                                    child: controls,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (words > 0)
-                            IgnorePointer(
-                              ignoring: words < 1,
-                              child: Opacity(
-                                opacity: words,
-                                child: Transform.translate(
-                                  offset: Offset(28 * (1 - words), 0),
-                                  child: leaving == null
-                                      ? alternate
-                                      : _PaneSwap(
-                                          swap: swap,
-                                          leaving: leaving!,
-                                          child: alternate,
-                                        ),
-                                ),
-                              ),
-                            ),
-                        ],
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -1571,14 +1608,10 @@ class _DockBar extends StatelessWidget {
               height: metrics.row,
               child: Row(
                 children: [
-                  // The hero's landing box: the same art, size and radius the
-                  // flight ends on, so the cover settles into it without a jump.
-                  LibraryArtwork(
-                    sourceId: song.sourceId,
-                    artId: song.artId,
-                    size: _kDockSleeve,
-                    radius: SolRadius.sm,
-                  ),
+                  // The hero's landing slot: reserved space for the single
+                  // persistent `_Cover` that flies here from the cover slot,
+                  // avoiding a duplicate artwork painted underneath it.
+                  const SizedBox.square(dimension: _kDockSleeve),
                   const SizedBox(width: SolSpace.md),
                   Expanded(
                     child: Column(
@@ -1642,18 +1675,12 @@ class _DockBar extends StatelessWidget {
             // move while they re-render once a second.
             SizedBox(height: metrics.seek, child: scrubber),
             const SizedBox(height: SolSpace.xs),
-            // The level beside the capsule's own controls: the bar is the
-            // page's floor while the words are up, so it carries the volume
-            // too.
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: _transportHeight(compact: true),
-                  child: const VolumeButton(compact: true),
-                ),
-                const Transport(compact: true),
-              ],
+            // Fixed to the exact height `_dockMetrics` reserves so `_DockBar`'s
+            // top edge always lines up with `dockSlot` on every platform and
+            // density, keeping the flying `_Cover` centered on the track row.
+            SizedBox(
+              height: _transportHeight(compact: true),
+              child: const Transport(compact: true),
             ),
           ],
         ),
@@ -2021,17 +2048,6 @@ class _TrackMoreMenu extends ConsumerWidget {
                   ),
                 ),
           child: Text('playerGoToAlbum'.tr()),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Symbols.edit_note_rounded),
-          // A track can always gain different words, even when the ones on
-          // screen came from the library: a deliberate pick outlives every
-          // automatic fetch. A station is the one exception — it has no
-          // lyrics to replace.
-          onPressed: song.isRadio
-              ? null
-              : () => LyricsPickerSheet.show(context, song),
-          child: Text('lyricsRescue'.tr()),
         ),
         MenuItemButton(
           leadingIcon: const Icon(Symbols.info_rounded),

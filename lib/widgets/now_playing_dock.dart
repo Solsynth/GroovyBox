@@ -131,12 +131,14 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
   @override
   void initState() {
     super.initState();
+    DockMorphOrigin.register(_capsuleKey);
     _shownSong = ref.read(playbackProvider).current;
     if (_shownSong != null) _dock.forward();
   }
 
   @override
   void dispose() {
+    DockMorphOrigin.unregister(_capsuleKey);
     _dock.dispose();
     _sheet.dispose();
     super.dispose();
@@ -245,10 +247,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
   }
 
   void _openPlayer() {
-    final box = _capsuleKey.currentContext?.findRenderObject();
-    if (box is RenderBox && box.hasSize) {
-      DockMorphOrigin.rect = box.localToGlobal(Offset.zero) & box.size;
-    }
+    DockMorphOrigin.arm(_capsuleKey);
     context.router.push(const PlayerRoute());
   }
 

@@ -118,6 +118,49 @@ class LibraryArtwork extends ConsumerWidget {
   /// tile will later read instead of minting a second size.
   static int pixelsFor(double logicalSize, double devicePixelRatio) =>
       _clampPixels((logicalSize * devicePixelRatio).round());
+
+  /// Like [pixelsFor], but rounded up to the same coarse bucket used by
+  /// unconstrained covers so animating or resizing a box does not mint a new
+  /// request on every pixel.
+  static int quantizedPixelsFor(double logicalSize, double devicePixelRatio) =>
+      _clampPixels(_quantize((logicalSize * devicePixelRatio).round()));
+}
+
+/// Last resolved cover per `(sourceId, artId)` across the process.
+///
+/// `artworkPixelsProvider` is a `FutureProvider.autoDispose` keyed by
+/// `(sourceId, artId, size)`. Whenever a cover transitions — Hero flight
+/// between dock and player, wide/compact switch, or resizing across a size
+/// bucket — the newly mounted widget sees `AsyncLoading` (`value == null`) for
+/// at least one frame. Falling back to the already-resolved cover for the same
+/// item lets `Image` (`gaplessPlayback: true`) paint immediately from Flutter's
+/// `ImageCache` instead of flashing the grey placeholder, then swap seamlessly
+/// once the new size resolves.
+final Map<({String sourceId, String artId}), ArtworkPixels> _lastResolvedArt =
+    {};
+int _lastResolvedGeneration = -1;
+const int _kLastResolvedLimit = 128;
+
+ArtworkPixels? _readLastResolved(String sourceId, String artId) {
+  if (_lastResolvedGeneration != ArtworkCache.generation) {
+    _lastResolvedArt.clear();
+    _lastResolvedGeneration = ArtworkCache.generation;
+    return null;
+  }
+  return _lastResolvedArt[(sourceId: sourceId, artId: artId)];
+}
+
+void _rememberResolved(String sourceId, String artId, ArtworkPixels pixels) {
+  if (_lastResolvedGeneration != ArtworkCache.generation) {
+    _lastResolvedArt.clear();
+    _lastResolvedGeneration = ArtworkCache.generation;
+  }
+  final key = (sourceId: sourceId, artId: artId);
+  _lastResolvedArt.remove(key);
+  _lastResolvedArt[key] = pixels;
+  if (_lastResolvedArt.length > _kLastResolvedLimit) {
+    _lastResolvedArt.remove(_lastResolvedArt.keys.first);
+  }
 }
 
 /// Covers this process has already started warming.
@@ -188,7 +231,7 @@ class _Art extends ConsumerWidget {
     final owner = sourceId;
     // No handle, no question: an item without a cover skips the resolver
     // entirely, so a list of coverless rows makes no requests at all.
-    final answer = owner == null || id == null || id.isEmpty
+    final resolved = owner == null || id == null || id.isEmpty
         ? null
         : ref
               .watch(
@@ -197,6 +240,14 @@ class _Art extends ConsumerWidget {
                 ),
               )
               .value;
+    if (resolved != null && owner != null && id != null && id.isNotEmpty) {
+      _rememberResolved(owner, id, resolved);
+    }
+    final answer =
+        resolved ??
+        (owner == null || id == null || id.isEmpty
+            ? null
+            : _readLastResolved(owner, id));
 
     final placeholder = ColoredBox(
       color: colorScheme.surfaceContainerHighest,

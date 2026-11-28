@@ -178,4 +178,140 @@ void main() {
 
     expect(find.byType(PlayerScreen), findsOneWidget);
   });
+
+  testWidgets('popping after a window resize lands on the live capsule rect', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    DockMorphOrigin.clear();
+
+    final router = AppRouter();
+    await tester.pumpWidget(
+      _scope(
+        MaterialApp.router(
+          theme: createAppThemeSet().light,
+          routerConfig: router.config(),
+        ),
+        prefs,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final capsule = find
+        .descendant(
+          of: find.byType(NowPlayingDock),
+          matching: find.byType(PillSurface),
+        )
+        .first;
+    final openRect = tester.getRect(capsule);
+    await tester.tapAt(openRect.topLeft + const Offset(60, 8));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerScreen), findsOneWidget);
+
+    // Resize the window while the player is open.
+    const shrunk = Size(420, 720);
+    tester.view.physicalSize = shrunk;
+    await tester.pumpAndSettle();
+
+    // Pop the player; the transition must resolve the live capsule at 420x720
+    // rather than the stale 1400x1000 rect captured at tap time.
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    // Advance nearly to the end of the 320ms reverse transition so the
+    // transition ClipRRect is still mounted and at the capsule end.
+    await tester.pump(const Duration(milliseconds: 319));
+
+    final liveCapsuleRect = tester.getRect(capsule);
+    expect(liveCapsuleRect.right, lessThanOrEqualTo(shrunk.width));
+    expect(liveCapsuleRect.bottom, lessThanOrEqualTo(shrunk.height));
+    expect(DockMorphOrigin.rect, equals(liveCapsuleRect));
+
+    final clipFinder = find.ancestor(
+      of: find.byType(PlayerScreen),
+      matching: find.byWidgetPredicate(
+        (w) => w is ClipRRect && w.clipper != null,
+      ),
+    );
+    expect(clipFinder, findsOneWidget);
+    final clipWidget = tester.widget<ClipRRect>(clipFinder);
+    final settledClip = clipWidget.clipper!.getClip(shrunk).outerRect;
+    expect(
+      settledClip.left,
+      moreOrLessEquals(liveCapsuleRect.left, epsilon: 1.0),
+    );
+    expect(
+      settledClip.top,
+      moreOrLessEquals(liveCapsuleRect.top, epsilon: 1.0),
+    );
+    expect(
+      settledClip.right,
+      moreOrLessEquals(liveCapsuleRect.right, epsilon: 1.0),
+    );
+    expect(
+      settledClip.bottom,
+      moreOrLessEquals(liveCapsuleRect.bottom, epsilon: 1.0),
+    );
+
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shrinking mid-morph across the breakpoint does not overflow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    DockMorphOrigin.clear();
+
+    final router = AppRouter();
+    await tester.pumpWidget(
+      _scope(
+        MaterialApp.router(
+          theme: createAppThemeSet().light,
+          routerConfig: router.config(),
+        ),
+        prefs,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final capsule = find
+        .descendant(
+          of: find.byType(NowPlayingDock),
+          matching: find.byType(PillSurface),
+        )
+        .first;
+    await tester.tapAt(tester.getRect(capsule).topLeft + const Offset(60, 8));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerScreen), findsOneWidget);
+
+    // Start the 480ms wide cover -> lyrics morph, then shrink through a tight
+    // wide width and down across the breakpoint to 420x720 while it is running.
+    await tester.tap(find.byTooltip('Show lyrics'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(780, 720);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(420, 720);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 24));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

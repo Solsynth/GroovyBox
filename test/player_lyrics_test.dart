@@ -107,14 +107,14 @@ void main() {
       expect(find.text('ここに来た'), findsOneWidget);
       expect(find.text('koko ni kita'), findsOneWidget);
       expect(find.text('Here comes the sun'), findsOneWidget);
-      // The words offer to be replaced while they are the pane on show.
-      expect(find.byTooltip('Find lyrics…'), findsOneWidget);
+      // Replacing the words lives in the track's info sheet, not on the
+      // page: the pane is for reading, the sheet for acting on it.
+      expect(find.byTooltip('Find lyrics…'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.byTooltip('Hide lyrics'));
       await tester.pumpAndSettle();
       expect(find.byType(SongLyricsPane), findsNothing);
-      expect(find.byTooltip('Find lyrics…'), findsNothing);
     });
   }
 
@@ -270,6 +270,52 @@ void main() {
     await tester.tap(find.byTooltip('Hide queue'));
     await tester.pumpAndSettle();
     expect(tester.getRect(foregroundArt), equals(startRect));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('remembers the last selected view across reopen', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    Widget buildApp() => ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(null),
+        librarySourcesProvider.overrideWithValue([_Source()]),
+        playbackProvider.overrideWith(_Playback.new),
+      ],
+      child: MaterialApp(
+        theme: createAppThemeSet().light,
+        home: const PlayerScreen(),
+      ),
+    );
+
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    expect(find.byType(SongLyricsPane), findsNothing);
+
+    // Switch to lyrics, then unmount and remount PlayerScreen.
+    await tester.tap(find.byTooltip('Show lyrics'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SongLyricsPane), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    expect(find.byType(SongLyricsPane), findsOneWidget);
+
+    // Switching back to cover clears the persisted alternate view.
+    await tester.tap(find.byTooltip('Hide lyrics'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SongLyricsPane), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    expect(find.byType(SongLyricsPane), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
