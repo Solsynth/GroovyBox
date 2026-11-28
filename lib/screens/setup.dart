@@ -8,6 +8,7 @@ import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/library/ytmusic_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -397,6 +398,15 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             child: const Text('Sign in via Web (MusicKit JS)'),
           ),
         ],
+        if (adapter is YoutubeMusicAdapter &&
+            (adapter as YoutubeMusicAdapter).supportsWebSignIn) ...[
+          const SizedBox(height: SolSpace.sm),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _connectYoutubeViaWeb,
+            icon: const Icon(Symbols.login_rounded),
+            label: Text('setupYoutubeMusicSignIn'.tr()),
+          ),
+        ],
         if (adapter.needsCredentials || adapter is OptionalCookieAdapter) ...[
           const SizedBox(height: SolSpace.sm),
           TextButton(
@@ -593,6 +603,33 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     try {
       final config = await appleAdapter.connectViaWebJs();
       if (!mounted) return;
+      await _finish(config);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = describeServerError(error);
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _connectYoutubeViaWeb() async {
+    final ytAdapter = adapter;
+    if (ytAdapter is! YoutubeMusicAdapter) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      final config = await ytAdapter.connectViaWebView(
+        baseUrl: _serverController.text.trim(),
+      );
+      if (!mounted) return;
+      if (config == null) {
+        setState(() => _busy = false);
+        return;
+      }
       await _finish(config);
     } catch (error) {
       if (!mounted) return;

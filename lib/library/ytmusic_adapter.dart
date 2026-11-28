@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:web_cookie_auth/web_cookie_auth.dart';
 
 import 'http.dart';
 import 'http_cache.dart';
@@ -28,10 +29,30 @@ const _kYoutubeMusicOrigin = 'https://music.youtube.com';
 ///   writes (`ExtendableSource`).
 class YoutubeMusicAdapter implements OptionalCookieAdapter {
   /// [apiRoot] is injectable so tests can point at a local fake server.
-  YoutubeMusicAdapter({String? apiRoot})
+  /// [webSignIn] is injectable so tests can simulate WebView sign-in.
+  YoutubeMusicAdapter({String? apiRoot, this.webSignIn})
     : _apiRoot = apiRoot ?? kYoutubeMusicApiRoot;
 
   final String _apiRoot;
+  final Future<String?> Function()? webSignIn;
+
+  /// Whether native WebView sign-in is available on this platform.
+  bool get supportsWebSignIn => webSignIn != null || WebCookieAuth.isSupported;
+
+  /// Opens a WebView to `music.youtube.com` so the user can sign in and
+  /// returns a connected [SourceConfig], or `null` if the user cancelled.
+  Future<SourceConfig?> connectViaWebView({String baseUrl = ''}) async {
+    final cookie = webSignIn != null
+        ? await webSignIn!()
+        : await WebCookieAuth.signInAndGetCookies(
+            url: _kYoutubeMusicOrigin,
+            targetHost: 'music.youtube.com',
+            requiredCookieNames: const ['SAPISID', '__Secure-3PAPISID'],
+            title: 'setupYoutubeMusicWebViewTitle'.tr(),
+          );
+    if (cookie == null || cookie.trim().isEmpty) return null;
+    return connect(baseUrl: baseUrl, username: '', password: cookie);
+  }
 
   @override
   LibraryKind get kind => LibraryKind.youtubeMusic;
@@ -57,9 +78,7 @@ class YoutubeMusicAdapter implements OptionalCookieAdapter {
     required String username,
     required String password,
   }) async {
-    final root = baseUrl.trim().isEmpty
-        ? _apiRoot
-        : normalizeBaseUrl(baseUrl);
+    final root = baseUrl.trim().isEmpty ? _apiRoot : normalizeBaseUrl(baseUrl);
     final cookie = _normalizeCookie(password);
 
     if (cookie != null) {
@@ -239,9 +258,7 @@ class YoutubeMusicSource extends LibrarySource
         ExtendableSource,
         SimilarSource {
   YoutubeMusicSource(this.config, {ResponseCache? cache})
-    : _apiRoot = config.baseUrl.isEmpty
-          ? kYoutubeMusicApiRoot
-          : config.baseUrl,
+    : _apiRoot = config.baseUrl.isEmpty ? kYoutubeMusicApiRoot : config.baseUrl,
       _cookie = _nonEmpty(config.auth['cookie']),
       _dio = Dio(
         BaseOptions(
@@ -314,10 +331,7 @@ class YoutubeMusicSource extends LibrarySource
     bool cacheable = true,
     bool mutating = false,
   }) async {
-    final payload = <String, dynamic>{
-      'context': client.context(),
-      ...body,
-    };
+    final payload = <String, dynamic>{'context': client.context(), ...body};
     final options = Options(
       headers: _headersFor(client, includeAuth: includeAuth),
       extra: switch ((cacheable, mutating)) {
@@ -372,11 +386,9 @@ class YoutubeMusicSource extends LibrarySource
   /// cookie is rejected or anonymous.
   Future<String?> accountName() async {
     if (!isSignedIn) return null;
-    final body = await _post(
-      'account/account_menu',
-      const {'deviceTheme': 'DEVICE_THEME_SELECTED'},
-      cacheable: false,
-    );
+    final body = await _post('account/account_menu', const {
+      'deviceTheme': 'DEVICE_THEME_SELECTED',
+    }, cacheable: false);
     final actions = body['actions'];
     if (actions is! List) return null;
     for (final action in actions) {
@@ -558,11 +570,9 @@ class YoutubeMusicSource extends LibrarySource
 
   @override
   Future<List<LibrarySong>> randomSongs({int size = 40}) async {
-    final body = await _post(
-      'browse',
-      const {'browseId': 'FEmusic_home'},
-      cacheable: false,
-    );
+    final body = await _post('browse', const {
+      'browseId': 'FEmusic_home',
+    }, cacheable: false);
     final songs = _extractSongs(body)..shuffle();
     return songs.take(size).toList();
   }
@@ -571,10 +581,23 @@ class YoutubeMusicSource extends LibrarySource
 
   @override
   Future<Lyrics> lyrics(LibrarySong song) async {
-    final next = await _post('next', {
-      'videoId': song.id,
-      'isAudioOnly': true,
-    });
+    // The uploader's own captions (subtitles) are the song's lyrics with the
+    // timings a synced view needs. They are usually the best answer when the
+    // video has them; the YT Music lyrics page is plain text and has no clock.
+    final subtitles = await _subtitleLyrics(song);
+    final manual = subtitles.manual;
+    if (manual != null) return manual;
+
+    final browsed = await _browsedLyrics(song);
+    if (!browsed.isEmpty) return browsed;
+
+    // Auto-generated captions are the last resort: less accurate than the
+    // lyrics page, but timed, and better than nothing when the page has none.
+    return subtitles.auto ?? Lyrics.empty;
+  }
+
+  Future<Lyrics> _browsedLyrics(LibrarySong song) async {
+    final next = await _post('next', {'videoId': song.id, 'isAudioOnly': true});
     final lyricsBrowseId = _findLyricsBrowseId(next);
     if (lyricsBrowseId == null) return Lyrics.empty;
     final body = await _post('browse', {'browseId': lyricsBrowseId});
@@ -585,6 +608,216 @@ class YoutubeMusicSource extends LibrarySource
         if (line.trim().isNotEmpty) LyricLine(Duration.zero, line.trim()),
     ];
     return lines.isEmpty ? Lyrics.empty : Lyrics(lines: lines, synced: false);
+  }
+
+  /// Lyrics read from the video's caption tracks, split by whether they are the
+  /// uploader's own (manual) or machine-generated (`asr`).
+  ///
+  /// One `/player` answer per source is enough: the caption list lives beside
+  /// `streamingData`, and a client that cannot answer the next one is tried,
+  /// because the caption list is only there when playback resolves at all.
+  Future<({Lyrics? manual, Lyrics? auto})> _subtitleLyrics(
+    LibrarySong song,
+  ) async {
+    for (final client in _kPlayerClients) {
+      final Map<String, dynamic> body;
+      try {
+        body = await _post(
+          'player',
+          {'videoId': song.id, 'contentCheckOk': true, 'racyCheckOk': true},
+          client: client,
+          includeAuth: false,
+          cacheable: false,
+        );
+      } catch (_) {
+        continue;
+      }
+      final tracks = _captionTracks(body);
+      if (tracks.isEmpty) {
+        // A playable video without captions has none on any client; only an
+        // unplayable answer is worth asking the next client about.
+        if (_dig(body, ['playabilityStatus', 'status']) == 'OK') {
+          return (manual: null, auto: null);
+        }
+        continue;
+      }
+
+      Map<String, dynamic>? manualTrack;
+      Map<String, dynamic>? autoTrack;
+      for (final track in tracks) {
+        if (track['kind'] == 'asr') {
+          autoTrack ??= track;
+        } else {
+          // The list is ordered by the uploader's preference, so the first
+          // manual track is the one the video itself offers first.
+          manualTrack ??= track;
+        }
+      }
+
+      final manual = manualTrack == null
+          ? null
+          : await _captionLyrics(manualTrack);
+      if (manual != null) return (manual: manual, auto: null);
+      final auto = autoTrack == null ? null : await _captionLyrics(autoTrack);
+      return (manual: null, auto: auto);
+    }
+    return (manual: null, auto: null);
+  }
+
+  static List<Map<String, dynamic>> _captionTracks(Map<String, dynamic> body) {
+    final renderer = _dig(body, [
+      'captions',
+      'playerCaptionsTracklistRenderer',
+    ]);
+    if (renderer is! Map) return const [];
+    final tracks = renderer['captionTracks'];
+    if (tracks is! List) return const [];
+    return [
+      for (final track in tracks)
+        if (track is Map &&
+            track['baseUrl'] is String &&
+            (track['baseUrl'] as String).isNotEmpty)
+          Map<String, dynamic>.from(track),
+    ];
+  }
+
+  Future<Lyrics?> _captionLyrics(Map<String, dynamic> track) async {
+    final uri = Uri.tryParse(track['baseUrl'] as String);
+    if (uri == null) return null;
+    final lines = await _fetchCaptionLines(uri);
+    if (lines.length < 2) return null;
+    return Lyrics(
+      lines: lines,
+      synced: true,
+      language: track['languageCode'] as String?,
+    );
+  }
+
+  Future<List<LyricLine>> _fetchCaptionLines(Uri uri) async {
+    try {
+      final response = await _dio.get<String>(
+        uri.toString(),
+        options: Options(
+          responseType: ResponseType.plain,
+          // The URL carries its own signature and expiry; a library-wide
+          // cache entry would outlive it.
+          extra: const {kCachePolicyExtra: CachePolicy.none},
+        ),
+      );
+      final body = response.data;
+      if (body == null || body.isEmpty) return const [];
+      return _parseTimedText(body);
+    } catch (_) {
+      // A caption track that will not load is a missing lyric, not a failed
+      // playback: the caller falls back to the lyrics page.
+      return const [];
+    }
+  }
+
+  /// Reads a `timedtext` answer — format 3 XML, WebVTT or JSON3 — into lines.
+  ///
+  /// The same endpoint returns whichever format the URL asked for, so all
+  /// three are accepted rather than betting on one.
+  static List<LyricLine> _parseTimedText(String body) {
+    final trimmed = body.trimLeft();
+    if (trimmed.startsWith('{')) {
+      try {
+        final json = jsonDecode(body);
+        if (json is Map<String, dynamic>) return _parseJson3Captions(json);
+      } catch (_) {
+        // Not JSON after all: fall through to the text parsers below.
+      }
+    }
+
+    final lines = <LyricLine>[];
+    final pattern = RegExp(r'<p\b([^>]*)>([\s\S]*?)</p>');
+    for (final match in pattern.allMatches(body)) {
+      final start = int.tryParse(
+        RegExp(r'\bt="(\d+)"').firstMatch(match.group(1) ?? '')?.group(1) ?? '',
+      );
+      if (start == null) continue;
+      _addCaptionLine(
+        lines,
+        Duration(milliseconds: start),
+        match.group(2) ?? '',
+      );
+    }
+    if (lines.isNotEmpty) return lines;
+
+    return _parseVttCaptions(body);
+  }
+
+  static List<LyricLine> _parseJson3Captions(Map<String, dynamic> json) {
+    final lines = <LyricLine>[];
+    final events = json['events'];
+    if (events is! List) return lines;
+    for (final event in events) {
+      if (event is! Map) continue;
+      final start = (event['tStartMs'] as num?)?.toInt();
+      final segments = event['segs'];
+      if (start == null || segments is! List) continue;
+      final text = segments
+          .whereType<Map>()
+          .map((segment) => segment['utf8'] as String? ?? '')
+          .join();
+      _addCaptionLine(lines, Duration(milliseconds: start), text);
+    }
+    return lines;
+  }
+
+  static List<LyricLine> _parseVttCaptions(String body) {
+    final lines = <LyricLine>[];
+    final time = RegExp(r'(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})\s*-->');
+    for (final block in body.split(RegExp(r'\r?\n\s*\r?\n'))) {
+      final match = time.firstMatch(block);
+      if (match == null) continue;
+      final hours = int.tryParse(match.group(1) ?? '0') ?? 0;
+      final minutes = int.tryParse(match.group(2) ?? '') ?? 0;
+      final seconds = int.tryParse(match.group(3) ?? '') ?? 0;
+      final millis = int.tryParse(match.group(4) ?? '') ?? 0;
+      final text = block.substring(match.end).trim();
+      _addCaptionLine(
+        lines,
+        Duration(
+          hours: hours,
+          minutes: minutes,
+          seconds: seconds,
+          milliseconds: millis,
+        ),
+        text,
+      );
+    }
+    return lines;
+  }
+
+  static void _addCaptionLine(List<LyricLine> lines, Duration at, String raw) {
+    var text = raw.replaceAll(RegExp(r'<[^>]+>'), '');
+    text = _decodeHtmlEntities(text);
+    // Captions decorate sung lines with ♪ and a rolling window of words with
+    // line breaks; neither belongs in a lyric line.
+    text = text.replaceAll('♪', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) return;
+    // A cue that is only punctuation/brackets ("[♪♪♪]", "(Applause)") is not
+    // a lyric and has nothing to highlight.
+    if (RegExp(r'^[\s\[\](){}<>.,;:\-–—!?*]*$').hasMatch(text)) return;
+    if (lines.isNotEmpty && lines.last.text == text) return;
+    lines.add(LyricLine(at, text));
+  }
+
+  static String _decodeHtmlEntities(String text) {
+    var decoded = text
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&nbsp;', ' ');
+    decoded = decoded.replaceAllMapped(RegExp(r'&#(\d+);'), (match) {
+      final code = int.tryParse(match.group(1) ?? '');
+      return code == null ? match.group(0)! : String.fromCharCode(code);
+    });
+    return decoded;
   }
 
   // ---- playback -------------------------------------------------------------
@@ -608,11 +841,7 @@ class YoutubeMusicSource extends LibrarySource
       try {
         final body = await _post(
           'player',
-          {
-            'videoId': song.id,
-            'contentCheckOk': true,
-            'racyCheckOk': true,
-          },
+          {'videoId': song.id, 'contentCheckOk': true, 'racyCheckOk': true},
           client: client,
           // ANDROID_VR / IOS work reliably without web cookies; ANDROID_MUSIC
           // uses auth when available for Premium / personal uploads.
@@ -816,13 +1045,9 @@ class YoutubeMusicSource extends LibrarySource
   @override
   Future<void> setFavourite(LibrarySong song, {required bool value}) async {
     _requireSignedIn();
-    await _post(
-      value ? 'like/like' : 'like/removelike',
-      {
-        'target': {'videoId': song.id},
-      },
-      mutating: true,
-    );
+    await _post(value ? 'like/like' : 'like/removelike', {
+      'target': {'videoId': song.id},
+    }, mutating: true);
     _likedIds = null;
   }
 
@@ -865,25 +1090,17 @@ class YoutubeMusicSource extends LibrarySource
     for (final itemId in ids) {
       switch (kind) {
         case CatalogKind.songs:
-          await _post(
-            'like/like',
-            {
-              'target': {'videoId': itemId},
-            },
-            mutating: true,
-          );
+          await _post('like/like', {
+            'target': {'videoId': itemId},
+          }, mutating: true);
           added++;
         case CatalogKind.playlists:
           final playlistId = itemId.startsWith('VL')
               ? itemId.substring(2)
               : itemId;
-          await _post(
-            'like/like',
-            {
-              'target': {'playlistId': playlistId},
-            },
-            mutating: true,
-          );
+          await _post('like/like', {
+            'target': {'playlistId': playlistId},
+          }, mutating: true);
           added++;
         case CatalogKind.albums:
           // Albums in YT Music are saved via their audioPlaylistId when
@@ -891,13 +1108,9 @@ class YoutubeMusicSource extends LibrarySource
           final body = await _post('browse', {'browseId': itemId});
           final playlistId = _findFirstString(body, 'playlistId');
           if (playlistId != null && playlistId.isNotEmpty) {
-            await _post(
-              'like/like',
-              {
-                'target': {'playlistId': playlistId},
-              },
-              mutating: true,
-            );
+            await _post('like/like', {
+              'target': {'playlistId': playlistId},
+            }, mutating: true);
             added++;
           }
       }
@@ -912,19 +1125,12 @@ class YoutubeMusicSource extends LibrarySource
     final playlistId = playlist.id.startsWith('VL')
         ? playlist.id.substring(2)
         : playlist.id;
-    await _post(
-      'browse/edit_playlist',
-      {
-        'playlistId': playlistId,
-        'actions': [
-          {
-            'action': 'ACTION_ADD_VIDEO',
-            'addedVideoId': song.id,
-          },
-        ],
-      },
-      mutating: true,
-    );
+    await _post('browse/edit_playlist', {
+      'playlistId': playlistId,
+      'actions': [
+        {'action': 'ACTION_ADD_VIDEO', 'addedVideoId': song.id},
+      ],
+    }, mutating: true);
   }
 
   @override
@@ -959,7 +1165,9 @@ class YoutubeMusicSource extends LibrarySource
       if (videoId is! String || videoId.isEmpty || !seen.add(videoId)) continue;
       final title = _runsText(item['title']);
       if (title == null || title.isEmpty) continue;
-      final bylineRuns = _runsList(item['longBylineText'] ?? item['shortBylineText']);
+      final bylineRuns = _runsList(
+        item['longBylineText'] ?? item['shortBylineText'],
+      );
       String? artist;
       String? artistId;
       String? album;
@@ -1219,13 +1427,7 @@ class YoutubeMusicSource extends LibrarySource
       if (title == null || title.isEmpty) continue;
       final songs = _extractSongs(shelf);
       if (songs.isEmpty) continue;
-      shelves.add(
-        LandingShelf(
-          title: title,
-          sourceId: id,
-          songs: songs,
-        ),
-      );
+      shelves.add(LandingShelf(title: title, sourceId: id, songs: songs));
       if (shelves.length >= 6) break;
     }
     return shelves;
@@ -1242,10 +1444,7 @@ class YoutubeMusicSource extends LibrarySource
   }
 
   static String? _extractLyricsText(Map<String, dynamic> browseBody) {
-    final renderer = _findFirstMap(
-      browseBody,
-      'musicDescriptionShelfRenderer',
-    );
+    final renderer = _findFirstMap(browseBody, 'musicDescriptionShelfRenderer');
     if (renderer == null) return null;
     return _runsText(renderer['description']);
   }
@@ -1267,7 +1466,11 @@ class YoutubeMusicSource extends LibrarySource
     if (flex is List && flex.isNotEmpty) {
       final runs = _flexColumnRuns(flex[0]);
       for (final run in runs) {
-        final id = _dig(run, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
+        final id = _dig(run, [
+          'navigationEndpoint',
+          'watchEndpoint',
+          'videoId',
+        ]);
         if (id is String && id.isNotEmpty) return id;
       }
     }

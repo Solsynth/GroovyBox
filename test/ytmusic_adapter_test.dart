@@ -45,7 +45,8 @@ class _FakeYoutubeMusic {
 
     switch (endpoint) {
       case 'account/account_menu':
-        if (!accountAccepted || request.headers.value('authorization') == null) {
+        if (!accountAccepted ||
+            request.headers.value('authorization') == null) {
           response.write(jsonEncode({'actions': []}));
         } else {
           response.write(
@@ -74,12 +75,12 @@ class _FakeYoutubeMusic {
         }
 
       case 'browse':
-        response.write(jsonEncode(_browseResponse(body['browseId'] as String?)));
+        response.write(
+          jsonEncode(_browseResponse(body['browseId'] as String?)),
+        );
 
       case 'search':
-        response.write(
-          jsonEncode(_searchResponse(body['params'] as String?)),
-        );
+        response.write(jsonEncode(_searchResponse(body['params'] as String?)));
 
       case 'next':
         response.write(jsonEncode(_nextResponse()));
@@ -99,36 +100,63 @@ class _FakeYoutubeMusic {
             }),
           );
         } else {
-          final expire =
-              (DateTime.now().millisecondsSinceEpoch ~/ 1000) + 3600;
-          response.write(
-            jsonEncode({
-              'playabilityStatus': {'status': 'OK'},
-              'streamingData': {
-                'adaptiveFormats': [
+          final expire = (DateTime.now().millisecondsSinceEpoch ~/ 1000) + 3600;
+          final payload = <String, dynamic>{
+            'playabilityStatus': {'status': 'OK'},
+            'streamingData': {
+              'adaptiveFormats': [
+                {
+                  'itag': 249,
+                  'mimeType': 'audio/webm; codecs="opus"',
+                  'averageBitrate': 50000,
+                  'url': 'https://cdn.example/low?expire=$expire',
+                },
+                {
+                  'itag': 251,
+                  'mimeType': 'audio/webm; codecs="opus"',
+                  'averageBitrate': 160000,
+                  'url': 'https://cdn.example/high-$clientName?expire=$expire',
+                },
+                {
+                  'itag': 137,
+                  'mimeType': 'video/mp4',
+                  'averageBitrate': 2000000,
+                  'url': 'https://cdn.example/video?expire=$expire',
+                },
+              ],
+            },
+          };
+          if (body['videoId'] == 'vid-captions-1') {
+            final base = 'http://127.0.0.1:${_server.port}/youtubei/v1';
+            payload['captions'] = {
+              'playerCaptionsTracklistRenderer': {
+                'captionTracks': [
+                  {'languageCode': 'en', 'baseUrl': '$base/timedtext?lang=en'},
                   {
-                    'itag': 249,
-                    'mimeType': 'audio/webm; codecs="opus"',
-                    'averageBitrate': 50000,
-                    'url': 'https://cdn.example/low?expire=$expire',
-                  },
-                  {
-                    'itag': 251,
-                    'mimeType': 'audio/webm; codecs="opus"',
-                    'averageBitrate': 160000,
-                    'url': 'https://cdn.example/high-$clientName?expire=$expire',
-                  },
-                  {
-                    'itag': 137,
-                    'mimeType': 'video/mp4',
-                    'averageBitrate': 2000000,
-                    'url': 'https://cdn.example/video?expire=$expire',
+                    'languageCode': 'en',
+                    'kind': 'asr',
+                    'baseUrl': '$base/timedtext?lang=en&kind=asr',
                   },
                 ],
               },
-            }),
-          );
+            };
+          }
+          response.write(jsonEncode(payload));
         }
+
+      case 'timedtext':
+        response.headers.contentType = ContentType(
+          'text',
+          'xml',
+          charset: 'utf-8',
+        );
+        response.write(
+          '<?xml version="1.0" encoding="utf-8" ?><timedtext format="3">'
+          '<body>'
+          '<p t="1000" d="2000">♪ First caption line ♪</p>'
+          '<p t="3000" d="2000">Second &amp; caption</p>'
+          '</body></timedtext>',
+        );
 
       case 'like/like':
       case 'like/removelike':
@@ -229,7 +257,9 @@ class _FakeYoutubeMusic {
                   },
                 },
               ],
-              'thumbnail': _thumb('https://lh3.googleusercontent.com/art=w120-h120-l90-rj'),
+              'thumbnail': _thumb(
+                'https://lh3.googleusercontent.com/art=w120-h120-l90-rj',
+              ),
             },
           },
         ],
@@ -275,7 +305,9 @@ class _FakeYoutubeMusic {
                 {'text': '2024'},
               ],
             },
-            'thumbnail': _thumb('https://lh3.googleusercontent.com/cov=w226-h226-l90-rj'),
+            'thumbnail': _thumb(
+              'https://lh3.googleusercontent.com/cov=w226-h226-l90-rj',
+            ),
           },
         },
         'contents': [
@@ -416,8 +448,7 @@ class _FakeYoutubeMusic {
                                 'thumbnail': {
                                   'thumbnails': [
                                     {
-                                      'url':
-                                          'https://lh3.googleusercontent.com/r=w120-h120-l90-rj',
+                                      'url': 'https://lh3.googleusercontent.com/r=w120-h120-l90-rj',
                                       'width': 120,
                                     },
                                   ],
@@ -610,144 +641,186 @@ void main() {
       await fake.close();
     });
 
-    test('guest connect works without cookie and serves catalog & playback', () async {
-      final config = await adapter.connect(
-        baseUrl: '',
-        username: '',
-        password: '',
-      );
-      expect(config.kind, LibraryKind.youtubeMusic);
-      expect(config.displayName, 'YouTube Music');
-      expect(config.auth, isEmpty);
-      expect(libraryIdentityKey(config), 'ytmusic');
-
-      final source = adapter.sourceFor(config) as YoutubeMusicSource;
-      expect(source.isSignedIn, isFalse);
-      expect(source.addressLabel, isEmpty);
-
-      // Personal library reads stay cleanly empty in guest mode.
-      expect(await source.playlists(), isEmpty);
-      expect(await source.albums(), isEmpty);
-      expect(await source.artists(), isEmpty);
-      expect(await source.favouriteSongs(), isEmpty);
-      expect(await source.editablePlaylists(), isEmpty);
-
-      // Search falls back to catalog in guest mode.
-      final hits = await source.search('test');
-      expect(hits, hasLength(1));
-      expect(hits.first.id, 'vid-cat-hit');
-      expect(hits.first.artist, 'Global Artist');
-      expect(hits.first.duration, const Duration(minutes: 3, seconds: 55));
-
-      // Writes require signing in.
-      await expectLater(
-        source.setFavourite(hits.first, value: true),
-        throwsA(
-          isA<LibraryException>().having(
-            (e) => e.messageKey,
-            'messageKey',
-            'libraryYtMusicSignInRequired',
-          ),
-        ),
-      );
-    });
-
-    test('signed-in connect validates cookie and reads personal library', () async {
-      // Missing SAPISID is rejected immediately.
-      await expectLater(
-        adapter.connect(baseUrl: '', username: '', password: 'PREF=1'),
-        throwsA(
-          isA<LibraryException>().having(
-            (e) => e.messageKey,
-            'messageKey',
-            'libraryYtMusicInvalidCookie',
-          ),
-        ),
-      );
-
-      // Rejected session throws signedOut.
-      fake.accountAccepted = false;
-      await expectLater(
-        adapter.connect(
+    test(
+      'guest connect works without cookie and serves catalog & playback',
+      () async {
+        final config = await adapter.connect(
           baseUrl: '',
           username: '',
-          password: 'Cookie: SAPISID=bad-token',
-        ),
-        throwsA(
-          isA<LibraryException>().having(
-            (e) => e.messageKey,
-            'messageKey',
-            'libraryYtMusicSignedOut',
+          password: '',
+        );
+        expect(config.kind, LibraryKind.youtubeMusic);
+        expect(config.displayName, 'YouTube Music');
+        expect(config.auth, isEmpty);
+        expect(libraryIdentityKey(config), 'ytmusic');
+
+        final source = adapter.sourceFor(config) as YoutubeMusicSource;
+        expect(source.isSignedIn, isFalse);
+        expect(source.addressLabel, isEmpty);
+
+        // Personal library reads stay cleanly empty in guest mode.
+        expect(await source.playlists(), isEmpty);
+        expect(await source.albums(), isEmpty);
+        expect(await source.artists(), isEmpty);
+        expect(await source.favouriteSongs(), isEmpty);
+        expect(await source.editablePlaylists(), isEmpty);
+
+        // Search falls back to catalog in guest mode.
+        final hits = await source.search('test');
+        expect(hits, hasLength(1));
+        expect(hits.first.id, 'vid-cat-hit');
+        expect(hits.first.artist, 'Global Artist');
+        expect(hits.first.duration, const Duration(minutes: 3, seconds: 55));
+
+        // Writes require signing in.
+        await expectLater(
+          source.setFavourite(hits.first, value: true),
+          throwsA(
+            isA<LibraryException>().having(
+              (e) => e.messageKey,
+              'messageKey',
+              'libraryYtMusicSignInRequired',
+            ),
           ),
-        ),
-      );
+        );
+      },
+    );
 
-      // Valid session stores cookie and account display name.
-      fake.accountAccepted = true;
-      final config = await adapter.connect(
-        baseUrl: '',
-        username: '',
-        password: 'Cookie: SAPISID=good-token; PREF=1',
-      );
-      expect(config.displayName, 'Alice Music');
-      expect(config.auth['cookie'], 'SAPISID=good-token; PREF=1');
+    test(
+      'signed-in connect validates cookie and reads personal library',
+      () async {
+        // Missing SAPISID is rejected immediately.
+        await expectLater(
+          adapter.connect(baseUrl: '', username: '', password: 'PREF=1'),
+          throwsA(
+            isA<LibraryException>().having(
+              (e) => e.messageKey,
+              'messageKey',
+              'libraryYtMusicInvalidCookie',
+            ),
+          ),
+        );
 
-      final source = adapter.sourceFor(config) as YoutubeMusicSource;
-      expect(source.isSignedIn, isTrue);
+        // Rejected session throws signedOut.
+        fake.accountAccepted = false;
+        await expectLater(
+          adapter.connect(
+            baseUrl: '',
+            username: '',
+            password: 'Cookie: SAPISID=bad-token',
+          ),
+          throwsA(
+            isA<LibraryException>().having(
+              (e) => e.messageKey,
+              'messageKey',
+              'libraryYtMusicSignedOut',
+            ),
+          ),
+        );
 
-      final playlists = await source.playlists();
-      expect(playlists.map((p) => p.id), ['LM', 'PL_custom1']);
-      final editable = await source.editablePlaylists();
-      expect(editable.map((p) => p.id), ['PL_custom1']);
+        // Valid session stores cookie and account display name.
+        fake.accountAccepted = true;
+        final config = await adapter.connect(
+          baseUrl: '',
+          username: '',
+          password: 'Cookie: SAPISID=good-token; PREF=1',
+        );
+        expect(config.displayName, 'Alice Music');
+        expect(config.auth['cookie'], 'SAPISID=good-token; PREF=1');
 
-      final plSongs = await source.playlistSongs('PL_custom1');
-      expect(plSongs.single.title, 'City Rain');
+        final source = adapter.sourceFor(config) as YoutubeMusicSource;
+        expect(source.isSignedIn, isTrue);
 
-      final albums = await source.albums();
-      expect(albums.single.id, 'MPREb_alb1');
-      expect(albums.single.year, 2024);
+        final playlists = await source.playlists();
+        expect(playlists.map((p) => p.id), ['LM', 'PL_custom1']);
+        final editable = await source.editablePlaylists();
+        expect(editable.map((p) => p.id), ['PL_custom1']);
 
-      final albumInfo = await source.album('MPREb_alb1');
-      expect(albumInfo?.name, 'Midnight Echoes');
-      expect(albumInfo?.artist, 'Neon Wave');
+        final plSongs = await source.playlistSongs('PL_custom1');
+        expect(plSongs.single.title, 'City Rain');
 
-      final albumTracks = await source.albumSongs('MPREb_alb1');
-      expect(albumTracks.single.album, 'Midnight Echoes');
-      expect(albumTracks.single.artist, 'Neon Wave');
-      expect(albumTracks.single.track, 1);
+        final albums = await source.albums();
+        expect(albums.single.id, 'MPREb_alb1');
+        expect(albums.single.year, 2024);
 
-      final artists = await source.artists();
-      expect(artists.single.name, 'Neon Wave');
-      final artistAlbums = await source.artistAlbums('UCartist1');
-      expect(artistAlbums.single.id, 'MPREb_alb1');
+        final albumInfo = await source.album('MPREb_alb1');
+        expect(albumInfo?.name, 'Midnight Echoes');
+        expect(albumInfo?.artist, 'Neon Wave');
 
-      // Signed-in search uses library scope, searchCatalogue uses catalog scope.
-      final libHits = await source.search('wave');
-      expect(libHits.single.id, 'vid-lib-hit');
-      final catHits = await source.searchCatalogue('wave');
-      expect(catHits.single.id, 'vid-cat-hit');
+        final albumTracks = await source.albumSongs('MPREb_alb1');
+        expect(albumTracks.single.album, 'Midnight Echoes');
+        expect(albumTracks.single.artist, 'Neon Wave');
+        expect(albumTracks.single.track, 1);
 
-      // Explore catalog search fans out songs, albums, playlists.
-      final catalog = await source.searchCatalog('wave');
-      expect(catalog.songs.single.id, 'vid-cat-hit');
-      expect(catalog.albums.single.id, 'MPREb_search1');
-      expect(catalog.playlists.single.id, 'PL_search1');
+        final artists = await source.artists();
+        expect(artists.single.name, 'Neon Wave');
+        final artistAlbums = await source.artistAlbums('UCartist1');
+        expect(artistAlbums.single.id, 'MPREb_alb1');
 
-      // Favourites read + write.
-      final liked = await source.favouriteSongs();
-      expect(liked.single.id, 'vid-liked-1');
-      expect(await source.isFavourite(liked.single), isTrue);
-      await source.setFavourite(liked.single, value: false);
-      expect(fake.requests.last.path, 'like/removelike');
+        // Signed-in search uses library scope, searchCatalogue uses catalog scope.
+        final libHits = await source.search('wave');
+        expect(libHits.single.id, 'vid-lib-hit');
+        final catHits = await source.searchCatalogue('wave');
+        expect(catHits.single.id, 'vid-cat-hit');
 
-      // Library & playlist writes.
-      expect(await source.addToLibrary(CatalogKind.songs, ['vid-1']), 1);
-      expect(await source.addToLibrary(CatalogKind.albums, ['MPREb_alb1']), 1);
-      await source.addToPlaylist(editable.single, liked.single);
-      expect(fake.requests.last.path, 'browse/edit_playlist');
-    });
+        // Explore catalog search fans out songs, albums, playlists.
+        final catalog = await source.searchCatalog('wave');
+        expect(catalog.songs.single.id, 'vid-cat-hit');
+        expect(catalog.albums.single.id, 'MPREb_search1');
+        expect(catalog.playlists.single.id, 'PL_search1');
 
-    test('resolves highest-bitrate audio stream with client fallback and cache', () async {
+        // Favourites read + write.
+        final liked = await source.favouriteSongs();
+        expect(liked.single.id, 'vid-liked-1');
+        expect(await source.isFavourite(liked.single), isTrue);
+        await source.setFavourite(liked.single, value: false);
+        expect(fake.requests.last.path, 'like/removelike');
+
+        // Library & playlist writes.
+        expect(await source.addToLibrary(CatalogKind.songs, ['vid-1']), 1);
+        expect(
+          await source.addToLibrary(CatalogKind.albums, ['MPREb_alb1']),
+          1,
+        );
+        await source.addToPlaylist(editable.single, liked.single);
+        expect(fake.requests.last.path, 'browse/edit_playlist');
+      },
+    );
+
+    test(
+      'resolves highest-bitrate audio stream with client fallback and cache',
+      () async {
+        final config = await adapter.connect(
+          baseUrl: '',
+          username: '',
+          password: '',
+        );
+        final source = adapter.sourceFor(config) as YoutubeMusicSource;
+        final song = LibrarySong(
+          sourceId: source.id,
+          id: 'vid-stream-1',
+          title: 'Stream Test',
+          duration: Duration.zero,
+        );
+
+        // Force ANDROID_VR to fail so IOS fallback is exercised.
+        fake.androidVrUnplayable = true;
+        final uri = await source.resolveStreamUri(song);
+        expect(uri.path, '/high-IOS');
+        expect(
+          source.streamHeaders(song)['User-Agent'],
+          contains('ios.youtube'),
+        );
+        expect(fake.playerCalls, 2);
+
+        // Second call hits in-memory stream cache.
+        final cached = await source.resolveStreamUri(song);
+        expect(cached, uri);
+        expect(fake.playerCalls, 2);
+      },
+    );
+
+    test('uses caption tracks as synced lyrics', () async {
       final config = await adapter.connect(
         baseUrl: '',
         username: '',
@@ -756,56 +829,75 @@ void main() {
       final source = adapter.sourceFor(config) as YoutubeMusicSource;
       final song = LibrarySong(
         sourceId: source.id,
-        id: 'vid-stream-1',
-        title: 'Stream Test',
+        id: 'vid-captions-1',
+        title: 'Captioned',
         duration: Duration.zero,
       );
 
-      // Force ANDROID_VR to fail so IOS fallback is exercised.
-      fake.androidVrUnplayable = true;
-      final uri = await source.resolveStreamUri(song);
-      expect(uri.path, '/high-IOS');
-      expect(source.streamHeaders(song)['User-Agent'], contains('ios.youtube'));
-      expect(fake.playerCalls, 2);
-
-      // Second call hits in-memory stream cache.
-      final cached = await source.resolveStreamUri(song);
-      expect(cached, uri);
-      expect(fake.playerCalls, 2);
+      final lyrics = await source.lyrics(song);
+      expect(lyrics.synced, isTrue);
+      expect(lyrics.language, 'en');
+      expect(lyrics.lines.map((l) => l.text), [
+        'First caption line',
+        'Second & caption',
+      ]);
+      expect(lyrics.lines.first.at, const Duration(seconds: 1));
+      expect(lyrics.lines.last.at, const Duration(seconds: 3));
     });
 
-    test('reads radio similarSongs, lyrics, landingShelves and resizes artwork', () async {
-      final config = await adapter.connect(
-        baseUrl: '',
-        username: '',
-        password: '',
+    test(
+      'reads radio similarSongs, lyrics, landingShelves and resizes artwork',
+      () async {
+        final config = await adapter.connect(
+          baseUrl: '',
+          username: '',
+          password: '',
+        );
+        final source = adapter.sourceFor(config) as YoutubeMusicSource;
+        final seed = LibrarySong(
+          sourceId: source.id,
+          id: 'vid-seed',
+          title: 'Seed',
+          duration: Duration.zero,
+        );
+
+        final radio = await source.similarSongs(seed);
+        expect(radio.single.id, 'vid-radio-1');
+        expect(radio.single.artist, 'Radio Artist');
+        expect(radio.single.album, 'Radio Album');
+
+        final lyrics = await source.lyrics(seed);
+        expect(lyrics.isEmpty, isFalse);
+        expect(lyrics.lines.map((l) => l.text), ['Line one', 'Line two']);
+
+        final shelves = await source.landingShelves();
+        expect(shelves.single.title, 'Quick picks');
+        expect(shelves.single.songs.single.id, 'vid-home-1');
+
+        final art = source.artworkUri(
+          'https://lh3.googleusercontent.com/pic=w120-h120-l90-rj',
+          size: 600,
+        );
+        expect(art.toString(), contains('=w600-h600-l90-rj'));
+      },
+    );
+
+    test('connectViaWebView connects with returned cookies and handles cancellation', () async {
+      final cancelledAdapter = YoutubeMusicAdapter(
+        apiRoot: fake.apiRoot,
+        webSignIn: () async => null,
       );
-      final source = adapter.sourceFor(config) as YoutubeMusicSource;
-      final seed = LibrarySong(
-        sourceId: source.id,
-        id: 'vid-seed',
-        title: 'Seed',
-        duration: Duration.zero,
+      expect(cancelledAdapter.supportsWebSignIn, isTrue);
+      expect(await cancelledAdapter.connectViaWebView(), isNull);
+
+      final webAdapter = YoutubeMusicAdapter(
+        apiRoot: fake.apiRoot,
+        webSignIn: () async => 'SAPISID=sapisid-val; SID=sid-val',
       );
-
-      final radio = await source.similarSongs(seed);
-      expect(radio.single.id, 'vid-radio-1');
-      expect(radio.single.artist, 'Radio Artist');
-      expect(radio.single.album, 'Radio Album');
-
-      final lyrics = await source.lyrics(seed);
-      expect(lyrics.isEmpty, isFalse);
-      expect(lyrics.lines.map((l) => l.text), ['Line one', 'Line two']);
-
-      final shelves = await source.landingShelves();
-      expect(shelves.single.title, 'Quick picks');
-      expect(shelves.single.songs.single.id, 'vid-home-1');
-
-      final art = source.artworkUri(
-        'https://lh3.googleusercontent.com/pic=w120-h120-l90-rj',
-        size: 600,
-      );
-      expect(art.toString(), contains('=w600-h600-l90-rj'));
+      final config = await webAdapter.connectViaWebView();
+      expect(config, isNotNull);
+      expect(config!.displayName, 'Alice Music');
+      expect(config.auth['cookie'], 'SAPISID=sapisid-val; SID=sid-val');
     });
   });
 }
