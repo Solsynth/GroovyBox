@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app.dart';
 import '../library/models.dart';
@@ -61,10 +62,29 @@ bool isScrobbleEligible({
       : _kUnknownDurationThreshold;
   return listened >= needed;
 }
+
 const _kSolarpassSessionKey = 'solarpass_oauth_session';
 
 const _kSolarpassAccountKey = 'solarpass_user_account';
 const _kSolarpassConfigKey = 'solarpass_settings_config';
+
+/// The stored account's id, without asking the network or building the
+/// account provider. Callers that only need to know *which* account a stored
+/// decision belongs to use this.
+String? storedSolarpassAccountId(SharedPreferences prefs) {
+  final raw = prefs.getString(_kSolarpassAccountKey);
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      final id = decoded['id']?.toString();
+      return id == null || id.isEmpty ? null : id;
+    }
+  } on FormatException {
+    // A corrupt profile is treated as absent; the next sign-in replaces it.
+  }
+  return null;
+}
 
 final solarpassConfigProvider =
     NotifierProvider<SolarpassConfigNotifier, SolarpassConfig>(

@@ -75,11 +75,26 @@ class PulsarPlaylists extends AsyncNotifier<List<PulsarPlaylist>> {
     return snapshotThenRefresh(
       ref,
       key: SnapshotKeys.cloudPlaylists,
-      fetch: () => ref.read(pulsarClientProvider).listPlaylists(_session!),
+      fetch: _fetch,
       parse: PulsarPlaylist.fromJson,
       encode: (playlist) => playlist.toJson(),
       publish: (value) => state = value,
     );
+  }
+
+  /// The account's playlists, with every link that names a playlist the
+  /// account no longer holds dropped: a deletion made elsewhere is the cloud
+  /// version, and the next upload must not sync into its id.
+  Future<List<PulsarPlaylist>> _fetch() async {
+    final session = _session;
+    if (session == null) return const [];
+    final playlists = await ref
+        .read(pulsarClientProvider)
+        .listPlaylists(session);
+    await ref.read(pulsarPlaylistLinksProvider).retainCloudIds([
+      for (final playlist in playlists) playlist.id,
+    ]);
+    return playlists;
   }
 
   /// Creates a playlist and refreshes the list, so the caller can navigate
@@ -225,11 +240,7 @@ class PulsarPlaylists extends AsyncNotifier<List<PulsarPlaylist>> {
 
   Future<void> refresh() async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final session = ref.read(pulsarSessionProvider).value;
-      if (session == null) return const <PulsarPlaylist>[];
-      return ref.read(pulsarClientProvider).listPlaylists(session);
-    });
+    state = await AsyncValue.guard(_fetch);
   }
 }
 
@@ -257,9 +268,7 @@ class PulsarPlaylistDetail extends _$PulsarPlaylistDetail {
       ref,
       key: SnapshotKeys.cloudPlaylistDetail(playlistId),
       fetch: () async => [
-        await ref
-            .read(pulsarClientProvider)
-            .getPlaylist(_session!, playlistId),
+        await ref.read(pulsarClientProvider).getPlaylist(_session!, playlistId),
       ],
       parse: PulsarPlaylist.fromJson,
       encode: (playlist) => playlist.toJson(),
@@ -367,9 +376,11 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
     List<LibrarySong?> rows,
   ) async {
     if (cache == null) return;
-    await cache.store(key, rows, (raw) => [
-      for (final row in raw! as List<LibrarySong?>) row?.toJson(),
-    ]);
+    await cache.store(
+      key,
+      rows,
+      (raw) => [for (final row in raw! as List<LibrarySong?>) row?.toJson()],
+    );
   }
 
   Future<List<LibrarySong?>> _resolve(PulsarPlaylist playlist) async {
@@ -386,7 +397,10 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
       // through the wide search: a track the account never added is still the
       // right answer if it is the one the playlist means.
       final matches = await aggregator.searchCatalogue(
-        [track.title, if (artist != null && artist.isNotEmpty) artist].join(' '),
+        [
+          track.title,
+          if (artist != null && artist.isNotEmpty) artist,
+        ].join(' '),
         limit: 5,
       );
       songs.add(matches.firstOrNull);
@@ -912,7 +926,6 @@ Future<bool> deviceCollectionFavouriteState(
 ) async =>
     await ref.watch(libraryCatalogProvider)?.collectionFavouriteOf(key) ??
     false;
-
 
 /// What the fleet knows about one artist, as the artist page draws it.
 ///

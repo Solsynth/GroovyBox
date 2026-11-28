@@ -49,6 +49,23 @@ class PulsarPlaylistLinks {
       }
     }
   }
+
+  /// Keeps only links whose cloud playlist is still in [cloudIds].
+  ///
+  /// A playlist can be deleted from another device or from the fleet's own
+  /// UI. The account is the record, so that deletion reaches this device as
+  /// the playlist quietly leaving the list; the link it left behind would
+  /// otherwise point the next sync at an id that no longer exists.
+  Future<void> retainCloudIds(Iterable<String> cloudIds) async {
+    final live = cloudIds.toSet();
+    for (final key in _prefs.getKeys().toList()) {
+      if (!key.startsWith('pulsar_link:')) continue;
+      final value = _prefs.getString(key);
+      if (value == null || !live.contains(value)) {
+        await _prefs.remove(key);
+      }
+    }
+  }
 }
 
 /// The link store, over the one preferences instance the app already owns.

@@ -150,7 +150,7 @@ final class PulsarPlaylistsProvider
   PulsarPlaylists create() => PulsarPlaylists();
 }
 
-String _$pulsarPlaylistsHash() => r'68f9d4da4e78c35ae6d5d0bfc54b1c7d5a91a81e';
+String _$pulsarPlaylistsHash() => r'a4542a2f0abe77e53f5acae49aa3546f7212b98d';
 
 /// The account's playlists, as Pulsar holds them. Empty without a session:
 /// a signed-out window has no cloud playlists and that is not an error.
@@ -677,7 +677,7 @@ final class PulsarFavouritesProvider
   PulsarFavourites create() => PulsarFavourites();
 }
 
-String _$pulsarFavouritesHash() => r'4e86a51beb1635b53c1ff67eb1d20be080ef526c';
+String _$pulsarFavouritesHash() => r'9384bbc6daa7aa3a5af7bfe249752c72d86d010f';
 
 /// The account's favourites, as Pulsar holds them: the same heart the device
 /// keeps, in the fleet where a second device can read it.
@@ -750,7 +750,7 @@ final class SolarFavouriteKeysProvider
 }
 
 String _$solarFavouriteKeysHash() =>
-    r'4e228d6ff278d6a76863ff0e4e6ac50af29289d3';
+    r'c6b8741201687cd1805877fcbb9ac4952644132e';
 
 /// The account's favourite recordings, as normalized artist+title
 /// fingerprints.
@@ -814,7 +814,7 @@ final class SolarFavouriteFingerprintsProvider
 }
 
 String _$solarFavouriteFingerprintsHash() =>
-    r'5a96f2feb80aa64d21aad2e6a50e1f19729cae0a';
+    r'236239dc43c751f044d19d87c9f6e197072456b4';
 
 /// Whether the account holds [song] as a favourite.
 ///

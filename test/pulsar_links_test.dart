@@ -46,4 +46,17 @@ void main() {
     // The unrelated link is untouched: deleting one playlist is not a reset.
     expect(links.of(PulsarPlaylistLinks.deviceKey(2)), 'cloud-2');
   });
+
+  test('links to playlists the account no longer holds are dropped', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final links = PulsarPlaylistLinks(prefs);
+    await links.set(PulsarPlaylistLinks.deviceKey(1), 'cloud-1');
+    await links.set(PulsarPlaylistLinks.deviceKey(2), 'cloud-2');
+
+    // The account's list is the record: cloud-1 was deleted elsewhere.
+    await links.retainCloudIds(['cloud-2']);
+
+    expect(links.of(PulsarPlaylistLinks.deviceKey(1)), isNull);
+    expect(links.of(PulsarPlaylistLinks.deviceKey(2)), 'cloud-2');
+  });
 }

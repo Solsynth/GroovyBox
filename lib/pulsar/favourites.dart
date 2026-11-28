@@ -2,11 +2,13 @@
 /// hearts and the account's in step, and import what another provider already
 /// knows.
 ///
-/// The direction is union, never deletion. A heart is an opinion; one device
-/// clearing it is not proof the user changed their mind everywhere, and a
-/// sync that deleted on the account's behalf would lose decisions nobody made
-/// here. What this *does* guarantee is that a heart written anywhere — this
-/// device, another device, or an imported provider — is everywhere.
+/// The account is the record. A heart written anywhere — this device, another
+/// device, or an imported provider — is pulled everywhere, and a heart the
+/// account no longer holds is cleared here too. The previous run's account
+/// list is kept so a removal can be told apart from a heart this device has
+/// not pushed yet: entries the account used to hold and no longer does are
+/// deletions, while local hearts the account has never seen are new opinions
+/// and still travel.
 library;
 
 import 'dart:convert';
@@ -42,6 +44,7 @@ class SolarFavouriteRun {
     required this.at,
     this.pushed = 0,
     this.pulled = 0,
+    this.removed = 0,
     this.error,
   });
 
@@ -53,6 +56,9 @@ class SolarFavouriteRun {
   /// Hearts the account had and this device did not.
   final int pulled;
 
+  /// Hearts the account no longer holds, cleared from this device.
+  final int removed;
+
   final String? error;
 
   bool get succeeded => error == null;
@@ -61,6 +67,7 @@ class SolarFavouriteRun {
     'at': at.toUtc().toIso8601String(),
     'pushed': pushed,
     'pulled': pulled,
+    'removed': removed,
     'error': error,
   };
 
@@ -69,6 +76,7 @@ class SolarFavouriteRun {
         at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
         pushed: (json['pushed'] as num?)?.toInt() ?? 0,
         pulled: (json['pulled'] as num?)?.toInt() ?? 0,
+        removed: (json['removed'] as num?)?.toInt() ?? 0,
         error: json['error'] as String?,
       );
 }
@@ -226,8 +234,8 @@ class SolarFavouritesSync {
   final Ref _ref;
   Future<SolarFavouriteRun>? _running;
 
-  /// Pushes every heart the account is missing, then pulls every heart this
-  /// device is missing.
+  /// Clears what the account no longer holds, adopts what it does, then pushes
+  /// the local hearts it has never seen.
   Future<SolarFavouriteRun> sync() {
     final inFlight = _running;
     if (inFlight != null) return inFlight;
@@ -249,6 +257,9 @@ class SolarFavouritesSync {
       );
     }
     final client = _ref.read(pulsarClientProvider);
+    final prefs = _ref.read(sharedPreferencesProvider);
+    final accountId = storedSolarpassAccountId(prefs);
+    final serverUrl = _ref.read(solarpassConfigProvider).serverUrl;
 
     // The sync runs on its own from launch, resume and track end, so the
     // window's indicator is the only place it can say it is working: no
@@ -258,17 +269,33 @@ class SolarFavouritesSync {
       () async {
         try {
           final account = await client.favourites(session);
-          // The account is the record: adopt it onto this device first, then
-          // offer only what the account does not hold. A run that pushed first
-          // could hand the fleet this device's older spelling of a heart the
-          // account already carries, which is exactly how two devices drift.
+          // The account is the record, including its removals. The previous
+          // run's list says which local hearts the account used to hold, so an
+          // entry that vanished from it is a deletion here too — while a local
+          // heart the account has never seen is an addition still waiting to
+          // travel. Before the first stored list, the last successful run's
+          // time is the baseline, so an upgrade keeps the same rule.
+          final previous = _readCloudSnapshot(prefs)
+              ?.forAccount(accountId: accountId, serverUrl: serverUrl);
+          final removed = previous == null
+              ? await _removeMissingSinceLastRun(account, catalog, prefs)
+              : await _removeCloudDeleted(previous.items, account, catalog);
           final pulled = await _pull(account, catalog);
           final pushed = await _push(session, account, catalog);
-          if (pushed > 0 || pulled > 0) _invalidateFavourites();
+          await _writeCloudSnapshot(
+            prefs,
+            _CloudSnapshot(
+              accountId: accountId,
+              serverUrl: serverUrl,
+              items: account,
+            ),
+          );
+          if (pushed > 0 || pulled > 0 || removed > 0) _invalidateFavourites();
           return SolarFavouriteRun(
             at: startedAt,
             pushed: pushed,
             pulled: pulled,
+            removed: removed,
           );
         } on PulsarException catch (error) {
           debugPrint('[Solar] Favourites sync failed: $error');
@@ -279,6 +306,113 @@ class SolarFavouritesSync {
         }
       },
     );
+  }
+
+  /// Clears every local heart whose account entry is gone.
+  Future<int> _removeCloudDeleted(
+    List<PlaylistItem> previous,
+    List<PlaylistItem> account,
+    LibraryCatalog catalog,
+  ) async {
+    final gone = [
+      for (final entry in previous)
+        if (!account.any((current) => _sameCloudEntry(entry, current))) entry,
+    ];
+    if (gone.isEmpty) return 0;
+    return _clearLocally(_CloudEntryIndex.of(gone), catalog);
+  }
+
+  /// The first run after an upgrade has no stored account list. The last
+  /// successful run's time is the same baseline: a local heart older than it
+  /// that the account no longer holds was removed there, while a newer one is
+  /// this device's addition and still travels.
+  Future<int> _removeMissingSinceLastRun(
+    List<PlaylistItem> account,
+    LibraryCatalog catalog,
+    SharedPreferences prefs,
+  ) async {
+    final lastRun = readSolarFavouriteLastRun(prefs);
+    if (lastRun == null || !lastRun.succeeded) return 0;
+    final cutoff = lastRun.at;
+    final index = _CloudEntryIndex.of(account);
+    final sources = _ref.read(librarySourceByIdProvider);
+    var removed = 0;
+    for (final favourite in await catalog.favourites()) {
+      if (favourite.decidedAt.isAfter(cutoff)) continue;
+      final song = favourite.song;
+      if (song == null) continue;
+      if (index.holdsTrack(
+        key: pulsarTrackKey(song, sources),
+        fingerprint: solarFavouriteFingerprint(song.title, song.artist),
+      )) {
+        continue;
+      }
+      await catalog.setFavourite(song, value: false);
+      removed++;
+    }
+    for (final favourite in await catalog.collectionFavourites()) {
+      if (favourite.decidedAt.isAfter(cutoff)) continue;
+      if (index.holdsCollection(
+        kind: favourite.kind,
+        key: pulsarCollectionKeyOf((
+          kind: favourite.kind,
+          sourceId: fleetCollectionSourceId(favourite.sourceId, sources),
+          id: favourite.id,
+        )),
+        fingerprint: solarFavouriteFingerprint(
+          favourite.name,
+          favourite.subtitle,
+        ),
+        nameFallback: !sources.containsKey(favourite.sourceId),
+      )) {
+        continue;
+      }
+      await catalog.setCollectionFavourite(favourite, value: false);
+      removed++;
+    }
+    return removed;
+  }
+
+  /// Deletes the device rows [gone] names: tracks by their stable key or
+  /// normalized title+artist, collections by their library-scoped key.
+  Future<int> _clearLocally(
+    _CloudEntryIndex gone,
+    LibraryCatalog catalog,
+  ) async {
+    final sources = _ref.read(librarySourceByIdProvider);
+    var removed = 0;
+    for (final favourite in await catalog.favourites()) {
+      final song = favourite.song;
+      if (song == null) continue;
+      if (!gone.holdsTrack(
+        key: pulsarTrackKey(song, sources),
+        fingerprint: solarFavouriteFingerprint(song.title, song.artist),
+      )) {
+        continue;
+      }
+      await catalog.setFavourite(song, value: false);
+      removed++;
+    }
+    for (final favourite in await catalog.collectionFavourites()) {
+      if (!gone.holdsCollection(
+        kind: favourite.kind,
+        key: pulsarCollectionKeyOf((
+          kind: favourite.kind,
+          sourceId: fleetCollectionSourceId(favourite.sourceId, sources),
+          id: favourite.id,
+        )),
+        fingerprint: solarFavouriteFingerprint(
+          favourite.name,
+          favourite.subtitle,
+        ),
+        nameFallback: !sources.containsKey(favourite.sourceId),
+      )) {
+        continue;
+      }
+      await catalog.setCollectionFavourite(favourite, value: false);
+      removed++;
+    }
+    return removed;
   }
 
   Future<int> _push(
@@ -585,6 +719,158 @@ final solarFavouritesSyncProvider = Provider<SolarFavouritesSync>(
 
 /// Where the last run is remembered, for the Settings subtitle.
 const solarFavouritesLastRunKey = 'solar_favourites_last_run';
+
+/// Where the account's last-known favourites are kept, so a removal can be
+/// told apart from a heart this device has not pushed yet.
+const solarFavouritesCloudSnapshotKey = 'solar_favourites_cloud_snapshot';
+
+/// One entry's identity as both sides spell it.
+///
+/// A key is the stable answer, but older builds wrote connection-scoped keys
+/// and some fleet responses leave one out. The normalized title+artist is the
+/// fallback then, which is the same match the push has always used to avoid
+/// re-offering a heart.
+bool _sameCloudEntry(PlaylistItem a, PlaylistItem b) {
+  if (a.kind != b.kind) return false;
+  final aItem = a.catalogItem;
+  final bItem = b.catalogItem;
+  final aKey = aItem?.providerKey;
+  final bKey = bItem?.providerKey;
+  final aHasKey = aKey != null && aKey.isNotEmpty;
+  final bHasKey = bKey != null && bKey.isNotEmpty;
+  if (aHasKey && bHasKey && aKey == bKey) return true;
+  if (aItem == null || bItem == null) return false;
+  final aFingerprint = solarFavouriteFingerprint(aItem.title, aItem.subtitle);
+  final bFingerprint = solarFavouriteFingerprint(bItem.title, bItem.subtitle);
+  if (aFingerprint.isEmpty || aFingerprint != bFingerprint) return false;
+  // Two collections with different keys are different albums or playlists
+  // that happen to share a name; only a missing key falls back to the name.
+  if (a.kind.isCollection && aHasKey && bHasKey) return false;
+  return true;
+}
+
+/// The keys and fingerprints one set of account entries names.
+class _CloudEntryIndex {
+  _CloudEntryIndex._({
+    required this.trackKeys,
+    required this.trackFingerprints,
+    required this.collectionKeys,
+    required this.collectionFingerprints,
+  });
+
+  factory _CloudEntryIndex.of(Iterable<PlaylistItem> entries) {
+    final trackKeys = <String>{};
+    final trackFingerprints = <String>{};
+    final collectionKeys = <String>{};
+    final collectionFingerprints = <String>{};
+    for (final entry in entries) {
+      final item = entry.catalogItem;
+      if (item == null) continue;
+      final fingerprint = solarFavouriteFingerprint(item.title, item.subtitle);
+      if (entry.kind.isCollection) {
+        final key = parsePulsarCollectionKey(item.providerKey);
+        if (key != null) collectionKeys.add(pulsarCollectionKeyOf(key));
+        // Kept as well as the key: a local row whose library is no longer
+        // connected cannot spell the same key, and its own name is then the
+        // only answer. A connected library still matches on the key alone.
+        if (fingerprint.isNotEmpty) {
+          collectionFingerprints.add('${entry.kind.value}|$fingerprint');
+        }
+        continue;
+      }
+      final key = item.providerKey;
+      if (key != null && key.isNotEmpty) trackKeys.add(key);
+      if (fingerprint.isNotEmpty) trackFingerprints.add(fingerprint);
+    }
+    return _CloudEntryIndex._(
+      trackKeys: trackKeys,
+      trackFingerprints: trackFingerprints,
+      collectionKeys: collectionKeys,
+      collectionFingerprints: collectionFingerprints,
+    );
+  }
+
+  final Set<String> trackKeys;
+  final Set<String> trackFingerprints;
+  final Set<String> collectionKeys;
+  final Set<String> collectionFingerprints;
+
+  bool holdsTrack({required String key, required String fingerprint}) =>
+      trackKeys.contains(key) || trackFingerprints.contains(fingerprint);
+
+  bool holdsCollection({
+    required FavouriteKind kind,
+    required String key,
+    required String fingerprint,
+    required bool nameFallback,
+  }) =>
+      collectionKeys.contains(key) ||
+      (nameFallback &&
+          collectionFingerprints.contains('${kind.value}|$fingerprint'));
+}
+
+/// The account list as it stood after the last successful sync.
+class _CloudSnapshot {
+  const _CloudSnapshot({this.accountId, this.serverUrl, required this.items});
+
+  final String? accountId;
+  final String? serverUrl;
+  final List<PlaylistItem> items;
+
+  /// This snapshot when it describes the same account on the same fleet.
+  /// A null on either side is "not known" rather than a mismatch, so a first
+  /// run with no profile yet still gets the deletion rule.
+  _CloudSnapshot? forAccount({String? accountId, String? serverUrl}) {
+    if (this.serverUrl != null &&
+        serverUrl != null &&
+        this.serverUrl != serverUrl) {
+      return null;
+    }
+    if (this.accountId != null &&
+        accountId != null &&
+        this.accountId != accountId) {
+      return null;
+    }
+    return this;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'account_id': ?accountId,
+    'server_url': ?serverUrl,
+    'items': [for (final item in items) item.toJson()],
+  };
+
+  factory _CloudSnapshot.fromJson(Map<String, dynamic> json) => _CloudSnapshot(
+    accountId: json['account_id'] as String?,
+    serverUrl: json['server_url'] as String?,
+    items: [
+      for (final entry in (json['items'] as List?) ?? const [])
+        if (entry is Map<String, dynamic>) PlaylistItem.fromJson(entry),
+    ],
+  );
+}
+
+_CloudSnapshot? _readCloudSnapshot(SharedPreferences prefs) {
+  final raw = prefs.getString(solarFavouritesCloudSnapshotKey);
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return _CloudSnapshot.fromJson(decoded.cast<String, dynamic>());
+    }
+  } on FormatException {
+    // A corrupt snapshot is treated as absent; the next run rebuilds it.
+  }
+  return null;
+}
+
+Future<void> _writeCloudSnapshot(
+  SharedPreferences prefs,
+  _CloudSnapshot snapshot,
+) => prefs.setString(
+  solarFavouritesCloudSnapshotKey,
+  jsonEncode(snapshot.toJson()),
+);
 
 /// The provider ids the user chose to import favourites from.
 const solarFavouriteImportSourcesKey = 'solar_favourite_import_sources';

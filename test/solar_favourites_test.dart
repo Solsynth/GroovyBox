@@ -247,10 +247,7 @@ Future<_Harness> _harness({
 /// Reads one auto-disposed family entry without letting it be disposed while
 /// the future is in flight — `read` alone schedules the dispose immediately.
 Future<bool> _heart(ProviderContainer container, LibrarySong song) async {
-  final keep = container.listen(
-    solarFavouriteStateProvider(song),
-    (_, _) {},
-  );
+  final keep = container.listen(solarFavouriteStateProvider(song), (_, _) {});
   addTearDown(keep.close);
   return container.read(solarFavouriteStateProvider(song).future);
 }
@@ -295,9 +292,7 @@ void main() {
     final harness = await _harness(
       account: {'$_plainLibrary:s1'},
       sources: [_Plain()],
-      records: {
-        '$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada'),
-      },
+      records: {'$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada')},
     );
     final catalog = LibraryCatalog(harness.db);
     // The device knows the track, just not that it is liked.
@@ -310,6 +305,78 @@ void main() {
     expect(result.error, isNull);
     expect(result.pulled, 1);
     expect(await catalog.favouriteOf(_songA), isTrue);
+  });
+
+  test('a heart the account removed is cleared from this device', () async {
+    final harness = await _harness(
+      account: {'$_plainLibrary:s1'},
+      sources: [_Plain()],
+      records: {'$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada')},
+    );
+    final catalog = LibraryCatalog(harness.db);
+    await catalog.adopt(_songA);
+    final sync = harness.container.read(solarFavouritesSyncProvider);
+
+    // The first run learns the account's list.
+    await sync.sync();
+    expect(await catalog.favouriteOf(_songA), isTrue);
+
+    // Another device cleared it, so the account is the version to use.
+    harness.solar.account.remove('$_plainLibrary:s1');
+    final result = await sync.sync();
+
+    expect(result.error, isNull);
+    expect(result.removed, 1);
+    expect(await catalog.favouriteOf(_songA), isFalse);
+    // The removal must not be undone by the push in the same run.
+    expect(harness.solar.added, isEmpty);
+  });
+
+  test('a heart added here since the last sync still travels', () async {
+    final harness = await _harness(
+      account: {'$_plainLibrary:s1'},
+      sources: [_Plain()],
+      records: {'$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada')},
+    );
+    final catalog = LibraryCatalog(harness.db);
+    await catalog.adopt(_songA);
+    final sync = harness.container.read(solarFavouritesSyncProvider);
+    await sync.sync();
+
+    // A new local heart was never in the account. It is an addition, not a
+    // deletion, so the run after the baseline must still push it.
+    await catalog.adopt(_songB);
+    await catalog.setFavourite(_songB, value: true);
+    final result = await sync.sync();
+
+    expect(result.removed, 0);
+    expect(result.pushed, 1);
+    expect(harness.solar.added.single['provider_key'], '$_plainLibrary:s2');
+    expect(await catalog.favouriteOf(_songA), isTrue);
+  });
+
+  test('an album heart the account removed is cleared here', () async {
+    const key = 'album:subsonic%3Amusic.example.com:al-9';
+    final harness = await _harness(
+      account: {key},
+      sources: [_Plain()],
+      records: {key: (title: 'Rewrite', artist: 'Aoi Tada')},
+    );
+    harness.solar.kinds[key] = 'album';
+    final catalog = LibraryCatalog(harness.db);
+    final sync = harness.container.read(solarFavouritesSyncProvider);
+    const album = (kind: FavouriteKind.album, sourceId: 'a', id: 'al-9');
+
+    await sync.sync();
+    expect(await catalog.collectionFavouriteOf(album), isTrue);
+
+    harness.solar.account.remove(key);
+    final result = await sync.sync();
+
+    expect(result.removed, 1);
+    // Clearing deletes the row; "never set" is the same no-heart answer.
+    expect(await catalog.collectionFavouriteOf(album), isNull);
+    expect(harness.solar.added, isEmpty);
   });
 
   test('a sync pushes the hearts the account is missing', () async {
@@ -334,9 +401,7 @@ void main() {
     final harness = await _harness(
       account: {'subsonic-9zz8qq:s2'},
       sources: [_Plain()],
-      records: {
-        'subsonic-9zz8qq:s2': (title: 'Yellow', artist: 'Coldplay'),
-      },
+      records: {'subsonic-9zz8qq:s2': (title: 'Yellow', artist: 'Coldplay')},
     );
     final catalog = LibraryCatalog(harness.db);
     await catalog.adopt(_songB);
@@ -365,26 +430,25 @@ void main() {
     // An Apple Music account is one id space, so the kind alone is its
     // identity: every device mints this same key.
     expect(harness.solar.added.single['provider_key'], 'apple:1440833098');
-    expect(
-      await LibraryCatalog(harness.db).favouriteOf(_appleSongA),
-      isTrue,
-    );
+    expect(await LibraryCatalog(harness.db).favouriteOf(_appleSongA), isTrue);
   });
 
   test('an album heart travels under the library identity', () async {
     final harness = await _harness(account: const {}, sources: [_Plain()]);
     // The device's own row names this device's connection.
-    await harness.container.read(collectionFavouritesProvider).set(
-      CollectionFavourite(
-        kind: FavouriteKind.album,
-        sourceId: 'a',
-        id: 'al-9',
-        name: 'Rewrite',
-        subtitle: 'Aoi Tada',
-        decidedAt: DateTime.now(),
-      ),
-      value: true,
-    );
+    await harness.container
+        .read(collectionFavouritesProvider)
+        .set(
+          CollectionFavourite(
+            kind: FavouriteKind.album,
+            sourceId: 'a',
+            id: 'al-9',
+            name: 'Rewrite',
+            subtitle: 'Aoi Tada',
+            decidedAt: DateTime.now(),
+          ),
+          value: true,
+        );
 
     final result = await harness.container
         .read(solarFavouritesSyncProvider)
