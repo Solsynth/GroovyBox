@@ -20,6 +20,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart';
 
 import 'lyrics.dart';
+import 'lyrics_match.dart';
 import 'lyrics_query.dart';
 import 'lyrics_store.dart';
 import 'track_identity.dart';
@@ -58,14 +59,6 @@ class NeteaseLyrics implements LyricsQuerySource {
       'AppleWebKit/537.36 (KHTML, like Gecko) '
       'Chrome/124.0.0.0 Safari/537.36';
 
-  /// Candidates further apart in runtime than this are treated as a different
-  /// recording (live take, radio edit, remix).
-  static const durationTolerance = Duration(seconds: 3);
-
-  /// Tighter duration tolerance when artist strings do not match (e.g. a
-  /// romanized vs. native-script artist name).
-  static const _strictDurationTolerance = Duration(seconds: 2);
-
   /// Minimum gap between outbound requests to avoid tripping NetEase's
   /// anonymous rate limiter.
   static const defaultRequestGap = Duration(milliseconds: 350);
@@ -94,10 +87,15 @@ class NeteaseLyrics implements LyricsQuerySource {
     final artist = song.artist?.trim();
     if (title.isEmpty) return Future.value(LyricsLookup.missing);
 
-    final query = [
+    final credit = [
       title,
       if (artist != null && artist.isNotEmpty) artist,
     ].join(' ');
+    // The credit query is the precise one; the title alone follows only when
+    // the credit pass found nothing, because a service that files the track
+    // under a featured credit or another spelling can bury the row under the
+    // first query's answers.
+    final queries = [credit, if (title != credit) title];
 
     return _serialized(LyricsLookup.unknown, () async {
       final fingerprint = trackFingerprint(
@@ -108,9 +106,13 @@ class NeteaseLyrics implements LyricsQuerySource {
 
       int? songId = _songIdCache[fingerprint];
       if (songId == null) {
-        final search = await _searchSongs(query, limit: 10);
-        if (!search.settled) return LyricsLookup.unknown;
-        final best = _pickBest(search.songs, song);
+        _NeteaseSong? best;
+        for (final query in queries) {
+          final search = await _searchSongs(query, limit: 10);
+          if (!search.settled) return LyricsLookup.unknown;
+          best = _pickBest(search.songs, song);
+          if (best != null) break;
+        }
         if (best == null) return LyricsLookup.missing;
         songId = best.id;
         _rememberSongId(fingerprint, songId);
@@ -286,6 +288,12 @@ class NeteaseLyrics implements LyricsQuerySource {
   }
 
   /// Scores search candidates against [song] and picks the closest recording.
+  ///
+  /// The scoring is shared with the signed-in bridge's lookup
+  /// ([lyricsMatchScore]) so both NetEase paths accept the same tag drift: an
+  /// edition suffix, a translated title, or an artist credited in another
+  /// script. The service's own aliases travel with the row and are matched
+  /// too.
   static _NeteaseSong? _pickBest(
     List<_NeteaseSong> candidates,
     LyricsRequest song,
@@ -298,73 +306,24 @@ class NeteaseLyrics implements LyricsQuerySource {
       album: song.album,
       duration: song.duration,
     );
-    final wantedTitle = wanted.titleKey;
-    final wantedAlbum = song.album != null ? trackTitleKey(song.album!) : '';
-    final knownDuration = song.duration > Duration.zero;
 
     _NeteaseSong? best;
     var bestScore = -1.0;
 
     for (final candidate in candidates) {
-      final candIdentity = TrackIdentity.ofRequest(
-        title: candidate.title,
-        artist: candidate.artist,
-        album: candidate.album,
-        duration: candidate.duration,
+      final score = lyricsMatchScore(
+        wanted,
+        TrackIdentity.ofRequest(
+          title: candidate.title,
+          artist: candidate.artist,
+          album: candidate.album,
+          duration: candidate.duration,
+        ),
+        candidateTitles: candidate.aliases,
       );
-      final candTitle = candIdentity.titleKey;
-
-      // 1. Title must match exactly or by containment once normalized.
-      final double titleScore;
-      final bool exactTitle;
-      if (candTitle == wantedTitle) {
-        titleScore = 3.0;
-        exactTitle = true;
-      } else if (wantedTitle.isNotEmpty &&
-          candTitle.isNotEmpty &&
-          (candTitle.contains(wantedTitle) ||
-              wantedTitle.contains(candTitle))) {
-        titleScore = 1.5;
-        exactTitle = false;
-      } else {
-        continue;
-      }
-
-      // 2. Duration tolerance check when both lengths are known.
-      double durationScore = 0.0;
-      int? gapMs;
-      if (knownDuration && candidate.duration > Duration.zero) {
-        gapMs = (candidate.duration.inMilliseconds -
-                song.duration.inMilliseconds)
-            .abs();
-        if (gapMs > durationTolerance.inMilliseconds) continue;
-        durationScore = 1.0 - gapMs / durationTolerance.inMilliseconds;
-      }
-
-      // 3. Artist check: allow a script/romanization mismatch only when the
-      //    title is an exact match and runtime agrees within ±2s.
-      final double artistScore;
-      if (wanted.couldBeSameAct(candIdentity)) {
-        artistScore = 2.0;
-      } else if (exactTitle &&
-          gapMs != null &&
-          gapMs <= _strictDurationTolerance.inMilliseconds) {
-        artistScore = 0.0;
-      } else {
-        continue;
-      }
-
-      // 4. Small album tie-breaker when both sides report an album.
-      final candAlbum =
-          candidate.album != null ? trackTitleKey(candidate.album!) : '';
-      final albumScore =
-          wantedAlbum.isNotEmpty && candAlbum == wantedAlbum ? 0.5 : 0.0;
-
-      final total = titleScore + artistScore + durationScore + albumScore;
-      if (total > bestScore) {
-        bestScore = total;
-        best = candidate;
-      }
+      if (score == null || score <= bestScore) continue;
+      bestScore = score;
+      best = candidate;
     }
 
     return best;
@@ -418,9 +377,7 @@ class NeteaseLyrics implements LyricsQuerySource {
     final raw = headers.value('retry-after');
     final seconds = int.tryParse(raw?.trim() ?? '') ?? 30;
     final jitter = math.Random().nextDouble() * seconds * 0.3;
-    return Duration(
-      milliseconds: (seconds * 1000 + jitter * 1000).round(),
-    );
+    return Duration(milliseconds: (seconds * 1000 + jitter * 1000).round());
   }
 
   static String? _nestedLyric(Object? section) {
@@ -458,6 +415,16 @@ class NeteaseLyrics implements LyricsQuerySource {
 
     final durationMs = (json['duration'] ?? json['dt'] as num?)?.toInt() ?? 0;
 
+    // `/api/search/get` calls these `alias`/`transNames`; `/cloudsearch` and
+    // the bridge call them `alia`/`tns`. Both name the same row in another
+    // spelling or language, which is exactly what a local tag may carry.
+    final aliases = <String>[
+      for (final key in const ['alias', 'alia', 'transNames', 'tns'])
+        if (json[key] case final List names)
+          for (final entry in names)
+            if (entry is String && entry.trim().isNotEmpty) entry.trim(),
+    ];
+
     return _NeteaseSong(
       id: id,
       title: name.trim(),
@@ -466,6 +433,7 @@ class NeteaseLyrics implements LyricsQuerySource {
       duration: durationMs > 0
           ? Duration(milliseconds: durationMs)
           : Duration.zero,
+      aliases: aliases,
     );
   }
 
@@ -503,12 +471,17 @@ class _NeteaseSong {
   final String? album;
   final Duration duration;
 
+  /// Other names the service lists for the row: a translated or romanized
+  /// title, or a regional alias.
+  final List<String> aliases;
+
   const _NeteaseSong({
     required this.id,
     required this.title,
     this.artist,
     this.album,
     this.duration = Duration.zero,
+    this.aliases = const [],
   });
 }
 

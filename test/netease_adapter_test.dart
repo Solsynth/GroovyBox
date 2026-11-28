@@ -50,6 +50,21 @@ class _FakeNetease {
   /// Every request's query, keyed by path — the assertions read these.
   final Map<String, Map<String, String>> lastQuery = {};
 
+  /// Rows `/cloudsearch` answers for a lyrics lookup's `type: 1` call. Null
+  /// keeps the fixed fixture below.
+  List<Map<String, dynamic>>? catalogueSongs;
+
+  /// Answers one search query differently, so a test can drive the credit
+  /// pass and the title-only pass apart.
+  Map<String, List<Map<String, dynamic>>> catalogueByQuery = {};
+
+  /// Every `/cloudsearch` keyword query, in order.
+  final List<String> catalogueQueries = [];
+
+  /// Rows whose `/lyric` answer carries no words, as an instrumental duplicate
+  /// does.
+  final Set<int> emptyLyricIds = {};
+
   int _qrChecks = 0;
 
   static Future<_FakeNetease> start() async {
@@ -258,6 +273,9 @@ class _FakeNetease {
         // One type per call, exactly as the bridge takes it: the store
         // search is built from three of these.
         final type = request.uri.queryParameters['type'] ?? '1';
+        if (type == '1') {
+          catalogueQueries.add(request.uri.queryParameters['keywords'] ?? '');
+        }
         response.write(
           jsonEncode({
             'code': 200,
@@ -283,18 +301,9 @@ class _FakeNetease {
                 ],
               },
               _ => {
-                'songs': [
-                  _song(101, 'Song One'),
-                  _song(17177324, 'Yellow', artist: 'Coldplay', ms: 266773),
-                  // In no playlist and not hearted: the catalogue has it,
-                  // this account does not.
-                  _song(
-                    555,
-                    'Not In The Library',
-                    album: 77,
-                    albumName: 'Some Other Record',
-                  ),
-                ],
+                'songs': _catalogueSongs(
+                  request.uri.queryParameters['keywords'] ?? '',
+                ),
               },
             },
           }),
@@ -331,9 +340,7 @@ class _FakeNetease {
             'data': [
               {
                 'id': 101,
-                'url': trackPlayable
-                    ? 'http://m.example/stream/101.mp3'
-                    : null,
+                'url': trackPlayable ? 'http://m.example/stream/101.mp3' : null,
                 'level': level,
                 'time': length,
                 if (trial) 'freeTrialInfo': {'start': 0, 'end': 30},
@@ -344,7 +351,15 @@ class _FakeNetease {
       case '/lyric':
         // One id has words, the other is a confirmable miss, so both the
         // "found" and "no such lyric" paths are exercised by the same fake.
-        if (request.uri.queryParameters['id'] == '17177324') {
+        final lyricId = int.tryParse(request.uri.queryParameters['id'] ?? '');
+        if (lyricId != null && emptyLyricIds.contains(lyricId)) {
+          response.write(
+            jsonEncode({
+              'code': 200,
+              'lrc': {'lyric': ''},
+            }),
+          );
+        } else if (request.uri.queryParameters['id'] == '17177324') {
           response.write(
             jsonEncode({
               'code': 200,
@@ -379,6 +394,22 @@ class _FakeNetease {
     await response.close();
   }
 
+  List<Map<String, dynamic>> _catalogueSongs(String query) =>
+      catalogueByQuery[query] ??
+      catalogueSongs ??
+      [
+        _song(101, 'Song One'),
+        _song(17177324, 'Yellow', artist: 'Coldplay', ms: 266773),
+        // In no playlist and not hearted: the catalogue has it, this account
+        // does not.
+        _song(
+          555,
+          'Not In The Library',
+          album: 77,
+          albumName: 'Some Other Record',
+        ),
+      ];
+
   bool _rejectUnsigned(HttpRequest request) =>
       signedInCookie == null ||
       !(request.uri.queryParameters['cookie'] ?? '').contains(signedInCookie!);
@@ -392,6 +423,8 @@ class _FakeNetease {
     int ms = 216000,
     int album = 11,
     String albumName = 'An Album',
+    List<String> aliases = const [],
+    List<String> translatedNames = const [],
   }) => {
     'id': id,
     'name': name,
@@ -405,6 +438,8 @@ class _FakeNetease {
       'name': albumName,
       'picUrl': 'https://p.example/song.jpg',
     },
+    if (aliases.isNotEmpty) 'alia': aliases,
+    if (translatedNames.isNotEmpty) 'tns': translatedNames,
   };
 }
 
@@ -493,21 +528,23 @@ void main() {
     expect(config.auth['cookie'], 'MUSIC_U=qr-cookie');
   });
 
-  test('a 803 whose cookie arrives only as Set-Cookie still signs in',
-      () async {
-    server.signedInCookie = null;
-    server.qrStates = [803];
-    // Some builds of the bridge put the session on the response headers
-    // instead of the body field the docs describe.
-    server.cookieInBodyOnly = false;
-    final adapter = NeteaseAdapter();
-    final qr = adapter.loginSteps(server.baseUrl).single as QrLoginStep;
-    await qr.prepare();
-    await qr.poll().drain<void>();
+  test(
+    'a 803 whose cookie arrives only as Set-Cookie still signs in',
+    () async {
+      server.signedInCookie = null;
+      server.qrStates = [803];
+      // Some builds of the bridge put the session on the response headers
+      // instead of the body field the docs describe.
+      server.cookieInBodyOnly = false;
+      final adapter = NeteaseAdapter();
+      final qr = adapter.loginSteps(server.baseUrl).single as QrLoginStep;
+      await qr.prepare();
+      await qr.poll().drain<void>();
 
-    final config = await adapter.completeLogin(server.baseUrl, const []);
-    expect(config.auth['cookie'], 'MUSIC_U=qr-cookie');
-  });
+      final config = await adapter.completeLogin(server.baseUrl, const []);
+      expect(config.auth['cookie'], 'MUSIC_U=qr-cookie');
+    },
+  );
 
   test('an expired code ends the login as an error', () async {
     server.signedInCookie = null;
@@ -600,20 +637,23 @@ void main() {
     expect(server.lastQuery['/cloudsearch']?['type'], '1000');
   });
 
-  test('a store result is put in the account by the write its kind has', () async {
-    final source = signedIn();
+  test(
+    'a store result is put in the account by the write its kind has',
+    () async {
+      final source = signedIn();
 
-    expect(await source.addToLibrary(CatalogKind.songs, ['555']), 1);
-    expect(server.lastQuery['/like']?['like'], 'true');
-    expect(server.lastQuery['/like']?['id'], '555');
+      expect(await source.addToLibrary(CatalogKind.songs, ['555']), 1);
+      expect(server.lastQuery['/like']?['like'], 'true');
+      expect(server.lastQuery['/like']?['id'], '555');
 
-    expect(await source.addToLibrary(CatalogKind.albums, ['21']), 1);
-    expect(server.lastQuery['/album/sub']?['t'], '1');
-    expect(server.lastQuery['/album/sub']?['id'], '21');
+      expect(await source.addToLibrary(CatalogKind.albums, ['21']), 1);
+      expect(server.lastQuery['/album/sub']?['t'], '1');
+      expect(server.lastQuery['/album/sub']?['id'], '21');
 
-    expect(await source.addToLibrary(CatalogKind.playlists, ['31']), 1);
-    expect(server.lastQuery['/playlist/subscribe']?['t'], '1');
-  });
+      expect(await source.addToLibrary(CatalogKind.playlists, ['31']), 1);
+      expect(server.lastQuery['/playlist/subscribe']?['t'], '1');
+    },
+  );
 
   test('only the account’s own playlists can take a track', () async {
     final source = signedIn();
@@ -623,7 +663,10 @@ void main() {
     // NetEase refuses a write to the collected one, so it is not offered.
     expect(editable.map((playlist) => playlist.name), ['My list']);
 
-    await source.addToPlaylist(editable.single, (await source.playlistSongs('1')).single);
+    await source.addToPlaylist(
+      editable.single,
+      (await source.playlistSongs('1')).single,
+    );
     expect(server.lastQuery['/playlist/tracks']?['op'], 'add');
     expect(server.lastQuery['/playlist/tracks']?['pid'], '1');
     expect(server.lastQuery['/playlist/tracks']?['tracks'], '101');
@@ -686,38 +729,41 @@ void main() {
     );
   });
 
-  test('a paywalled track is refused as a preview, not played as one', () async {
-    // The bridge mints a 30-second trial for a VIP track instead of refusing
-    // it, and the only sign is `freeTrialInfo`: playing that URL as if it
-    // were the track is the bug this guards.
-    server.trackPreviewOnly = true;
-    final source = signedIn();
-    final song = (await source.playlistSongs('1')).single;
+  test(
+    'a paywalled track is refused as a preview, not played as one',
+    () async {
+      // The bridge mints a 30-second trial for a VIP track instead of refusing
+      // it, and the only sign is `freeTrialInfo`: playing that URL as if it
+      // were the track is the bug this guards.
+      server.trackPreviewOnly = true;
+      final source = signedIn();
+      final song = (await source.playlistSongs('1')).single;
 
-    await expectLater(
-      source.resolveStreamUri(song),
-      throwsA(
-        isA<PreviewOnlyException>()
-            .having(
-              (e) => e.previewUri.toString(),
-              'previewUri',
-              'http://m.example/stream/101.mp3',
-            )
-            .having(
-              (e) => e.messageKey,
-              'messageKey',
-              'libraryNeteasePreviewOnly',
-            ),
-      ),
-    );
-    // A refusal is not cached: the next play asks again instead of replaying
-    // a trial forever after the account upgrades.
-    server.trackPreviewOnly = false;
-    expect(
-      (await source.resolveStreamUri(song)).toString(),
-      'http://m.example/stream/101.mp3',
-    );
-  });
+      await expectLater(
+        source.resolveStreamUri(song),
+        throwsA(
+          isA<PreviewOnlyException>()
+              .having(
+                (e) => e.previewUri.toString(),
+                'previewUri',
+                'http://m.example/stream/101.mp3',
+              )
+              .having(
+                (e) => e.messageKey,
+                'messageKey',
+                'libraryNeteasePreviewOnly',
+              ),
+        ),
+      );
+      // A refusal is not cached: the next play asks again instead of replaying
+      // a trial forever after the account upgrades.
+      server.trackPreviewOnly = false;
+      expect(
+        (await source.resolveStreamUri(song)).toString(),
+        'http://m.example/stream/101.mp3',
+      );
+    },
+  );
 
   test(
     'a trial at one quality is re-minted at the next, not a paywall',
@@ -801,29 +847,150 @@ void main() {
     },
   );
 
-  test('a query source finds words for a song the account does not hold',
-      () async {
+  test(
+    'a query source finds words for a song the account does not hold',
+    () async {
+      final source = signedIn();
+
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'local',
+          id: 'file-1',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: Duration(minutes: 4, seconds: 26),
+        ),
+      );
+
+      expect(found.settled, isTrue);
+      expect(found.result!.lyrics.synced, isTrue);
+      expect(found.result!.lyrics.lines.first.text, 'Look at the stars');
+      expect(found.result!.origin, LyricsOrigin.netease);
+      // The catalogue was searched, and the chosen row's own id was asked for
+      // it — not the id the request carried, which belongs to another library.
+      expect(server.lastQuery['/cloudsearch']?['keywords'], 'Coldplay Yellow');
+      expect(server.lastQuery['/lyric']?['id'], '17177324');
+    },
+  );
+
+  test(
+    'a row credited in another script is still the same recording',
+    () async {
+      server.catalogueSongs = [
+        _FakeNetease._song(888, '晴天', artist: '周杰伦', ms: 269500),
+      ];
+      final source = signedIn();
+
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'apple',
+          id: 'am-2',
+          title: '晴天',
+          artist: 'Jay Chou',
+          duration: Duration(seconds: 269),
+        ),
+      );
+
+      expect(found.settled, isTrue);
+      // The same case the unauthenticated client already accepts: a romanized
+      // credit with the title and runtime agreeing.
+      expect(found.result, isNotNull);
+    },
+  );
+
+  test('a row whose translated title matches is found', () async {
+    server.catalogueSongs = [
+      _FakeNetease._song(
+        889,
+        '夜に駆ける',
+        artist: 'YOASOBI',
+        ms: 261000,
+        translatedNames: ['向夜晚奔去'],
+      ),
+    ];
     final source = signedIn();
 
     final found = await source.findLyrics(
       const LyricsRequest(
-        sourceId: 'local',
-        id: 'file-1',
-        title: 'Yellow',
-        artist: 'Coldplay',
-        duration: Duration(minutes: 4, seconds: 26),
+        sourceId: 'apple',
+        id: 'am-3',
+        title: '向夜晚奔去',
+        artist: 'YOASOBI',
+        duration: Duration(seconds: 261),
       ),
     );
 
-    expect(found.settled, isTrue);
-    expect(found.result!.lyrics.synced, isTrue);
-    expect(found.result!.lyrics.lines.first.text, 'Look at the stars');
-    expect(found.result!.origin, LyricsOrigin.netease);
-    // The catalogue was searched, and the chosen row's own id was asked for
-    // it — not the id the request carried, which belongs to another library.
-    expect(server.lastQuery['/cloudsearch']?['keywords'], 'Coldplay Yellow');
-    expect(server.lastQuery['/lyric']?['id'], '17177324');
+    expect(found.result, isNotNull);
+    expect(server.lastQuery['/lyric']?['id'], '889');
   });
+
+  test(
+    'a title-only pass follows a credit search that found nothing',
+    () async {
+      server.catalogueByQuery = {
+        'Coldplay Yellow': [
+          _FakeNetease._song(1, 'Different Song', artist: 'Somebody'),
+        ],
+        'Yellow': [
+          _FakeNetease._song(2, 'Yellow', artist: 'Coldplay', ms: 266773),
+        ],
+      };
+      final source = signedIn();
+
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'local',
+          id: 'file-3',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: Duration(minutes: 4, seconds: 26),
+        ),
+      );
+
+      expect(found.result, isNotNull);
+      expect(server.catalogueQueries, ['Coldplay Yellow', 'Yellow']);
+      expect(server.lastQuery['/lyric']?['id'], '2');
+    },
+  );
+
+  test(
+    'a matched row without words does not hide a later one that has them',
+    () async {
+      server.catalogueSongs = [
+        _FakeNetease._song(
+          41,
+          'Yellow',
+          artist: 'Coldplay',
+          ms: 266773,
+          albumName: 'Parachutes',
+        ),
+        _FakeNetease._song(
+          42,
+          'Yellow',
+          artist: 'Coldplay',
+          ms: 266773,
+          album: 99,
+          albumName: 'A Compilation',
+        ),
+      ];
+      server.emptyLyricIds.add(41);
+      final source = signedIn();
+
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'local',
+          id: 'file-4',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          album: 'Parachutes',
+          duration: Duration(minutes: 4, seconds: 26),
+        ),
+      );
+
+      expect(found.result, isNotNull);
+      expect(server.lastQuery['/lyric']?['id'], '42');
+    },
+  );
 
   test('a catalogue miss the service confirmed is settled', () async {
     final source = signedIn();
@@ -844,44 +1011,44 @@ void main() {
     expect(found.settled, isTrue);
   });
 
-  test('an unreachable bridge is unsettled, so the miss is not cached',
-      () async {
-    final source =
-        NeteaseAdapter().sourceFor(
-              SourceConfig(
-                id: 'netease-down',
-                kind: LibraryKind.netease,
-                baseUrl: 'http://127.0.0.1:1',
-                displayName: 'Down',
-                auth: const {'cookie': 'x'},
-              ),
-            )
-            as NeteaseSource;
-    final found = await source.findLyrics(
-      const LyricsRequest(
-        sourceId: 'a',
-        id: 's1',
-        title: 'Yellow',
-        artist: 'Coldplay',
-      ),
-    );
+  test(
+    'an unreachable bridge is unsettled, so the miss is not cached',
+    () async {
+      final source = NeteaseAdapter().sourceFor(
+        SourceConfig(
+          id: 'netease-down',
+          kind: LibraryKind.netease,
+          baseUrl: 'http://127.0.0.1:1',
+          displayName: 'Down',
+          auth: const {'cookie': 'x'},
+        ),
+      ) as NeteaseSource;
+      final found = await source.findLyrics(
+        const LyricsRequest(
+          sourceId: 'a',
+          id: 's1',
+          title: 'Yellow',
+          artist: 'Coldplay',
+        ),
+      );
 
-    expect(found.result, isNull);
-    expect(found.settled, isFalse);
-  });
+      expect(found.result, isNull);
+      expect(found.settled, isFalse);
+    },
+  );
 
   test('a signed-out account does not offer the capability', () async {
-    final source = NeteaseAdapter().sourceFor(
-      config(''),
-    ) as NeteaseSource;
+    final source = NeteaseAdapter().sourceFor(config('')) as NeteaseSource;
     expect(source.canQueryLyrics, isFalse);
-    expect((await source.findLyrics(
-      const LyricsRequest(sourceId: 'a', id: 's1', title: 'Yellow'),
-    )).settled, isFalse);
+    expect(
+      (await source.findLyrics(
+        const LyricsRequest(sourceId: 'a', id: 's1', title: 'Yellow'),
+      )).settled,
+      isFalse,
+    );
   });
 
-  test("the picker's search returns rows with their words in them",
-      () async {
+  test("the picker's search returns rows with their words in them", () async {
     final source = signedIn();
     final rows = await source.searchLyrics('Yellow');
 

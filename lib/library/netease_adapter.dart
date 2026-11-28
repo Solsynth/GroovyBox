@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'http.dart';
 import 'http_cache.dart';
 import 'lyrics.dart';
+import 'lyrics_match.dart';
 import 'lyrics_query.dart';
 import 'lyrics_store.dart';
 import 'models.dart';
@@ -554,15 +555,53 @@ class NeteaseSource extends LibrarySource
   Future<List<LibrarySong>> searchCatalogue(
     String query, {
     int limit = 40,
-  }) async {
+  }) async => (await _cloudSearch(query, limit: limit)).songs;
+
+  /// `/cloudsearch` with each row's alternative names kept beside it.
+  ///
+  /// The neutral [LibrarySong] has nowhere to put an alias or a translated
+  /// title, and a lyrics lookup is the one caller that needs them: the playing
+  /// library may tag a track in a language the service files under its own.
+  Future<({List<LibrarySong> songs, Map<String, List<String>> titles})>
+  _cloudSearch(String query, {int limit = 40}) async {
     final term = query.trim();
-    if (term.isEmpty) return const [];
+    if (term.isEmpty) {
+      return (songs: <LibrarySong>[], titles: <String, List<String>>{});
+    }
     final body = await _call(
       '/cloudsearch',
       query: {'keywords': term, 'type': 1, 'limit': limit},
     );
     final result = body['result'];
-    return _songs(result is Map ? result['songs'] : null);
+    final raw = result is Map ? result['songs'] : null;
+    final titles = <String, List<String>>{};
+    if (raw is List) {
+      for (final entry in raw) {
+        if (entry is! Map || entry['id'] == null) continue;
+        final names = _alternateTitles(entry);
+        if (names.isNotEmpty) titles['${entry['id']}'] = names;
+      }
+    }
+    return (songs: _songs(raw), titles: titles);
+  }
+
+  /// The service's other names for one catalogue row.
+  ///
+  /// `/cloudsearch` sends translated titles as `tns` and aliases as `alia`;
+  /// older builds and the public search use `transNames`/`alias`. They are
+  /// matched together with the primary title by a lyrics lookup.
+  static List<String> _alternateTitles(Map<dynamic, dynamic> json) {
+    final names = <String>[];
+    for (final key in const ['alia', 'alias', 'tns', 'transNames']) {
+      final raw = json[key];
+      if (raw is! List) continue;
+      for (final entry in raw) {
+        if (entry is String && entry.trim().isNotEmpty) {
+          names.add(entry.trim());
+        }
+      }
+    }
+    return names;
   }
 
   /// The held set, read once and kept for [holdsTtl].
@@ -1018,61 +1057,107 @@ class NeteaseSource extends LibrarySource
   /// Finds words for a song this account does not necessarily hold.
   ///
   /// The catalogue is searched by title and artist (the bridge's
-  /// `/cloudsearch`), the best-matching row is chosen with the same identity
-  /// rules the rest of the app uses, and its `/lyric` is read. A miss the
-  /// service confirmed is [LyricsLookup.missing]; a session that has expired
-  /// is *not* settled, because the same song would be found next time.
+  /// `/cloudsearch`), the matching rows are ranked with the same identity
+  /// rules the rest of the app uses, and their `/lyric`s are read until one
+  /// has words. A miss the service confirmed is [LyricsLookup.missing]; a
+  /// session that has expired is *not* settled, because the same song would
+  /// be found next time.
   @override
   Future<LyricsLookup> findLyrics(LyricsRequest song) async {
     if (!canQueryLyrics) return LyricsLookup.unknown;
-    final query = [song.artist, song.title]
+    final title = song.title.trim();
+    final credit = [song.artist, title]
         .whereType<String>()
         .map((part) => part.trim())
         .where((part) => part.isNotEmpty)
         .join(' ');
-    if (query.isEmpty) return LyricsLookup.missing;
+    if (credit.isEmpty) return LyricsLookup.missing;
 
-    final List<LibrarySong> candidates;
+    final identity = TrackIdentity.ofRequest(
+      title: title,
+      artist: song.artist,
+      duration: song.duration,
+    );
+    // The credit query is precise; the title alone follows only when it found
+    // nothing, because a row credited with a featured artist or filed under
+    // another spelling can be buried below the first query's answers.
+    final queries = [credit, if (title.isNotEmpty && title != credit) title];
+
+    var ranked = const <LibrarySong>[];
+    // A lone answer is the search's own guess. It is kept as a last resort for
+    // the case the tags cannot meet — a translated title, for instance — but
+    // never displaces a row whose title and length agree.
+    LibrarySong? loneCandidate;
     try {
-      // The catalogue, not the account: a local file or a Subsonic track
-      // whose words only NetEase knows is exactly what this is for.
-      candidates = await searchCatalogue(query, limit: 10);
+      for (final query in queries) {
+        // The catalogue, not the account: a local file or a Subsonic track
+        // whose words only NetEase knows is exactly what this is for.
+        final found = await _cloudSearch(query, limit: 10);
+        if (found.songs.length == 1) {
+          loneCandidate ??= found.songs.single;
+        }
+        ranked = _rankedLyricCandidates(identity, found.songs, found.titles);
+        if (ranked.isNotEmpty) break;
+      }
     } on LibraryException {
       // An expired session or a refusal is "could not ask", not "no such
       // lyric": caching it would blank every matching track.
       return LyricsLookup.unknown;
     }
-    final identity = TrackIdentity.ofRequest(
-      title: song.title,
-      artist: song.artist,
-      duration: song.duration,
-    );
-    LibrarySong? best;
-    for (final candidate in candidates) {
-      if (!identity.matches(TrackIdentity.of(candidate))) continue;
-      // A timed lyric is not knowable before the fetch, so the first row that
-      // is the same recording wins: the service already ranked by relevance.
-      best = candidate;
-      break;
+    final lone = loneCandidate;
+    if (lone != null && !ranked.any((row) => row.id == lone.id)) {
+      ranked = [...ranked, lone];
     }
-    best ??= candidates.length == 1 ? candidates.single : null;
-    if (best == null) return LyricsLookup.missing;
+    if (ranked.isEmpty) return LyricsLookup.missing;
 
-    try {
-      final found = await lyrics(best);
-      return found.isEmpty
-          ? LyricsLookup.missing
-          : LyricsLookup(
-              result: LyricsHit(
-                lyrics: found,
-                origin: LyricsOrigin.netease,
-                id: int.tryParse(best.id),
-              ),
-              settled: true,
-            );
-    } on LibraryException {
-      return LyricsLookup.unknown;
+    // A row that matched can still carry no words — an instrumental duplicate
+    // of the same recording, for instance. The next-best row is tried before
+    // reporting a miss, because the service does have a lyric for this song.
+    for (final candidate in ranked.take(_lyricFetchAttempts)) {
+      try {
+        final found = await lyrics(candidate);
+        if (found.isEmpty) continue;
+        return LyricsLookup(
+          result: LyricsHit(
+            lyrics: found,
+            origin: LyricsOrigin.netease,
+            id: int.tryParse(candidate.id),
+          ),
+          settled: true,
+        );
+      } on LibraryException {
+        return LyricsLookup.unknown;
+      }
     }
+    return LyricsLookup.missing;
+  }
+
+  /// How many matched rows are asked for words before a miss is reported.
+  static const _lyricFetchAttempts = 3;
+
+  /// The catalogue rows that could be [wanted], best first.
+  ///
+  /// Same score as the unauthenticated client's lookup ([lyricsMatchScore]),
+  /// so an account and a guest accept exactly the same tag drift. The ranking
+  /// keeps a cover or an instrumental duplicate from crowding out the row the
+  /// service actually has words for.
+  static List<LibrarySong> _rankedLyricCandidates(
+    TrackIdentity wanted,
+    List<LibrarySong> candidates,
+    Map<String, List<String>> titles,
+  ) {
+    final scored = <({LibrarySong song, double score})>[];
+    for (final candidate in candidates) {
+      final score = lyricsMatchScore(
+        wanted,
+        TrackIdentity.of(candidate),
+        candidateTitles: titles[candidate.id] ?? const [],
+      );
+      if (score == null) continue;
+      scored.add((song: candidate, score: score));
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return [for (final row in scored) row.song];
   }
 
   /// Free-text search over the catalogue, for the manual picker.

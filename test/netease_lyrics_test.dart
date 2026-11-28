@@ -26,6 +26,11 @@ class _FakeNeteaseApi {
 
   final List<Uri> requests = [];
   List<Map<String, Object?>> searchSongs = [];
+
+  /// Answers one search by its `s` parameter, for tests that need the credit
+  /// and title-only passes to differ.
+  List<Map<String, Object?>> Function(String query)? onSearch;
+
   Map<int, Map<String, Object?>> lyricsById = {};
 
   static Future<_FakeNeteaseApi> start() async {
@@ -67,13 +72,12 @@ class _FakeNeteaseApi {
 
     switch (request.uri.path) {
       case '/api/search/get':
+        final query = request.uri.queryParameters['s'] ?? '';
+        final songs = onSearch?.call(query) ?? searchSongs;
         response.write(
           jsonEncode({
             'code': 200,
-            'result': {
-              'songs': searchSongs,
-              'songCount': searchSongs.length,
-            },
+            'result': {'songs': songs, 'songCount': songs.length},
           }),
         );
       case '/api/song/lyric':
@@ -96,6 +100,8 @@ Map<String, Object?> _songRow({
   String artist = 'YOASOBI',
   String album = 'THE BOOK',
   int durationMs = 261000,
+  List<String> aliases = const [],
+  List<String> translatedNames = const [],
 }) => {
   'id': id,
   'name': name,
@@ -104,6 +110,8 @@ Map<String, Object?> _songRow({
   ],
   'album': {'id': 10, 'name': album},
   'duration': durationMs,
+  if (aliases.isNotEmpty) 'alias': aliases,
+  if (translatedNames.isNotEmpty) 'transNames': translatedNames,
 };
 
 const _track = LyricsRequest(
@@ -115,10 +123,8 @@ const _track = LyricsRequest(
   duration: Duration(milliseconds: 261000),
 );
 
-NeteaseLyrics _client(_FakeNeteaseApi fake) => NeteaseLyrics(
-  baseUrl: fake.baseUrl,
-  requestGap: Duration.zero,
-);
+NeteaseLyrics _client(_FakeNeteaseApi fake) =>
+    NeteaseLyrics(baseUrl: fake.baseUrl, requestGap: Duration.zero);
 
 void main() {
   late _FakeNeteaseApi fake;
@@ -135,8 +141,7 @@ void main() {
       'lrc': {'lyric': '[00:01.00] 沈むように溶けてゆくように\n[00:05.50] 二人だけの空が広がる夜に'},
       'tlyric': {'lyric': '[00:01.00] 仿佛下沉般融化般\n[00:05.50] 在只有两人的天空延展的夜晚'},
       'romalrc': {
-        'lyric':
-            '[00:01.00] shizumu you ni tokete yuku you ni\n[00:05.50] futari dake no sora ga hirogaru yoru ni',
+        'lyric': '[00:01.00] shizumu you ni tokete yuku you ni\n[00:05.50] futari dake no sora ga hirogaru yoru ni',
       },
     };
 
@@ -154,44 +159,53 @@ void main() {
       lookup.result!.lyrics.lines.first.pronunciation,
       'shizumu you ni tokete yuku you ni',
     );
-    expect(
-      fake.requests.map((u) => u.path),
-      ['/api/search/get', '/api/song/lyric'],
-    );
+    expect(fake.requests.map((u) => u.path), [
+      '/api/search/get',
+      '/api/song/lyric',
+    ]);
     expect(fake.requests[1].queryParameters['lv'], '1');
     expect(fake.requests[1].queryParameters['tv'], '1');
     expect(fake.requests[1].queryParameters['rv'], '1');
     expect(fake.requests[1].queryParameters['yv'], '1');
   });
 
-  test('picks candidate within duration tolerance and rejects live takes', () async {
-    fake.searchSongs = [
-      _songRow(id: 1, name: '夜に駆ける', durationMs: 310000),
-      _songRow(id: 2, name: '夜に駆ける', durationMs: 262500),
-    ];
-    fake.lyricsById[2] = {
-      'code': 200,
-      'lrc': {'lyric': '[00:01.00] matched studio take'},
-    };
+  test(
+    'picks candidate within duration tolerance and rejects live takes',
+    () async {
+      fake.searchSongs = [
+        _songRow(id: 1, name: '夜に駆ける', durationMs: 310000),
+        _songRow(id: 2, name: '夜に駆ける', durationMs: 262500),
+      ];
+      fake.lyricsById[2] = {
+        'code': 200,
+        'lrc': {'lyric': '[00:01.00] matched studio take'},
+      };
 
-    final lookup = await _client(fake).findLyrics(_track);
+      final lookup = await _client(fake).findLyrics(_track);
 
-    expect(lookup.settled, isTrue);
-    expect(lookup.result!.id, 2);
-    expect(lookup.result!.lyrics.lines.first.text, 'matched studio take');
-  });
+      expect(lookup.settled, isTrue);
+      expect(lookup.result!.id, 2);
+      expect(lookup.result!.lyrics.lines.first.text, 'matched studio take');
+    },
+  );
 
-  test('rejects all candidates outside duration tolerance as settled miss', () async {
-    fake.searchSongs = [
-      _songRow(id: 1, name: '夜に駆ける', durationMs: 200000),
-    ];
+  test(
+    'rejects all candidates outside duration tolerance as settled miss',
+    () async {
+      fake.searchSongs = [_songRow(id: 1, name: '夜に駆ける', durationMs: 200000)];
 
-    final lookup = await _client(fake).findLyrics(_track);
+      final lookup = await _client(fake).findLyrics(_track);
 
-    expect(lookup.settled, isTrue);
-    expect(lookup.result, isNull);
-    expect(fake.requests.map((u) => u.path), ['/api/search/get']);
-  });
+      expect(lookup.settled, isTrue);
+      expect(lookup.result, isNull);
+      // The credit query and the title-only pass both find nothing; neither
+      // costs a lyric fetch, and the miss is settled.
+      expect(fake.requests.map((u) => u.path), [
+        '/api/search/get',
+        '/api/search/get',
+      ]);
+    },
+  );
 
   test('accepts romanized/localized artist mismatch when title & runtime match tightly', () async {
     fake.searchSongs = [
@@ -215,31 +229,100 @@ void main() {
     expect(lookup.result!.id, 42);
   });
 
-  test('caches matched songId in memory and skips search on repeat lookup', () async {
-    fake.searchSongs = [
-      _songRow(id: 99, name: '夜に駆ける', durationMs: 261000),
-    ];
-    fake.lyricsById[99] = {
-      'code': 200,
-      'lrc': {'lyric': '[00:01.00] line one'},
-    };
+  test(
+    'accepts a translated title the service lists as another name',
+    () async {
+      fake.searchSongs = [
+        _songRow(
+          id: 73,
+          name: '夜に駆ける',
+          translatedNames: const ['向夜晚奔去'],
+          durationMs: 261000,
+        ),
+      ];
+      fake.lyricsById[73] = {
+        'code': 200,
+        'lrc': {'lyric': '[00:01.00] 沈むように'},
+      };
 
-    final client = _client(fake);
-    final first = await client.findLyrics(_track);
-    final second = await client.findLyrics(_track);
+      const request = LyricsRequest(
+        sourceId: 'apple',
+        id: 'am-3',
+        title: '向夜晚奔去',
+        artist: 'YOASOBI',
+        duration: Duration(milliseconds: 261000),
+      );
+      final lookup = await _client(fake).findLyrics(request);
 
-    expect(first.result!.id, 99);
-    expect(second.result!.id, 99);
-    expect(
-      fake.requests.map((u) => u.path),
-      ['/api/search/get', '/api/song/lyric', '/api/song/lyric'],
-    );
-  });
+      expect(lookup.settled, isTrue);
+      expect(lookup.result!.id, 73);
+    },
+  );
+
+  test(
+    'retries with the title alone when the credit query finds nothing',
+    () async {
+      // The fake answers the same rows for either query, so the first pass has
+      // to be a different recording for the fallback to be observable.
+      var searches = 0;
+      fake.searchSongs = [
+        _songRow(id: 1, name: 'Unrelated Song', durationMs: 261000),
+      ];
+      fake.lyricsById[1] = {
+        'code': 200,
+        'lrc': {'lyric': '[00:01.00] wrong words'},
+      };
+      fake.onSearch = (query) {
+        searches++;
+        if (query == '夜に駆ける YOASOBI') {
+          return [_songRow(id: 1, name: 'Unrelated Song', durationMs: 261000)];
+        }
+        return [_songRow(id: 2, name: '夜に駆ける', durationMs: 261000)];
+      };
+      fake.lyricsById[2] = {
+        'code': 200,
+        'lrc': {'lyric': '[00:01.00] right words'},
+      };
+
+      final lookup = await _client(fake).findLyrics(_track);
+
+      expect(lookup.result!.id, 2);
+      expect(lookup.result!.lyrics.lines.first.text, 'right words');
+      expect(searches, 2);
+      expect(
+        fake.requests
+            .where((u) => u.path == '/api/search/get')
+            .map((u) => u.queryParameters['s']),
+        ['夜に駆ける YOASOBI', '夜に駆ける'],
+      );
+    },
+  );
+
+  test(
+    'caches matched songId in memory and skips search on repeat lookup',
+    () async {
+      fake.searchSongs = [_songRow(id: 99, name: '夜に駆ける', durationMs: 261000)];
+      fake.lyricsById[99] = {
+        'code': 200,
+        'lrc': {'lyric': '[00:01.00] line one'},
+      };
+
+      final client = _client(fake);
+      final first = await client.findLyrics(_track);
+      final second = await client.findLyrics(_track);
+
+      expect(first.result!.id, 99);
+      expect(second.result!.id, 99);
+      expect(fake.requests.map((u) => u.path), [
+        '/api/search/get',
+        '/api/song/lyric',
+        '/api/song/lyric',
+      ]);
+    },
+  );
 
   test('falls back to yrc when lrc is absent', () async {
-    fake.searchSongs = [
-      _songRow(id: 77, name: '夜に駆ける', durationMs: 261000),
-    ];
+    fake.searchSongs = [_songRow(id: 77, name: '夜に駆ける', durationMs: 261000)];
     fake.lyricsById[77] = {
       'code': 200,
       'lrc': {'lyric': ''},
@@ -256,15 +339,16 @@ void main() {
     expect(lookup.settled, isTrue);
     expect(lookup.result!.lyrics.synced, isTrue);
     expect(lookup.result!.lyrics.lines, hasLength(2));
-    expect(lookup.result!.lyrics.lines[0].at, const Duration(milliseconds: 1200));
+    expect(
+      lookup.result!.lyrics.lines[0].at,
+      const Duration(milliseconds: 1200),
+    );
     expect(lookup.result!.lyrics.lines[0].text, '沈むように');
     expect(lookup.result!.lyrics.lines[1].text, '溶けてゆく');
   });
 
   test('treats nolyric response as a settled miss', () async {
-    fake.searchSongs = [
-      _songRow(id: 55, name: '夜に駆ける', durationMs: 261000),
-    ];
+    fake.searchSongs = [_songRow(id: 55, name: '夜に駆ける', durationMs: 261000)];
     fake.lyricsById[55] = {'code': 200, 'nolyric': true};
 
     final lookup = await _client(fake).findLyrics(_track);
@@ -273,30 +357,36 @@ void main() {
     expect(lookup.result, isNull);
   });
 
-  test('HTTP 429 returns unsettled unknown and blocks subsequent requests', () async {
-    fake.rateLimitSeconds = 60;
-    final client = _client(fake);
+  test(
+    'HTTP 429 returns unsettled unknown and blocks subsequent requests',
+    () async {
+      fake.rateLimitSeconds = 60;
+      final client = _client(fake);
 
-    final first = await client.findLyrics(_track);
-    final second = await client.findLyrics(_track);
+      final first = await client.findLyrics(_track);
+      final second = await client.findLyrics(_track);
 
-    expect(first.settled, isFalse);
-    expect(first.result, isNull);
-    expect(second.settled, isFalse);
-    expect(fake.requests, hasLength(1));
-  });
+      expect(first.settled, isFalse);
+      expect(first.result, isNull);
+      expect(second.settled, isFalse);
+      expect(fake.requests, hasLength(1));
+    },
+  );
 
-  test('NetEase -460 risk-control code returns unsettled unknown and backs off', () async {
-    fake.jsonErrorCode = -460;
-    final client = _client(fake);
+  test(
+    'NetEase -460 risk-control code returns unsettled unknown and backs off',
+    () async {
+      fake.jsonErrorCode = -460;
+      final client = _client(fake);
 
-    final first = await client.findLyrics(_track);
-    final second = await client.findLyrics(_track);
+      final first = await client.findLyrics(_track);
+      final second = await client.findLyrics(_track);
 
-    expect(first.settled, isFalse);
-    expect(second.settled, isFalse);
-    expect(fake.requests, hasLength(1));
-  });
+      expect(first.settled, isFalse);
+      expect(second.settled, isFalse);
+      expect(fake.requests, hasLength(1));
+    },
+  );
 
   test('offline failure returns unsettled unknown without throwing', () async {
     fake.offline = true;
@@ -335,9 +425,7 @@ void main() {
           lrclibProvider.overrideWithValue(
             Lrclib(baseUrl: 'https://lrclib.example'),
           ),
-          pulsarSessionProvider.overrideWithValue(
-            const AsyncData(null),
-          ),
+          pulsarSessionProvider.overrideWithValue(const AsyncData(null)),
         ],
       );
     }
@@ -353,45 +441,51 @@ void main() {
       expect(sources[1], isA<Lrclib>());
     });
 
-    test('uses connected signed-in NeteaseSource instead of direct NeteaseLyrics', () {
-      final netease = NeteaseSource(
-        const SourceConfig(
-          id: 'netease-1',
-          kind: LibraryKind.netease,
-          baseUrl: 'https://netease-bridge.example',
-          displayName: 'My NetEase',
-          auth: {'cookie': 'MUSIC_U=abc123'},
-        ),
-      );
-      final container = makeContainer([netease]);
-      addTearDown(container.dispose);
+    test(
+      'uses connected signed-in NeteaseSource instead of direct NeteaseLyrics',
+      () {
+        final netease = NeteaseSource(
+          const SourceConfig(
+            id: 'netease-1',
+            kind: LibraryKind.netease,
+            baseUrl: 'https://netease-bridge.example',
+            displayName: 'My NetEase',
+            auth: {'cookie': 'MUSIC_U=abc123'},
+          ),
+        );
+        final container = makeContainer([netease]);
+        addTearDown(container.dispose);
 
-      final sources = container.read(lyricsQuerySourcesProvider);
+        final sources = container.read(lyricsQuerySourcesProvider);
 
-      expect(sources, hasLength(2));
-      expect(sources[0], same(netease));
-      expect(sources[1], isA<Lrclib>());
-      expect(sources.whereType<NeteaseLyrics>(), isEmpty);
-    });
+        expect(sources, hasLength(2));
+        expect(sources[0], same(netease));
+        expect(sources[1], isA<Lrclib>());
+        expect(sources.whereType<NeteaseLyrics>(), isEmpty);
+      },
+    );
 
-    test('falls back to direct NeteaseLyrics when NeteaseSource has no cookie', () {
-      final signedOut = NeteaseSource(
-        const SourceConfig(
-          id: 'netease-2',
-          kind: LibraryKind.netease,
-          baseUrl: 'https://netease-bridge.example',
-          displayName: 'Signed Out NetEase',
-          auth: {},
-        ),
-      );
-      final container = makeContainer([signedOut]);
-      addTearDown(container.dispose);
+    test(
+      'falls back to direct NeteaseLyrics when NeteaseSource has no cookie',
+      () {
+        final signedOut = NeteaseSource(
+          const SourceConfig(
+            id: 'netease-2',
+            kind: LibraryKind.netease,
+            baseUrl: 'https://netease-bridge.example',
+            displayName: 'Signed Out NetEase',
+            auth: {},
+          ),
+        );
+        final container = makeContainer([signedOut]);
+        addTearDown(container.dispose);
 
-      final sources = container.read(lyricsQuerySourcesProvider);
+        final sources = container.read(lyricsQuerySourcesProvider);
 
-      expect(sources, hasLength(2));
-      expect(sources[0], isA<NeteaseLyrics>());
-      expect(sources[1], isA<Lrclib>());
-    });
+        expect(sources, hasLength(2));
+        expect(sources[0], isA<NeteaseLyrics>());
+        expect(sources[1], isA<Lrclib>());
+      },
+    );
   });
 }
