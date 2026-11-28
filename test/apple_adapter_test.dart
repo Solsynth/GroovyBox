@@ -7,6 +7,7 @@ import 'package:groovy_box/library/apple_kit.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/apple_player.dart';
+import 'package:music_kit/music_kit.dart';
 
 /// A MusicKit that answers what a signed-in account would.
 class _FakeMusicKit implements MusicKitClient {
@@ -18,6 +19,19 @@ class _FakeMusicKit implements MusicKitClient {
   final sought = <Duration>[];
   Duration clock = Duration.zero;
   bool playing = false;
+
+  @override
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+  }) async {}
+
+  @override
+  Future<void> unauthorize() async {}
+
+  @override
+  Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
+      null;
 
   @override
   Future<bool> requestAuthorization() async => authorized;
@@ -63,6 +77,12 @@ class _FakeMusicKit implements MusicKitClient {
     sought.add(position);
     clock = position;
   }
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Stream<MusicKitError> get errors => const Stream.empty();
 
   @override
   Future<Duration> playbackTime() async => clock;

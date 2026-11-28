@@ -17,6 +17,26 @@ abstract class MusicKitPlatform extends PlatformInterface {
     _instance = instance;
   }
 
+  /// Configures non-Apple backends (Android native SDK, Web/Windows/Linux
+  /// MusicKit JS) with a Developer Token and optional persisted Music User
+  /// Token. On Apple platforms (iOS/macOS), this is a safe no-op.
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+    String? appName,
+    String? appBuild,
+  }) async {}
+
+  /// Signs out of the current Apple Music session on platforms that manage
+  /// user tokens explicitly (Android, Web, Windows, Linux).
+  Future<void> unauthorize() async {}
+
+  /// Fetches Apple Music TTML lyrics for catalog [songId] via the Web MusicKit
+  /// JS session (`syllable-lyrics` with fallback to `lyrics`). Returns raw TTML
+  /// XML or `null` when unavailable.
+  Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
+      null;
+
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) async {
     throw UnimplementedError('requestAuthorizationStatus() has not been implemented.');
   }
@@ -49,6 +69,17 @@ abstract class MusicKitPlatform extends PlatformInterface {
   Future<double> get playbackTime async {
     throw UnimplementedError('get playbackTime has not been implemented.');
   }
+
+  /// Duration of the current media item in seconds, or 0 when unknown.
+  Future<double> get duration async => 0;
+
+  /// Sets playback volume in the range `[0.0, 1.0]` on platforms that support
+  /// per-player volume control (Web, Windows, Linux, Android).
+  Future<void> setVolume(double volume) async {}
+
+  /// Stream of playback, DRM, network, or authentication errors from the
+  /// underlying platform backend.
+  Stream<MusicKitError> get onError => const Stream.empty();
 
   Future<MusicPlayerState> get musicPlayerState async {
     throw UnimplementedError('get musicPlayerState has not been implemented.');

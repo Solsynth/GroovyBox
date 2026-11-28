@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apple Music Player</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #111;
+      color: #f5f5f7;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    .status {
+      text-align: center;
+      font-size: 14px;
+      opacity: 0.78;
+      padding: 16px;
+    }
+  </style>
+  <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js" async></script>
+</head>
+<body>
+  <div class="status" id="status">Apple Music</div>
+  <script>
+    (function () {
+      'use strict';
+
+      let musicInstance = null;
+      let musicKitLoaded = typeof window.MusicKit !== 'undefined';
+      let listenersAttached = false;
+      const pendingInitResolvers = [];
+
+      function postToNative(payload) {
+        try {
+          const serialized = JSON.stringify(payload);
+          if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+            window.chrome.webview.postMessage(serialized);
+          } else if (
+            window.webkit &&
+            window.webkit.messageHandlers &&
+            window.webkit.messageHandlers.musicKitBridge &&
+            typeof window.webkit.messageHandlers.musicKitBridge.postMessage === 'function'
+          ) {
+            window.webkit.messageHandlers.musicKitBridge.postMessage(serialized);
+          } else if (window.parent && window.parent !== window) {
+            window.parent.postMessage(serialized, '*');
+          }
+        } catch (err) {
+          console.error('[MusicKitBridge] postToNative failed:', err);
+        }
+      }
+
+      function emitEvent(type, data) {
+        postToNative({ kind: 'event', type: type, data: data || {} });
+      }
+
+      function reply(id, result, error) {
+        if (!id) return;
+        if (error) {
+          postToNative({
+            kind: 'response',
+            id: id,
+            error: {
+              code: error.code || 'ERR_BRIDGE',
+              message: error.message || String(error),
+            },
+          });
+        } else {
+          postToNative({ kind: 'response', id: id, result: result });
+        }
+      }
+
+      document.addEventListener('musickitloaded', function () {
+        musicKitLoaded = true;
+        while (pendingInitResolvers.length > 0) {
+          const resolve = pendingInitResolvers.shift();
+          resolve();
+        }
+        emitEvent('SCRIPT_LOADED', {});
+      });
+
+      function waitForMusicKit(timeoutMs) {
+        if (musicKitLoaded || typeof window.MusicKit !== 'undefined') {
+          musicKitLoaded = true;
+          return Promise.resolve();
+        }
+        return new Promise(function (resolve, reject) {
+          const timer = setTimeout(function () {
+            reject({ code: 'ERR_NETWORK', message: 'Timed out loading Apple MusicKit JS.' });
+          }, timeoutMs || 15000);
+          pendingInitResolvers.push(function () {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+
+      // Maps MusicKit JS v3 PlaybackStates to Dart MusicPlayerPlaybackStatus indices:
+      // 0: stopped, 1: playing, 2: paused, 3: interrupted, 4: seekingBackward, 5: seekingForward
+      function mapPlaybackStatus(state) {
+        const MK = window.MusicKit;
+        if (!MK || !MK.PlaybackStates) return 0;
+        const S = MK.PlaybackStates;
+        switch (state) {
+          case S.playing:
+          case S.loading:
+          case S.waiting:
+            return 1;
+          case S.paused:
+            return 2;
+          case S.stalled:
+            return 3;
+          case S.seeking:
+            return 5;
+          case S.stopped:
+          case S.ended:
+          case S.completed:
+          case S.none:
+          default:
+            return 0;
+        }
+      }
+
+      function mapRepeatMode(mode) {
+        // MusicKit JS: 0 = none, 1 = one, 2 = all
+        if (mode === 1 || mode === 'one') return 1;
+        if (mode === 2 || mode === 'all') return 2;
+        return 0;
+      }
+
+      function mapShuffleMode(mode) {
+        // MusicKit JS: 0 = off, 1 = songs
+        return mode ? 1 : 0;
+      }
+
+      function serializePlayerState(music) {
+        return {
+          playbackRate: music.playbackRate || 1.0,
+          playbackStatus: mapPlaybackStatus(music.playbackState),
+          repeatMode: mapRepeatMode(music.repeatMode),
+          shuffleMode: mapShuffleMode(music.shuffleMode),
+        };
+      }
+
+      function serializeQueueEntry(item, index) {
+        if (!item) return null;
+        const attrs = item.attributes || {};
+        const art = attrs.artwork || null;
+        return {
+          id: String(item.id || ('entry-' + index)),
+          title: attrs.name || item.title || '',
+          subtitle: attrs.artistName || item.artistName || null,
+          artwork: art && art.url ? {
+            url: art.url,
+            width: art.width || 0,
+            height: art.height || 0,
+          } : null,
+          item: {
+            id: String(item.id || ''),
+            type: item.type || 'songs',
+            href: item.href || null,
+            attributes: {
+              name: attrs.name || item.title || '',
+              artistName: attrs.artistName || item.artistName || '',
+              albumName: attrs.albumName || item.albumName || '',
+              durationInMillis: attrs.durationInMillis || Math.round((item.playbackDuration || 0) * 1000),
+              artwork: art || undefined,
+              playParams: attrs.playParams || undefined,
+            },
+          },
+        };
+      }
+
+      function serializeQueue(music) {
+        const items = (music.queue && Array.isArray(music.queue.items)) ? music.queue.items : [];
+        const entries = items.map(serializeQueueEntry).filter(Boolean);
+        const now = music.nowPlayingItem;
+        let currentEntry = null;
+        if (now) {
+          const idx = typeof music.queue.position === 'number' ? music.queue.position : 0;
+          currentEntry = serializeQueueEntry(now, idx);
+        }
+        return {
+          entries: entries,
+          currentEntry: currentEntry,
+        };
+      }
+
+      function attachListeners(music) {
+        if (listenersAttached) return;
+        listenersAttached = true;
+
+        music.addEventListener('playbackStateDidChange', function () {
+          emitEvent('STATE_CHANGED', serializePlayerState(music));
+        });
+
+        music.addEventListener('playbackTimeDidChange', function (ev) {
+          emitEvent('TIME_UPDATED', {
+            currentPlaybackTime: (ev && typeof ev.currentPlaybackTime === 'number')
+              ? ev.currentPlaybackTime
+              : (music.currentPlaybackTime || 0),
+            currentPlaybackDuration: (ev && typeof ev.currentPlaybackDuration === 'number')
+              ? ev.currentPlaybackDuration
+              : (music.currentPlaybackDuration || 0),
+          });
+        });
+
+        music.addEventListener('nowPlayingItemDidChange', function () {
+          const queuePayload = serializeQueue(music);
+          emitEvent('MEDIA_ITEM_CHANGED', queuePayload.currentEntry || {});
+          emitEvent('QUEUE_CHANGED', queuePayload);
+        });
+
+        music.addEventListener('queueItemsDidChange', function () {
+          emitEvent('QUEUE_CHANGED', serializeQueue(music));
+        });
+
+        music.addEventListener('queuePositionDidChange', function () {
+          emitEvent('QUEUE_CHANGED', serializeQueue(music));
+        });
+
+        music.addEventListener('authorizationStatusDidChange', function () {
+          emitEvent('AUTH_CHANGED', {
+            isAuthorized: Boolean(music.isAuthorized),
+            musicUserToken: music.musicUserToken || '',
+            storefrontId: music.storefrontId || '',
+          });
+        });
+
+        music.addEventListener('mediaPlaybackError', function (ev) {
+          const rawMsg = (ev && (ev.message || ev.errorCode || ev.name)) ? String(ev.message || ev.errorCode || ev.name) : 'Playback failed';
+          let code = 'ERR_PLAYBACK';
+          const lower = rawMsg.toLowerCase();
+          if (lower.indexOf('drm') >= 0 || lower.indexOf('widevine') >= 0 || lower.indexOf('eme') >= 0 || lower.indexOf('key') >= 0) {
+            code = 'ERR_DRM_FAILURE';
+          } else if (lower.indexOf('subscription') >= 0 || lower.indexOf('403') >= 0) {
+            code = 'ERR_SUBSCRIPTION_EXPIRED';
+          } else if (lower.indexOf('network') >= 0 || lower.indexOf('offline') >= 0) {
+            code = 'ERR_NETWORK';
+          }
+          emitEvent('ERROR', { code: code, message: rawMsg });
+        });
+      }
+
+      async function handleCommand(msg) {
+        const type = msg.type;
+        const payload = msg.payload || {};
+
+        if (type === 'INIT') {
+          await waitForMusicKit();
+          const devToken = payload.developerToken || '';
+          if (!devToken) {
+            throw { code: 'ERR_NO_DEVELOPER_TOKEN', message: 'Apple Music developer token is required.' };
+          }
+          const config = {
+            developerToken: devToken,
+            app: {
+              name: payload.appName || 'GroovyBox',
+              build: payload.appBuild || '1.0.0',
+            },
+          };
+          musicInstance = await window.MusicKit.configure(config);
+          if (payload.musicUserToken && !musicInstance.musicUserToken) {
+            try {
+              musicInstance.musicUserToken = payload.musicUserToken;
+            } catch (_) {
+              // MusicKit v3 may manage token storage internally.
+            }
+          }
+          attachListeners(musicInstance);
+          const readyData = {
+            isAuthorized: Boolean(musicInstance.isAuthorized),
+            musicUserToken: musicInstance.musicUserToken || '',
+            storefrontId: musicInstance.storefrontId || '',
+          };
+          emitEvent('READY', readyData);
+          return readyData;
+        }
+
+        if (!musicInstance) {
+          throw { code: 'ERR_NOT_INITIALIZED', message: 'MusicKit JS has not been initialized yet.' };
+        }
+
+        switch (type) {
+          case 'AUTHORIZE': {
+            const token = await musicInstance.authorize();
+            const result = {
+              isAuthorized: Boolean(musicInstance.isAuthorized || token),
+              musicUserToken: token || musicInstance.musicUserToken || '',
+              storefrontId: musicInstance.storefrontId || '',
+            };
+            emitEvent('AUTH_CHANGED', result);
+            return result;
+          }
+          case 'UNAUTHORIZE': {
+            await musicInstance.unauthorize();
+            const result = { isAuthorized: false, musicUserToken: '', storefrontId: '' };
+            emitEvent('AUTH_CHANGED', result);
+            return result;
+          }
+          case 'GET_AUTH_STATUS': {
+            return {
+              isAuthorized: Boolean(musicInstance.isAuthorized),
+              musicUserToken: musicInstance.musicUserToken || '',
+              storefrontId: musicInstance.storefrontId || '',
+            };
+          }
+          case 'GET_STOREFRONT': {
+            return { storefrontId: musicInstance.storefrontId || 'us' };
+          }
+          case 'SET_QUEUE': {
+            const itemType = String(payload.itemType || 'songs').toLowerCase();
+            const items = Array.isArray(payload.items) ? payload.items : [];
+            const ids = items
+              .map(function (entry) {
+                if (typeof entry === 'string') return entry;
+                if (entry && entry.id) return String(entry.id);
+                return null;
+              })
+              .filter(Boolean);
+            const startWith = typeof payload.startingAt === 'number' ? payload.startingAt : 0;
+
+            if (ids.length === 0) {
+              await musicInstance.setQueue({ songs: [] });
+              return { ok: true };
+            }
+
+            const descriptor = { startWith: startWith };
+            if (itemType === 'stations' || itemType === 'station') {
+              descriptor.station = ids[0];
+            } else if (itemType === 'albums' || itemType === 'album') {
+              descriptor.album = ids[0];
+            } else if (itemType === 'playlists' || itemType === 'playlist') {
+              descriptor.playlist = ids[0];
+            } else {
+              descriptor.songs = ids;
+            }
+            await musicInstance.setQueue(descriptor);
+            emitEvent('QUEUE_CHANGED', serializeQueue(musicInstance));
+            return { ok: true };
+          }
+          case 'PLAY': {
+            await musicInstance.play();
+            return { ok: true };
+          }
+          case 'PAUSE': {
+            await musicInstance.pause();
+            return { ok: true };
+          }
+          case 'STOP': {
+            await musicInstance.stop();
+            return { ok: true };
+          }
+          case 'CLEAR_QUEUE': {
+            await musicInstance.stop();
+            try {
+              await musicInstance.setQueue({ songs: [] });
+            } catch (_) {}
+            emitEvent('QUEUE_CHANGED', { entries: [], currentEntry: null });
+            return { ok: true };
+          }
+          case 'SEEK': {
+            const seconds = Number(payload.seconds || 0);
+            await musicInstance.seekToTime(Math.max(0, seconds));
+            return { ok: true };
+          }
+          case 'NEXT': {
+            await musicInstance.skipToNextItem();
+            return { ok: true };
+          }
+          case 'PREV': {
+            await musicInstance.skipToPreviousItem();
+            return { ok: true };
+          }
+          case 'RESTART': {
+            await musicInstance.seekToTime(0);
+            return { ok: true };
+          }
+          case 'SET_VOLUME': {
+            const vol = Math.max(0, Math.min(1, Number(payload.volume)));
+            musicInstance.volume = vol;
+            return { volume: musicInstance.volume };
+          }
+          case 'SET_REPEAT_MODE': {
+            const mode = Number(payload.mode || 0);
+            musicInstance.repeatMode = mode;
+            return { repeatMode: mapRepeatMode(musicInstance.repeatMode) };
+          }
+          case 'SET_SHUFFLE_MODE': {
+            const mode = Number(payload.mode || 0);
+            musicInstance.shuffleMode = mode ? 1 : 0;
+            return { shuffleMode: mapShuffleMode(musicInstance.shuffleMode) };
+          }
+          case 'GET_STATE': {
+            return serializePlayerState(musicInstance);
+          }
+          case 'GET_TIME': {
+            return {
+              currentPlaybackTime: musicInstance.currentPlaybackTime || 0,
+              currentPlaybackDuration: musicInstance.currentPlaybackDuration || 0,
+            };
+          }
+          case 'GET_LYRICS': {
+            const songId = String(payload.songId || '');
+            const storefront = String(payload.storefront || musicInstance.storefrontId || 'us');
+            if (!songId) return { ttml: '' };
+            const paths = [
+              '/v1/catalog/' + encodeURIComponent(storefront) + '/songs/' + encodeURIComponent(songId) + '/syllable-lyrics',
+              '/v1/catalog/' + encodeURIComponent(storefront) + '/songs/' + encodeURIComponent(songId) + '/lyrics',
+            ];
+            for (let i = 0; i < paths.length; i++) {
+              try {
+                if (musicInstance.api && typeof musicInstance.api.music === 'function') {
+                  const res = await musicInstance.api.music(paths[i]);
+                  const body = (res && res.data) ? res.data : res;
+                  const items = (body && Array.isArray(body.data)) ? body.data : [];
+                  if (items.length > 0 && items[0].attributes && items[0].attributes.ttml) {
+                    return { ttml: String(items[0].attributes.ttml) };
+                  }
+                }
+              } catch (_) {}
+            }
+            return { ttml: '' };
+          }
+          default:
+            throw { code: 'ERR_UNKNOWN_COMMAND', message: 'Unknown bridge command: ' + type };
+        }
+      }
+
+      function onIncomingMessage(raw) {
+        let msg = raw;
+        if (typeof raw === 'string') {
+          try {
+            msg = JSON.parse(raw);
+          } catch (err) {
+            emitEvent('ERROR', { code: 'ERR_PROTOCOL', message: 'Invalid JSON command: ' + err });
+            return;
+          }
+        }
+        if (!msg || typeof msg !== 'object') return;
+
+        handleCommand(msg)
+          .then(function (result) {
+            reply(msg.id, result, null);
+          })
+          .catch(function (err) {
+            const normalized = (err && typeof err === 'object')
+              ? { code: err.code || 'ERR_BRIDGE', message: err.message || String(err) }
+              : { code: 'ERR_BRIDGE', message: String(err) };
+            reply(msg.id, null, normalized);
+          });
+      }
+
+      // Entry point for WebKitGTK / manual JS injection
+      window.__musicKitReceive = onIncomingMessage;
+
+      // Entry point for Windows WebView2
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.addEventListener('message', function (event) {
+          onIncomingMessage(event.data);
+        });
+      }
+
+      // Entry point for iframe/window postMessage
+      window.addEventListener('message', function (event) {
+        if (event.data && (typeof event.data === 'string' || typeof event.data === 'object')) {
+          onIncomingMessage(event.data);
+        }
+      });
+
+      emitEvent('HOST_LOADED', { loaded: musicKitLoaded });
+    })();
+  </script>
+</body>
+</html>

@@ -2524,6 +2524,55 @@ final class LrclibProvider extends $FunctionalProvider<Lrclib, Lrclib, Lrclib>
 
 String _$lrclibHash() => r'd071ff81bd6cf5f192f9d3215f4b0230e6016ec6';
 
+/// Direct unauthenticated NetEase Cloud Music lyrics client, used when no
+/// signed-in NetEase library is connected.
+
+@ProviderFor(neteaseLyrics)
+final neteaseLyricsProvider = NeteaseLyricsProvider._();
+
+/// Direct unauthenticated NetEase Cloud Music lyrics client, used when no
+/// signed-in NetEase library is connected.
+
+final class NeteaseLyricsProvider
+    extends $FunctionalProvider<NeteaseLyrics, NeteaseLyrics, NeteaseLyrics>
+    with $Provider<NeteaseLyrics> {
+  /// Direct unauthenticated NetEase Cloud Music lyrics client, used when no
+  /// signed-in NetEase library is connected.
+  NeteaseLyricsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'neteaseLyricsProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$neteaseLyricsHash();
+
+  @$internal
+  @override
+  $ProviderElement<NeteaseLyrics> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  NeteaseLyrics create(Ref ref) {
+    return neteaseLyrics(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(NeteaseLyrics value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<NeteaseLyrics>(value),
+    );
+  }
+}
+
+String _$neteaseLyricsHash() => r'c76235d653feb52c4f21df28dc5cb63d9a56cf82';
+
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
 ///
@@ -2531,12 +2580,15 @@ String _$lrclibHash() => r'd071ff81bd6cf5f192f9d3215f4b0230e6016ec6';
 /// releases — the ones with romanization beside the words and a translation
 /// layer already written — that LRCLIB's volunteer submissions often lack, and
 /// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
-/// cannot: an unsigned listener, a session that expired, a release the service
-/// has never carried. The fleet's listener contributions come last, and win
-/// only by being timed where the services above returned a plain block — they
-/// exist for the recordings no service carries at all. Adding a service here is
-/// what puts it in the chain; the resolver never names one.
+/// plain LRCLIB block. When no signed-in NetEase library is connected, the
+/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
+/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
+/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
+/// or a release NetEase has never carried. The fleet's listener contributions
+/// come last, and win only by being timed where the services above returned a
+/// plain block — they exist for the recordings no service carries at all.
+/// Adding a service here is what puts it in the chain; the resolver never names
+/// one.
 
 @ProviderFor(lyricsQuerySources)
 final lyricsQuerySourcesProvider = LyricsQuerySourcesProvider._();
@@ -2548,12 +2600,15 @@ final lyricsQuerySourcesProvider = LyricsQuerySourcesProvider._();
 /// releases — the ones with romanization beside the words and a translation
 /// layer already written — that LRCLIB's volunteer submissions often lack, and
 /// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
-/// cannot: an unsigned listener, a session that expired, a release the service
-/// has never carried. The fleet's listener contributions come last, and win
-/// only by being timed where the services above returned a plain block — they
-/// exist for the recordings no service carries at all. Adding a service here is
-/// what puts it in the chain; the resolver never names one.
+/// plain LRCLIB block. When no signed-in NetEase library is connected, the
+/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
+/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
+/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
+/// or a release NetEase has never carried. The fleet's listener contributions
+/// come last, and win only by being timed where the services above returned a
+/// plain block — they exist for the recordings no service carries at all.
+/// Adding a service here is what puts it in the chain; the resolver never names
+/// one.
 
 final class LyricsQuerySourcesProvider
     extends
@@ -2570,12 +2625,15 @@ final class LyricsQuerySourcesProvider
   /// releases — the ones with romanization beside the words and a translation
   /// layer already written — that LRCLIB's volunteer submissions often lack, and
   /// asking it first is what keeps a Japanese or Chinese track from landing on a
-  /// plain LRCLIB block. LRCLIB follows, and answers for everything the account
-  /// cannot: an unsigned listener, a session that expired, a release the service
-  /// has never carried. The fleet's listener contributions come last, and win
-  /// only by being timed where the services above returned a plain block — they
-  /// exist for the recordings no service carries at all. Adding a service here is
-  /// what puts it in the chain; the resolver never names one.
+  /// plain LRCLIB block. When no signed-in NetEase library is connected, the
+  /// direct unauthenticated [NeteaseLyrics] client takes that slot as a
+  /// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
+  /// NetEase cannot: rate-limited or region-blocked requests, an expired session,
+  /// or a release NetEase has never carried. The fleet's listener contributions
+  /// come last, and win only by being timed where the services above returned a
+  /// plain block — they exist for the recordings no service carries at all.
+  /// Adding a service here is what puts it in the chain; the resolver never names
+  /// one.
   LyricsQuerySourcesProvider._()
     : super(
         from: null,
@@ -2611,7 +2669,7 @@ final class LyricsQuerySourcesProvider
 }
 
 String _$lyricsQuerySourcesHash() =>
-    r'056b63362fa1a787a9219e3eb0498e5c4935c55b';
+    r'fbfd47d275ea04f6847153c31c7649c8162dc804';
 
 /// Resolves lyrics: stored answer first, then the library, then the query
 /// sources.

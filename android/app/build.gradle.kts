@@ -16,6 +16,19 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// Optional root `.env` file (git-ignored) for local builds: reads
+// APPLE_MUSIC_DEVELOPER_TOKEN so Android picks it up without extra flags.
+val envProperties = Properties()
+val rootEnvFile = rootProject.file("../.env")
+if (rootEnvFile.exists()) {
+    envProperties.load(FileInputStream(rootEnvFile))
+}
+val appleMusicDeveloperToken = (
+    envProperties.getProperty("APPLE_MUSIC_DEVELOPER_TOKEN")
+        ?: System.getenv("APPLE_MUSIC_DEVELOPER_TOKEN")
+        ?: ""
+).trim().removeSurrounding("\"").removeSurrounding("'")
+
 android {
     namespace = "dev.solsynth.rhythmBox"
     compileSdk = 37
@@ -39,6 +52,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appleMusicDeveloperToken"] = appleMusicDeveloperToken
     }
 
     signingConfigs {

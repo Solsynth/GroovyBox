@@ -1,6 +1,6 @@
 name: music_kit
-description: A Flutter plugin to access and play Apple Music (vendored, darwin only).
-version: 1.3.0
+description: A cross-platform Flutter plugin to access and play Apple Music (native MusicKit on iOS/macOS/Android, MusicKit JS on Web/Windows/Linux).
+version: 1.4.0
 publish_to: none
 homepage: https://github.com/misiio/flutter_music_kit/tree/master/packages/music_kit
 
@@ -11,13 +11,19 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
   music_kit_platform_interface:
     path: ../music_kit_platform_interface
 
 dev_dependencies:
+  flutter_test:
+    sdk: flutter
   flutter_lints: ^5.0.0
 
 flutter:
+  assets:
+    - assets/musickit_player.html
   plugin:
     platforms:
       ios:
@@ -26,3 +32,13 @@ flutter:
       macos:
         pluginClass: MusicKitPlugin
         sharedDarwinSource: true
+      android:
+        package: app.misi.music_kit
+        pluginClass: MusicKitPlugin
+      web:
+        pluginClass: MusicKitWeb
+        fileName: src/music_kit_web.dart
+      windows:
+        pluginClass: MusicKitPluginCApi
+      linux:
+        pluginClass: MusicKitPlugin

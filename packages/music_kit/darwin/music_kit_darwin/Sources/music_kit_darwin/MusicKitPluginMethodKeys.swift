@@ -9,6 +9,9 @@ import Foundation
 
 extension MusicKitPlugin {
   enum MethodKeys: String {
+    case configure
+    case unauthorize
+    case fetchLyrics
     case authorizationStatus
     case requestAuthorizationStatus
     //
@@ -19,7 +22,9 @@ extension MusicKitPlugin {
     // player
     case isPreparedToPlay
     case playbackTime
+    case duration
     case seekToPosition
+    case setVolume
     case musicPlayerState
     case pause
     case play

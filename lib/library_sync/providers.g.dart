@@ -262,7 +262,7 @@ final class LibrarySyncStatusViewProvider
 }
 
 String _$librarySyncStatusViewHash() =>
-    r'15115cec14de7a79cd48bcfbd84b4fc6a7c7e84a';
+    r'9706fb9866e380c6428d2ba41b198bbdc0c4957b';
 
 /// The account's mirror summary plus the last local run.
 

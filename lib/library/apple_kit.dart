@@ -12,6 +12,17 @@ import 'package:music_kit/music_kit.dart';
 abstract interface class MusicKitClient {
   factory MusicKitClient() => PluginMusicKit();
 
+  /// Configures non-Apple backends (Android native SDK, Web/Windows/Linux
+  /// MusicKit JS) with a Developer Token and optional persisted Music User
+  /// Token. Safe no-op on iOS and macOS.
+  Future<void> configure({String? developerToken, String? musicUserToken});
+
+  /// Signs out of the current Apple Music session on non-Apple platforms.
+  Future<void> unauthorize();
+
+  /// Fetches Apple Music TTML lyrics via the Web MusicKit JS session, if active.
+  Future<String?> fetchLyrics(String songId, {String? storefront});
+
   /// Asks the system for permission and returns whether it was granted.
   Future<bool> requestAuthorization();
 
@@ -41,7 +52,12 @@ abstract interface class MusicKitClient {
 
   Future<void> seek(Duration position);
 
+  Future<void> setVolume(double volume);
+
   Future<Duration> playbackTime();
+
+  /// Stream of playback, DRM, network, or auth errors from the backend.
+  Stream<MusicKitError> get errors;
 
   /// The player's own status, mapped onto the few states the app reasons about.
   Stream<ApplePlayerStatus> get status;
@@ -126,10 +142,25 @@ class AppleQueue {
 /// The states of the system player the app acts on.
 enum ApplePlayerStatus { stopped, playing, paused, interrupted, seeking }
 
-/// The plugin-backed client. Only constructed on iOS and macOS 14+, which is
-/// what [AppleMusicSource.isSupported] gates on.
+/// The plugin-backed client. Supported natively on iOS, macOS 14+, and Android,
+/// and via MusicKit JS on Web, Windows (WebView2), and Linux (WebKitGTK).
 class PluginMusicKit implements MusicKitClient {
   final MusicKit _kit = MusicKit();
+
+  @override
+  Future<void> configure({String? developerToken, String? musicUserToken}) =>
+      _kit.configure(
+        developerToken: developerToken,
+        musicUserToken: musicUserToken,
+        appName: 'GroovyBox',
+      );
+
+  @override
+  Future<void> unauthorize() => _kit.unauthorize();
+
+  @override
+  Future<String?> fetchLyrics(String songId, {String? storefront}) =>
+      _kit.fetchLyrics(songId, storefront: storefront);
 
   @override
   Future<bool> requestAuthorization() async {
@@ -175,6 +206,12 @@ class PluginMusicKit implements MusicKitClient {
   Future<void> seek(Duration position) => _kit.setPlaybackTime(
     position.inMicroseconds / Duration.microsecondsPerSecond,
   );
+
+  @override
+  Future<void> setVolume(double volume) => _kit.setVolume(volume);
+
+  @override
+  Stream<MusicKitError> get errors => _kit.onError;
 
   @override
   Future<Duration> playbackTime() async {
@@ -315,6 +352,19 @@ class SilentMusicKit implements MusicKitClient {
   const SilentMusicKit();
 
   @override
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+  }) async {}
+
+  @override
+  Future<void> unauthorize() async {}
+
+  @override
+  Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
+      null;
+
+  @override
   Future<bool> requestAuthorization() async => false;
 
   @override
@@ -344,6 +394,12 @@ class SilentMusicKit implements MusicKitClient {
 
   @override
   Future<void> seek(Duration position) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Stream<MusicKitError> get errors => const Stream.empty();
 
   @override
   Future<Duration> playbackTime() async => Duration.zero;

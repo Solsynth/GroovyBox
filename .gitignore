@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local secrets (e.g. APPLE_MUSIC_DEVELOPER_TOKEN)
+.env
+.env.local

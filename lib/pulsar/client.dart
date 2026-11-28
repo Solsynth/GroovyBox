@@ -853,6 +853,20 @@ class PulsarClient {
     ];
   }
 
+  /// Requests a short-lived, server-minted Apple MusicKit ES256 Developer Token
+  /// from Pulsar (`GET /pulsar/apple-music/developer-token`) so non-Apple
+  /// clients never bundle the `.p8` private key.
+  Future<String?> fetchAppleMusicDeveloperToken(OAuthSession session) async {
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.get<Map<String, dynamic>>(
+        '$_basePath/apple-music/developer-token',
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    final token = data?['token'];
+    return token is String && token.isNotEmpty ? token : null;
+  }
+
   /// Runs one request and maps a fleet ApiError onto a typed exception.
   Future<T?> _send<T>(Future<Response<T>> Function() request) async {
     try {

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:music_kit/music_kit.dart';
 
 import 'apple_kit.dart';
 import 'http_cache.dart';
@@ -19,13 +20,35 @@ import 'source.dart';
 /// account's library to read. Neither is a password and neither expires in a
 /// way the app has to think about: re-connecting asks for fresh ones.
 class AppleMusicAdapter implements LibraryAdapter {
+  /// Optional fleet-wide provider wired by Pulsar so non-Apple clients can
+  /// fetch a server-minted ES256 Developer Token from `/pulsar/apple-music/developer-token`
+  /// without bundling a `.p8` private key or `.env` token.
+  static Future<String?> Function()? cloudDeveloperTokenProvider;
+
   /// [musicKit] is injectable so the connect flow can be exercised without
   /// the plugin; the app never passes one.
-  AppleMusicAdapter({MusicKitClient? musicKit, String? apiRoot})
-    : _musicKit = musicKit ?? MusicKitClient(),
-      _apiRoot = apiRoot ?? kAppleMusicApiRoot;
+  AppleMusicAdapter({
+    MusicKitClient? musicKit,
+    String? apiRoot,
+    Future<String?> Function()? developerTokenProvider,
+  }) : _musicKit = musicKit ?? MusicKitClient(),
+       _apiRoot = apiRoot ?? kAppleMusicApiRoot,
+       _tokenProvider = developerTokenProvider;
 
   final MusicKitClient _musicKit;
+  final Future<String?> Function()? _tokenProvider;
+
+  Future<String> _resolveCloudDeveloperToken() async {
+    if (kAppleMusicDeveloperToken.isNotEmpty) return kAppleMusicDeveloperToken;
+    final provider = _tokenProvider ?? cloudDeveloperTokenProvider;
+    if (provider != null) {
+      try {
+        final minted = await provider();
+        if (minted != null && minted.isNotEmpty) return minted;
+      } catch (_) {}
+    }
+    return '';
+  }
 
   /// The API root stored on a new connection. Tests point it at a local
   /// server; the app always uses Apple's.
@@ -45,29 +68,92 @@ class AppleMusicAdapter implements LibraryAdapter {
     if (!AppleMusicSource.isSupported) throw _unsupported;
 
     final musicKit = _musicKit;
+    final preconfiguredDevToken = await _resolveCloudDeveloperToken();
+    await musicKit.configure(developerToken: preconfiguredDevToken);
     final status = await musicKit.requestAuthorization();
     if (!status) throw _denied;
 
-    final developerToken = await musicKit.developerToken();
+    var developerToken = await musicKit.developerToken();
+    if (developerToken.isEmpty) developerToken = preconfiguredDevToken;
     if (developerToken.isEmpty) throw _noDeveloperToken;
     final userToken = await musicKit.userToken(developerToken);
     if (userToken.isEmpty) throw _denied;
 
+    final isWebJs = kIsWeb || Platform.isWindows || Platform.isLinux;
     final config = SourceConfig(
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
       baseUrl: _apiRoot,
       displayName: 'Apple Music',
-      auth: {'developerToken': developerToken, 'userToken': userToken},
+      auth: {
+        'developerToken': developerToken,
+        'userToken': userToken,
+        if (isWebJs) 'authMode': 'web_js',
+        if (isWebJs) 'mediaUserToken': userToken,
+      },
     );
     // One signed-in read proves both tokens work before the source is stored.
     await AppleMusicSource(config).verify();
     return config;
   }
 
+  /// Signs in explicitly using the Web MusicKit JS SDK (useful for obtaining a
+  /// web `Media-User-Token` to enable Apple Music TTML lyrics retrieval).
+  Future<SourceConfig> connectViaWebJs({
+    String? developerToken,
+    String? mediaUserToken,
+  }) async {
+    final devToken = (developerToken != null && developerToken.isNotEmpty)
+        ? developerToken
+        : await _resolveCloudDeveloperToken();
+    await _musicKit.configure(
+      developerToken: devToken,
+      musicUserToken: mediaUserToken,
+    );
+    var userToken = mediaUserToken ?? '';
+    if (userToken.isEmpty) {
+      final authorized = await _musicKit.requestAuthorization();
+      if (!authorized) throw _denied;
+      var resolvedDev = await _musicKit.developerToken();
+      if (resolvedDev.isEmpty) resolvedDev = devToken;
+      if (resolvedDev.isEmpty) throw _noDeveloperToken;
+      userToken = await _musicKit.userToken(resolvedDev);
+      if (userToken.isEmpty) throw _denied;
+      final config = SourceConfig(
+        id: newSourceId(LibraryKind.appleMusic),
+        kind: LibraryKind.appleMusic,
+        baseUrl: _apiRoot,
+        displayName: 'Apple Music',
+        auth: {
+          'developerToken': resolvedDev,
+          'userToken': userToken,
+          'mediaUserToken': userToken,
+          'authMode': 'web_js',
+        },
+      );
+      await AppleMusicSource(config, musicKit: _musicKit).verify();
+      return config;
+    }
+    if (devToken.isEmpty) throw _noDeveloperToken;
+    final config = SourceConfig(
+      id: newSourceId(LibraryKind.appleMusic),
+      kind: LibraryKind.appleMusic,
+      baseUrl: _apiRoot,
+      displayName: 'Apple Music',
+      auth: {
+        'developerToken': devToken,
+        'userToken': userToken,
+        'mediaUserToken': userToken,
+        'authMode': 'web_js',
+      },
+    );
+    await AppleMusicSource(config, musicKit: _musicKit).verify();
+    return config;
+  }
+
   @override
   LibrarySource sourceFor(SourceConfig config, {ResponseCache? cache}) =>
-      AppleMusicSource(config, cache: cache);
+      AppleMusicSource(config, cache: cache, musicKit: _musicKit);
 
   /// Apple Music signs in through the system: there is no address or
   /// password to type.
@@ -95,6 +181,10 @@ class AppleMusicAdapter implements LibraryAdapter {
 /// The API root every Apple Music read is relative to.
 const kAppleMusicApiRoot = 'https://api.music.apple.com';
 
+/// Apple's web-player API root used for TTML lyrics (`syllable-lyrics` /
+/// `lyrics`) when signed in via the Web MusicKit JS SDK.
+const kAppleMusicAmpApiRoot = 'https://amp-api.music.apple.com';
+
 /// One signed-in Apple Music account.
 ///
 /// It implements three capabilities rather than being special-cased by kind:
@@ -111,9 +201,17 @@ class AppleMusicSource extends LibrarySource
   @override
   final SourceConfig config;
   final Dio _dio;
+  final MusicKitClient? _client;
+  final String _ampApiRoot;
 
-  AppleMusicSource(this.config, {ResponseCache? cache})
-    : _dio = Dio(
+  AppleMusicSource(
+    this.config, {
+    ResponseCache? cache,
+    MusicKitClient? musicKit,
+    String? ampApiRoot,
+  }) : _client = musicKit,
+       _ampApiRoot = ampApiRoot ?? kAppleMusicAmpApiRoot,
+       _dio = Dio(
         BaseOptions(
           // The API root, kept as the stored address so nothing else has to
           // know that an Apple Music source has no user-typed host.
@@ -137,17 +235,43 @@ class AppleMusicSource extends LibrarySource
     }
   }
 
-  /// MusicKit's own player can only play on iOS 15+ and macOS 14+. Reads
-  /// still work without it, but a library that cannot be heard is not a
-  /// library the setup screen should offer.
+  /// Compile-time switch (`--dart-define=APPLE_MUSIC_ALL_PLATFORMS=true`) to
+  /// enable Apple Music on non-Apple platforms (Android native SDK, Web,
+  /// Windows WebView2, Linux WebKitGTK). Automatically enabled when
+  /// `--dart-define=APPLE_MUSIC_DEVELOPER_TOKEN=...` is provided.
+  static const bool kAllPlatformsFlag = bool.fromEnvironment(
+    'APPLE_MUSIC_ALL_PLATFORMS',
+    defaultValue: false,
+  );
+
+  /// Optional runtime switch for cross-platform Apple Music support on
+  /// non-Apple targets (Android, Windows, Linux, Web).
+  static bool crossPlatformEnabled =
+      kAllPlatformsFlag || kAppleMusicDeveloperToken.isNotEmpty;
+
+  /// Optional switch to allow Apple Music web-player TTML lyrics retrieval
+  /// (`amp-api.music.apple.com` `/syllable-lyrics` and `/lyrics`).
+  /// Automatically used when connected via Web MusicKit JS (`authMode: 'web_js'`
+  /// or `mediaUserToken` present).
+  static bool webLyricsEnabled =
+      bool.fromEnvironment('APPLE_MUSIC_WEB_LYRICS', defaultValue: false);
+
+  /// Native MusicKit is always supported on iOS 15+ and macOS 14+.
+  /// Android (native MusicKit SDK), Windows (WebView2), Linux (WebKitGTK),
+  /// and Web (MusicKit JS) are supported when [crossPlatformEnabled] is on.
   static bool get isSupported {
-    if (kIsWeb) return false;
+    if (kIsWeb) return crossPlatformEnabled;
     if (Platform.isIOS) return true;
-    if (!Platform.isMacOS) return false;
-    final match = RegExp(r'Version (\d+)')
-        .firstMatch(Platform.operatingSystemVersion);
-    final major = match == null ? 0 : int.parse(match.group(1)!);
-    return major >= 14;
+    if (Platform.isMacOS) {
+      final match = RegExp(r'Version (\d+)')
+          .firstMatch(Platform.operatingSystemVersion);
+      final major = match == null ? 0 : int.parse(match.group(1)!);
+      return major >= 14;
+    }
+    if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) {
+      return crossPlatformEnabled;
+    }
+    return false;
   }
 
   /// The account is the device's, not an address: Settings shows the kind
@@ -1012,10 +1136,98 @@ class AppleMusicSource extends LibrarySource
     return [for (final item in items) _song(item)]..shuffle();
   }
 
-  /// Apple does not expose library lyrics over the API; the resolver falls
-  /// through to LRCLIB.
+  /// Fetches Apple Music TTML lyrics when signed in via the Web MusicKit JS
+  /// SDK (or when [webLyricsEnabled] is toggled on), querying `syllable-lyrics`
+  /// first and falling back to line-level `lyrics`. Returns [Lyrics.empty]
+  /// when unavailable so the app's fallback chain (NetEase / Pulsar / LRCLIB)
+  /// takes over cleanly.
   @override
-  Future<Lyrics> lyrics(LibrarySong song) async => Lyrics.empty;
+  Future<Lyrics> lyrics(LibrarySong song) async {
+    final catalogId = await _catalogIdOf(song);
+    if (catalogId == null || catalogId.isEmpty) return Lyrics.empty;
+
+    final String storefront;
+    try {
+      storefront = await _storefront();
+    } catch (_) {
+      return Lyrics.empty;
+    }
+
+    // 1. Try active Web / WebView MusicKit JS session first.
+    String? ttml;
+    if (_client != null) {
+      try {
+        ttml = await _client.fetchLyrics(catalogId, storefront: storefront);
+      } catch (_) {
+        ttml = null;
+      }
+    }
+
+    // 2. Direct web-player API fallback when signed in via Web JS SDK or opted in.
+    final isWebAuth =
+        config.auth['authMode'] == 'web_js' ||
+        (config.auth['mediaUserToken']?.isNotEmpty ?? false);
+    if ((ttml == null || ttml.isEmpty) && (isWebAuth || webLyricsEnabled)) {
+      ttml = await _fetchAmpLyricsTtml(storefront, catalogId);
+    }
+
+    if (ttml == null || ttml.isEmpty) return Lyrics.empty;
+    final parsed = parseAppleMusicTtml(ttml);
+    if (parsed.isEmpty) return Lyrics.empty;
+    return Lyrics(
+      lines: [
+        for (final line in parsed.lines) LyricLine(line.begin, line.text),
+      ],
+      synced: parsed.synced,
+      language: parsed.language,
+    );
+  }
+
+  Future<String?> _fetchAmpLyricsTtml(
+    String storefront,
+    String catalogId,
+  ) async {
+    final devToken = config.auth['developerToken'] ?? '';
+    final mediaUserToken =
+        config.auth['mediaUserToken'] ?? config.auth['userToken'] ?? '';
+    if (devToken.isEmpty || mediaUserToken.isEmpty) return null;
+
+    final ampDio = Dio(
+      BaseOptions(
+        baseUrl: _ampApiRoot,
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 15),
+        responseType: ResponseType.json,
+        headers: {
+          'Authorization': 'Bearer $devToken',
+          'Media-User-Token': mediaUserToken,
+          'Music-User-Token': mediaUserToken,
+          'Origin': 'https://music.apple.com',
+          'Referer': 'https://music.apple.com/',
+          'Accept-Language': 'en',
+        },
+      ),
+    );
+
+    final encodedSf = _path(storefront);
+    final encodedId = _path(catalogId);
+    for (final endpoint in ['syllable-lyrics', 'lyrics']) {
+      try {
+        final response = await ampDio.get<dynamic>(
+          '/v1/catalog/$encodedSf/songs/$encodedId/$endpoint',
+        );
+        final body = response.data;
+        if (body is! Map) continue;
+        final items = _resources(Map<String, dynamic>.from(body));
+        if (items.isEmpty) continue;
+        final ttml = _attributes(items.first)['ttml'];
+        if (ttml is String && ttml.isNotEmpty) return ttml;
+      } on DioException {
+        continue;
+      }
+    }
+    return null;
+  }
 
   /// Never called: Apple Music items are played by [AppleMusicSource]'s
   /// platform player, not opened as a URL.

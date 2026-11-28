@@ -16,6 +16,53 @@ class MethodChannelMusicKit extends MusicKitPlatform {
   @visibleForTesting
   final musicSubcriptionEventChannel = const EventChannel('plugins.misi.app/music_kit/music_subscription');
 
+  @visibleForTesting
+  final errorEventChannel = const EventChannel('plugins.misi.app/music_kit/error');
+
+  @override
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+    String? appName,
+    String? appBuild,
+  }) async {
+    try {
+      await methodChannel.invokeMethod('configure', <String, dynamic>{
+        if (developerToken != null) 'developerToken': developerToken,
+        if (musicUserToken != null) 'musicUserToken': musicUserToken,
+        if (appName != null) 'appName': appName,
+        if (appBuild != null) 'appBuild': appBuild,
+      });
+    } on MissingPluginException {
+      // Safe no-op on platforms that do not require explicit configuration.
+    }
+  }
+
+  @override
+  Future<void> unauthorize() async {
+    try {
+      await methodChannel.invokeMethod('unauthorize');
+    } on MissingPluginException {
+      // Safe no-op on platforms where system authorization cannot be revoked programmatically.
+    }
+  }
+
+  @override
+  Future<String?> fetchLyrics(String songId, {String? storefront}) async {
+    try {
+      return await methodChannel.invokeMethod<String>(
+        'fetchLyrics',
+        <String, dynamic>{
+          'songId': songId,
+          if (storefront != null && storefront.isNotEmpty)
+            'storefront': storefront,
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   @override
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) async {
     try {
@@ -82,6 +129,38 @@ class MethodChannelMusicKit extends MusicKitPlatform {
   Future<double> get playbackTime async {
     final resp = await methodChannel.invokeMethod<double>('playbackTime');
     return resp ?? 0;
+  }
+
+  @override
+  Future<double> get duration async {
+    try {
+      final resp = await methodChannel.invokeMethod<double>('duration');
+      return resp ?? 0;
+    } on MissingPluginException {
+      return 0;
+    }
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    try {
+      await methodChannel.invokeMethod('setVolume', volume.clamp(0.0, 1.0));
+    } on MissingPluginException {
+      // Safe no-op on platforms that rely on system volume.
+    }
+  }
+
+  Stream<MusicKitError>? _onError;
+
+  @override
+  Stream<MusicKitError> get onError {
+    _onError ??= errorEventChannel.receiveBroadcastStream().map(
+      (event) {
+        final json = Map<String, dynamic>.from(event as Map);
+        return MusicKitError.fromMap(json);
+      },
+    );
+    return _onError!;
   }
 
   @override

@@ -43,6 +43,11 @@ public class MusicKitPlugin: NSObject, FlutterPlugin {
       name: "plugins.misi.app/music_kit/player_queue",
       binaryMessenger: messenger
     )
+    let errorEventChannel = FlutterEventChannel(
+      name: "plugins.misi.app/music_kit/error",
+      binaryMessenger: messenger
+    )
+    errorEventChannel.setStreamHandler(SilentStreamHandler())
 
     if #available(macOS 14.0, iOS 15.0, *) {
       musicPlayerStateEventChannel.setStreamHandler(MusicPlayerStreamHandler(musicPlayer: instance.musicPlayer))
@@ -62,6 +67,14 @@ public class MusicKitPlugin: NSObject, FlutterPlugin {
     }
     
     switch methodKey {
+    case .configure, .unauthorize, .setVolume, .fetchLyrics:
+      // Native Apple MusicKit uses system entitlements, system authorization,
+      // and system volume; these cross-platform hooks are safe no-ops on Darwin.
+      result(nil)
+
+    case .duration:
+      result(0.0)
+
     case .authorizationStatus:
       authorizationStatus(result)
         

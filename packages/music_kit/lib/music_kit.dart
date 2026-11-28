@@ -10,6 +10,8 @@ export 'package:music_kit_platform_interface/music_kit_platform_interface.dart'
         MusicAuthorizationStatusRestricted,
         MusicAuthorizationStatusExpired,
         //
+        MusicKitError,
+        //
         MusicSubscription,
         //
         MusicPlayerState,
@@ -18,6 +20,17 @@ export 'package:music_kit_platform_interface/music_kit_platform_interface.dart'
         MusicPlayerPlaybackStatus,
         MusicPlayerRepeatMode,
         MusicPlayerShuffleMode;
+
+export 'src/musickit_bridge_protocol.dart';
+export 'src/ttml_parser.dart';
+
+/// Compile-time Apple Music Developer Token (ES256 JWT) supplied via
+/// `--dart-define=APPLE_MUSIC_DEVELOPER_TOKEN=...` for non-Apple platforms
+/// (Android, Web, Windows, Linux). On iOS and macOS, native MusicKit issues
+/// the developer token automatically from the app's entitlements.
+const String kAppleMusicDeveloperToken = String.fromEnvironment(
+  'APPLE_MUSIC_DEVELOPER_TOKEN',
+);
 
 class MusicKit {
   factory MusicKit() {
@@ -33,6 +46,38 @@ class MusicKit {
     return MusicKitPlatform.instance;
   }
 
+  /// The compile-time developer token from `--dart-define=APPLE_MUSIC_DEVELOPER_TOKEN`.
+  static String get defaultDeveloperToken => kAppleMusicDeveloperToken;
+
+  /// Configures non-Apple backends (Android native SDK, Web/Windows/Linux
+  /// MusicKit JS) with a Developer Token (defaulting to
+  /// [kAppleMusicDeveloperToken]) and optional persisted Music User Token.
+  /// On iOS and macOS, this is a safe no-op.
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+    String? appName,
+    String? appBuild,
+  }) =>
+      _platform.configure(
+        developerToken:
+            (developerToken != null && developerToken.isNotEmpty)
+                ? developerToken
+                : kAppleMusicDeveloperToken,
+        musicUserToken: musicUserToken,
+        appName: appName,
+        appBuild: appBuild,
+      );
+
+  /// Signs out of the current Apple Music session on platforms that manage
+  /// user tokens explicitly (Android, Web, Windows, Linux).
+  Future<void> unauthorize() => _platform.unauthorize();
+
+  /// Fetches Apple Music TTML lyrics for catalog [songId] via the active Web
+  /// MusicKit JS session (`syllable-lyrics` with fallback to `lyrics`).
+  Future<String?> fetchLyrics(String songId, {String? storefront}) =>
+      _platform.fetchLyrics(songId, storefront: storefront);
+
   Future<MusicAuthorizationStatus> requestAuthorizationStatus({String? startScreenMessage}) =>
       _platform.requestAuthorizationStatus(startScreenMessage: startScreenMessage);
 
@@ -47,14 +92,20 @@ class MusicKit {
 
   Stream<MusicSubscription> get onSubscriptionUpdated => _platform.onSubscriptionUpdated;
 
+  Stream<MusicKitError> get onError => _platform.onError;
+
   // player
   Future<bool> get isPreparedToPlay => _platform.isPreparedToPlay;
 
   Future<double> get playbackTime => _platform.playbackTime;
 
+  Future<double> get duration => _platform.duration;
+
   Future<MusicPlayerState> get musicPlayerState => _platform.musicPlayerState;
 
   Future<void> setPlaybackTime(double seconds) => _platform.setPlaybackTime(seconds);
+
+  Future<void> setVolume(double volume) => _platform.setVolume(volume);
 
   Stream<MusicPlayerState> get onMusicPlayerStateChanged => _platform.onMusicPlayerStateChanged;
 

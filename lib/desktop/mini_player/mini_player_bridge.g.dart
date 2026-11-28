@@ -62,7 +62,7 @@ final class MiniPlayerBridgeProvider
   }
 }
 
-String _$miniPlayerBridgeHash() => r'00e193aadf4de3a04f2c8084abcd16bfb604fc7a';
+String _$miniPlayerBridgeHash() => r'3fe34791f852138d5bee0a0f91bbfa7481e71712';
 
 /// Publishes the main engine's playback state to the mini player window and
 /// answers its transport commands.

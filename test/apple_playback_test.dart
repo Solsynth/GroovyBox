@@ -14,6 +14,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/player/session.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:music_kit/music_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _SilentPlayerStream extends Fake implements PlayerStream {
@@ -246,6 +247,19 @@ class _RecordingKit extends Fake implements MusicKitClient {
   Stream<AppleQueue> get queue => playedQueues.stream;
 
   final statuses = StreamController<ApplePlayerStatus>.broadcast();
+
+  @override
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+  }) async {}
+
+  @override
+  Future<String?> fetchLyrics(String songId, {String? storefront}) async =>
+      null;
+
+  @override
+  Stream<MusicKitError> get errors => const Stream.empty();
 
   @override
   Stream<ApplePlayerStatus> get status => statuses.stream;

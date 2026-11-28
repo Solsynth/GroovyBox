@@ -13,6 +13,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/activity.dart';
 import '../library/aggregate.dart';
+import '../library/apple_adapter.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
@@ -54,10 +55,19 @@ PulsarClient pulsarClient(Ref ref) {
 @Riverpod(keepAlive: true)
 Future<OAuthSession?> pulsarSession(Ref ref) async {
   final session = await ref.watch(solarpassSessionProvider.future);
-  if (session == null || !session.needsRefresh) return session;
-  // Expiring: the notifier trades the refresh token for a new access token
-  // and saves it, which rebuilds this provider with the fresh session.
-  return ref.read(solarpassSessionProvider.notifier).validSession();
+  final resolved = (session == null || !session.needsRefresh)
+      ? session
+      : await ref.read(solarpassSessionProvider.notifier).validSession();
+  if (resolved != null) {
+    AppleMusicAdapter.cloudDeveloperTokenProvider = () =>
+        ref.read(pulsarClientProvider).fetchAppleMusicDeveloperToken(resolved);
+    // Signing into SolarPass enables cloud-backed Apple Music developer tokens,
+    // so non-Apple platforms can connect without bundling a local JWT.
+    AppleMusicSource.crossPlatformEnabled = true;
+  } else {
+    AppleMusicAdapter.cloudDeveloperTokenProvider = null;
+  }
+  return resolved;
 }
 
 /// The account's playlists, as Pulsar holds them. Empty without a session:

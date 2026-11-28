@@ -9,6 +9,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_js
   irondash_engine_context
   media_kit_libs_linux
+  music_kit
   super_native_extensions
   url_launcher_linux
   window_to_front

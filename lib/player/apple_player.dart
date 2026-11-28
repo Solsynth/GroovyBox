@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:groovy_box/library/apple_kit.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:music_kit/music_kit.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'apple_player.g.dart';
@@ -62,8 +63,10 @@ class ApplePlayer {
   StreamSubscription<int>? _queueSub;
   StreamSubscription<AppleQueueEntry>? _trackSub;
   StreamSubscription<AppleQueue>? _wholeQueueSub;
+  StreamSubscription<MusicKitError>? _errorSub;
   Timer? _clock;
   bool _started = false;
+  String? _configuredSourceId;
 
   /// Whether a song is loaded in the system player.
   bool get isLoaded => _started;
@@ -178,6 +181,18 @@ class ApplePlayer {
       return;
     }
     final sourceId = songs.first.sourceId;
+    if (_configuredSourceId != sourceId) {
+      final auth = source.config.auth;
+      final devToken = auth['developerToken'];
+      final userToken = auth['userToken'];
+      if (devToken != null || userToken != null) {
+        await _client.configure(
+          developerToken: devToken,
+          musicUserToken: userToken,
+        );
+      }
+      _configuredSourceId = sourceId;
+    }
     // A station is queued alone: the system generates the station's own
     // endless run, and handing it a second item would cut that run short.
     final radio = songs.first.isRadio;
@@ -219,8 +234,11 @@ class ApplePlayer {
     _trackSub = null;
     _wholeQueueSub?.cancel();
     _wholeQueueSub = null;
+    _errorSub?.cancel();
+    _errorSub = null;
     _wasPlaying = false;
     _started = false;
+    _configuredSourceId = null;
   }
 
   void _listen() {
@@ -258,6 +276,10 @@ class ApplePlayer {
       _systemIndex = index;
       onAdvance(_base + index);
     }, onError: (Object error) => logAppleFailure(error));
+    _errorSub ??= _client.errors.listen(
+      (error) => logAppleFailure(error),
+      onError: (Object error) => logAppleFailure(error),
+    );
   }
 
   /// The system player reports no position stream, so the clock is polled

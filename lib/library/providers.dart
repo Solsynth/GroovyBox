@@ -22,6 +22,7 @@ import 'lyrics_store.dart';
 import 'lyrics_translator.dart';
 import 'models.dart';
 import 'netease_adapter.dart';
+import 'netease_lyrics.dart';
 import 'smart_shuffle.dart';
 import 'source.dart';
 import 'plugins/plugin_host.dart';
@@ -929,6 +930,11 @@ Lrclib lrclib(Ref ref) {
   return Lrclib(baseUrl: '$server/pulsar/lyrics/lrclib');
 }
 
+/// Direct unauthenticated NetEase Cloud Music lyrics client, used when no
+/// signed-in NetEase library is connected.
+@Riverpod(keepAlive: true)
+NeteaseLyrics neteaseLyrics(Ref ref) => NeteaseLyrics();
+
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
 ///
@@ -936,22 +942,33 @@ Lrclib lrclib(Ref ref) {
 /// releases — the ones with romanization beside the words and a translation
 /// layer already written — that LRCLIB's volunteer submissions often lack, and
 /// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
-/// cannot: an unsigned listener, a session that expired, a release the service
-/// has never carried. The fleet's listener contributions come last, and win
-/// only by being timed where the services above returned a plain block — they
-/// exist for the recordings no service carries at all. Adding a service here is
-/// what puts it in the chain; the resolver never names one.
+/// plain LRCLIB block. When no signed-in NetEase library is connected, the
+/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
+/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
+/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
+/// or a release NetEase has never carried. The fleet's listener contributions
+/// come last, and win only by being timed where the services above returned a
+/// plain block — they exist for the recordings no service carries at all.
+/// Adding a service here is what puts it in the chain; the resolver never names
+/// one.
 @Riverpod(keepAlive: true)
-List<LyricsQuerySource> lyricsQuerySources(Ref ref) => [
-  for (final source in ref.watch(librarySourcesProvider))
-    if (source is NeteaseSource && source.canQueryLyrics) source,
-  ref.watch(lrclibProvider),
-  // Only for a signed-in listener: the fleet answers nothing for an anonymous
-  // one, and a lookup that is about to 404 must not cost a round trip.
-  if (ref.watch(pulsarSessionProvider).value != null)
-    ref.watch(fleetLyricsSourceProvider),
-];
+List<LyricsQuerySource> lyricsQuerySources(Ref ref) {
+  final connectedNetease = [
+    for (final source in ref.watch(librarySourcesProvider))
+      if (source is NeteaseSource && source.canQueryLyrics) source,
+  ];
+  return [
+    if (connectedNetease.isNotEmpty)
+      ...connectedNetease
+    else
+      ref.watch(neteaseLyricsProvider),
+    ref.watch(lrclibProvider),
+    // Only for a signed-in listener: the fleet answers nothing for an anonymous
+    // one, and a lookup that is about to 404 must not cost a round trip.
+    if (ref.watch(pulsarSessionProvider).value != null)
+      ref.watch(fleetLyricsSourceProvider),
+  ];
+}
 
 /// Resolves lyrics: stored answer first, then the library, then the query
 /// sources.

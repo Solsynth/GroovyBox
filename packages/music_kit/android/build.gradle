@@ -1,0 +1,57 @@
+group = 'app.misi.music_kit'
+version = '1.3.0'
+
+buildscript {
+    ext.kotlin_version = '2.1.0'
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.0'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        flatDir {
+            dirs 'libs'
+        }
+    }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    namespace = 'app.misi.music_kit'
+    compileSdk = 36
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+    }
+
+    defaultConfig {
+        minSdk = 21
+    }
+}
+
+dependencies {
+    // Local Apple MusicKit for Android SDK AARs:
+    //   packages/music_kit/android/libs/musickitauth-release-*.aar
+    //   packages/music_kit/android/libs/mediaplayback-release-*.aar
+    // See packages/music_kit/android/libs/README.md for setup instructions.
+    implementation fileTree(dir: 'libs', include: ['*.aar', '*.jar'])
+}

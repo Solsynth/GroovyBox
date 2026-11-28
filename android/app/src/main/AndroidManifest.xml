@@ -70,6 +70,12 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <!-- Apple MusicKit for Android Developer Token (ES256 JWT).
+             Populated automatically from root `.env` (APPLE_MUSIC_DEVELOPER_TOKEN)
+             or overridden via --dart-define=APPLE_MUSIC_DEVELOPER_TOKEN=... -->
+        <meta-data
+            android:name="com.apple.android.music.DEVELOPER_TOKEN"
+            android:value="${appleMusicDeveloperToken}" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
