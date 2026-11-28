@@ -5,6 +5,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/app.dart';
+import '../core/activity.dart';
 import '../data/local/library_database.dart';
 import '../widgets/common.dart';
 import 'aggregate.dart';
@@ -1176,15 +1177,24 @@ class Favourites {
   /// when there was no source to ask. The fleet copy is pushed by the caller,
   /// the layer that is allowed to know about Pulsar.
   Future<Object?> set(LibrarySong song, {required bool value}) async {
-    await _ref.read(libraryCatalogProvider)?.setFavourite(song, value: value);
-    final source = _ref.read(librarySourceByIdProvider)[song.sourceId];
-    if (source is! RatedSource || song.isRadio) return null;
+    // One task for the whole write: the device row and the source's copy are
+    // two halves of the same tap, and the indicator stays up while either is
+    // in flight. The fleet copy is the caller's, on its own clock.
+    final activity = _ref.read(globalActivityProvider.notifier);
+    final token = activity.begin('activitySavingFavourite');
     try {
-      await source.setFavourite(song, value: value);
-      return null;
-    } catch (error) {
-      // The device keeps the answer; the source simply does not know yet.
-      return error;
+      await _ref.read(libraryCatalogProvider)?.setFavourite(song, value: value);
+      final source = _ref.read(librarySourceByIdProvider)[song.sourceId];
+      if (source is! RatedSource || song.isRadio) return null;
+      try {
+        await source.setFavourite(song, value: value);
+        return null;
+      } catch (error) {
+        // The device keeps the answer; the source simply does not know yet.
+        return error;
+      }
+    } finally {
+      activity.end(token);
     }
   }
 }
@@ -1209,9 +1219,15 @@ class CollectionFavourites {
   /// service has no album rating the app writes, and the account's copy is
   /// the other half, pushed by the surface that tapped the heart.
   Future<void> set(CollectionFavourite favourite, {required bool value}) async {
-    await _ref
-        .read(libraryCatalogProvider)
-        ?.setCollectionFavourite(favourite, value: value);
+    final activity = _ref.read(globalActivityProvider.notifier);
+    final token = activity.begin('activitySavingFavourite');
+    try {
+      await _ref
+          .read(libraryCatalogProvider)
+          ?.setCollectionFavourite(favourite, value: value);
+    } finally {
+      activity.end(token);
+    }
   }
 }
 

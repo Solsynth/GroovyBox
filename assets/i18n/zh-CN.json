@@ -531,6 +531,9 @@
   "settingsLibrarySyncDisabled": "本设备已关闭曲库同步。",
   "settingsLibrarySyncNeedsSignIn": "登录 Solarpass 后即可同步曲库。",
   "settingsLibrarySyncProgress": "正在同步…",
+  "activitySyncingLibrary": "正在同步曲库…",
+  "activitySyncingFavourites": "正在同步收藏…",
+  "activitySavingFavourite": "正在保存收藏…",
   "settingsLibrarySyncFailed": "同步失败，请检查网络后重试。",
   "settingsLibrarySyncLastSync": {
     "one": "{} 分钟前已同步",

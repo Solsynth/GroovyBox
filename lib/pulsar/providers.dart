@@ -11,6 +11,7 @@ import '../solarpass/models.dart';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/activity.dart';
 import '../library/aggregate.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
@@ -496,32 +497,42 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
   /// Pushes one decision to the account. Best effort by design: the device's
   /// database is the record, and a fleet that is down must not undo a tap.
   Future<void> set(LibrarySong song, {required bool value}) async {
-    final session = ref.read(pulsarSessionProvider).value;
+    final session = await _validSession();
     if (session == null) return;
     final sources = ref.read(librarySourceByIdProvider);
     final client = ref.read(pulsarClientProvider);
-    if (value) {
-      await client.addFavourite(
-        session,
-        PulsarTrackPayload(
+    final key = pulsarTrackKey(song, sources);
+    await _tracked(() async {
+      if (value) {
+        await client.addFavourite(
+          session,
+          PulsarTrackPayload(
+            title: song.title,
+            artist: song.artist,
+            album: song.album,
+            artworkUrl: sources[song.sourceId]
+                ?.artworkUri(song.artId)
+                ?.toString(),
+            durationSeconds: song.duration.inSeconds,
+            providerKey: key,
+          ),
+        );
+      } else {
+        // Delete every entry that names this recording, not the first one:
+        // the account can hold the same song under an old connection-scoped
+        // key and the stable one the sync now writes. Leaving the second
+        // behind makes the heart come straight back on the next pull.
+        for (final catalogId in await _catalogIdsFor(
+          session,
+          providerKey: key,
           title: song.title,
           artist: song.artist,
-          album: song.album,
-          artworkUrl: sources[song.sourceId]?.artworkUri(song.artId)?.toString(),
-          durationSeconds: song.duration.inSeconds,
-          providerKey: pulsarTrackKey(song, sources),
-        ),
-      );
-    } else {
-      final catalogId = catalogIdForKey(
-        pulsarTrackKey(song, sources),
-        song.title,
-        song.artist,
-      );
-      if (catalogId == null) return;
-      await client.removeFavourite(session, catalogId);
-    }
-    ref.invalidateSelf();
+        )) {
+          await client.removeFavourite(session, catalogId);
+        }
+      }
+      ref.invalidateSelf();
+    });
   }
 
   /// Pushes one album or playlist heart to the account.
@@ -534,7 +545,7 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     CollectionFavourite favourite, {
     required bool value,
   }) async {
-    final session = ref.read(pulsarSessionProvider).value;
+    final session = await _validSession();
     if (session == null) return;
     final client = ref.read(pulsarClientProvider);
     final sources = ref.read(librarySourceByIdProvider);
@@ -545,61 +556,153 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
       sourceId: fleetCollectionSourceId(favourite.sourceId, sources),
       id: favourite.id,
     ));
-    if (value) {
-      await client.addFavourite(
-        session,
-        PulsarTrackPayload(
-          title: favourite.name,
-          artist: favourite.subtitle,
-          artworkUrl:
-              favourite.artworkUrl ??
-              sources[favourite.sourceId]?.artworkUri(favourite.artId)?.toString(),
+    await _tracked(() async {
+      if (value) {
+        await client.addFavourite(
+          session,
+          PulsarTrackPayload(
+            title: favourite.name,
+            artist: favourite.subtitle,
+            artworkUrl:
+                favourite.artworkUrl ??
+                sources[favourite.sourceId]
+                    ?.artworkUri(favourite.artId)
+                    ?.toString(),
+            providerKey: key,
+            kind: favourite.kind,
+          ),
+        );
+      } else {
+        for (final catalogId in await _catalogIdsFor(
+          session,
           providerKey: key,
           kind: favourite.kind,
-        ),
-      );
-    } else {
-      final catalogId = catalogIdForKey(key, favourite.name, favourite.subtitle);
-      if (catalogId == null) return;
-      await client.removeFavourite(session, catalogId);
-    }
-    ref.invalidateSelf();
+          title: favourite.name,
+          artist: favourite.subtitle,
+        )) {
+          await client.removeFavourite(session, catalogId);
+        }
+      }
+      ref.invalidateSelf();
+    });
   }
 
-  /// The catalog id the account assigned the entry spelled [providerKey].
+  /// Every catalog id the account spells as this entry.
   ///
   /// A key written by this device answers first. A device that has not
-  /// synced since the stable keys shipped may have written the same
-  /// recording under its own connection-scoped key, so [title] and [artist]
-  /// fall back to the normalized artist+title match — the same rule the
-  /// sync's push uses to skip what the account already holds. Null when
-  /// neither finds the entry.
-  String? catalogIdForKey(String providerKey, [String? title, String? artist]) {
-    final items = state.value;
-    if (items == null) return null;
-    for (final item in items) {
-      if (item.catalogItem?.providerKey == providerKey) return item.catalogId;
+  /// synced since the stable keys shipped may have written the same thing
+  /// under its own connection-scoped key, so [title] and [artist] fall back
+  /// to the normalized match — the same rule the sync's push uses to skip
+  /// what the account already holds. Both can answer at once, which is why
+  /// this is a list.
+  Future<List<String>> _catalogIdsFor(
+    OAuthSession session, {
+    required String providerKey,
+    FavouriteKind? kind,
+    String? title,
+    String? artist,
+  }) async {
+    var items = await _items();
+    var ids = _matchCatalogIds(
+      items,
+      providerKey: providerKey,
+      kind: kind,
+      title: title,
+      artist: artist,
+    );
+    if (ids.isNotEmpty) return ids;
+    // The list this device holds may predate the write — a heart just set on
+    // another device, or a provider that was never read. Ask the account once
+    // before deciding there is nothing to clear.
+    try {
+      items = await ref.read(pulsarClientProvider).favourites(session);
+    } catch (error) {
+      // The list is the only way to name what to delete. A failed read must be
+      // reported rather than treated as "nothing to remove": the latter was a
+      // silent removal that left the heart on the account.
+      debugPrint(
+        '[Pulsar] Could not re-read favourites before removing: $error',
+      );
+      rethrow;
     }
-    if (title == null || title.isEmpty) return null;
-    final fingerprint = solarFavouriteFingerprint(title, artist);
-    for (final item in items) {
-      final track = item.catalogItem;
-      if (track == null) continue;
-      if (solarFavouriteFingerprint(track.title, track.subtitle) ==
-          fingerprint) {
-        return item.catalogId;
-      }
-    }
-    return null;
+    ids = _matchCatalogIds(
+      items,
+      providerKey: providerKey,
+      kind: kind,
+      title: title,
+      artist: artist,
+    );
+    return ids;
   }
+
+  List<String> _matchCatalogIds(
+    List<PlaylistItem> items, {
+    required String providerKey,
+    FavouriteKind? kind,
+    String? title,
+    String? artist,
+  }) {
+    final fingerprint = title == null || title.isEmpty
+        ? null
+        : solarFavouriteFingerprint(title, artist);
+    final ids = <String>{};
+    for (final item in items) {
+      // A track's heart and an album's heart are separate opinions even when
+      // both are called the same thing: only entries of the requested kind
+      // may answer this removal.
+      if (kind == null ? item.kind.isCollection : item.kind != kind) continue;
+      final entry = item.catalogItem;
+      final byKey = entry?.providerKey == providerKey;
+      final byFingerprint =
+          fingerprint != null &&
+          entry != null &&
+          solarFavouriteFingerprint(entry.title, entry.subtitle) == fingerprint;
+      if (!byKey && !byFingerprint) continue;
+      // `catalog_id` is the usual handle, but some fleet versions only spell
+      // the catalog record's own id. Either deletes the same entry; an empty
+      // handle used to make the removal silently do nothing.
+      final catalogId = item.catalogId;
+      final id = catalogId != null && catalogId.isNotEmpty
+          ? catalogId
+          : entry?.id;
+      if (id != null && id.isNotEmpty) ids.add(id);
+    }
+    return ids.toList(growable: false);
+  }
+
+  Future<List<PlaylistItem>> _items() async {
+    final loaded = state.value;
+    if (loaded != null) return loaded;
+    try {
+      return await future;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// The session for one write, refreshed when it is about to expire.
+  ///
+  /// Reading [pulsarSessionProvider]'s value can answer an expired token or
+  /// `null` while the sessions are still loading; both made a removal leave
+  /// the account untouched with no error to report. A real failure to settle
+  /// the session is not swallowed here either: the caller shows it instead of
+  /// pretending the write landed.
+  Future<OAuthSession?> _validSession() =>
+      ref.read(solarpassSessionProvider.notifier).validSession();
+
+  Future<void> _tracked(Future<void> Function() body) => ref
+      .read(globalActivityProvider.notifier)
+      .track('activitySavingFavourite', body);
 
   /// Takes one recording back out of the fleet's favourites, by the catalog
   /// id the server assigned it.
   Future<void> clear(String catalogId) async {
-    final session = ref.read(pulsarSessionProvider).value;
+    final session = await _validSession();
     if (session == null) return;
-    await ref.read(pulsarClientProvider).removeFavourite(session, catalogId);
-    ref.invalidateSelf();
+    await _tracked(() async {
+      await ref.read(pulsarClientProvider).removeFavourite(session, catalogId);
+      ref.invalidateSelf();
+    });
   }
 
   /// Re-reads the account's list.
@@ -622,7 +725,10 @@ Future<Set<String>> solarFavouriteKeys(Ref ref) async {
   if (session == null) return const {};
   final favourites = await ref.watch(pulsarFavouritesProvider.future);
   return {
-    for (final item in favourites) ?item.catalogItem?.providerKey,
+    // A collection's key lives in its own namespace, but filtering here keeps
+    // the set's name honest: these are the recordings, and only those.
+    for (final item in favourites)
+      if (!item.kind.isCollection) ?item.catalogItem?.providerKey,
   };
 }
 
@@ -639,9 +745,13 @@ Future<Set<String>> solarFavouriteFingerprints(Ref ref) async {
   if (session == null) return const {};
   final favourites = await ref.watch(pulsarFavouritesProvider.future);
   return {
+    // Recordings only: an album whose title and artist happen to match a
+    // song is not that song's heart, and letting it in filled the track's
+    // heart (and made an unfavourite try to delete the album).
     for (final item in favourites)
-      if (item.catalogItem case final track?)
-        solarFavouriteFingerprint(track.title, track.subtitle),
+      if (!item.kind.isCollection)
+        if (item.catalogItem case final track?)
+          solarFavouriteFingerprint(track.title, track.subtitle),
   };
 }
 

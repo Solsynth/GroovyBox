@@ -3,6 +3,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/activity.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
 import '../pulsar/models.dart';
@@ -38,9 +39,6 @@ class _CollectionFavouriteButtonState
 
   CollectionFavouriteKey get _key => _favourite.key;
 
-  bool get _signedIn =>
-      ref.watch(pulsarSessionProvider.select((s) => s.value != null));
-
   Future<void> _toggle() async {
     if (_busy) return;
     final value = !(ref.read(collectionFavouriteStateProvider(_key)).value ??
@@ -48,19 +46,26 @@ class _CollectionFavouriteButtonState
     setState(() => _busy = true);
     Object? fleetError;
     try {
-      await ref.read(collectionFavouritesProvider).set(_favourite, value: value);
-      // Pushed here, not in the device's record: this is the layer allowed to
-      // know about Pulsar. A fleet that is down must not undo the tap — the
-      // device already agrees with the user.
-      if (_signedIn) {
-        try {
+      await ref.read(globalActivityProvider.notifier).track(
+        'activitySavingFavourite',
+        () async {
           await ref
-              .read(pulsarFavouritesProvider.notifier)
-              .setCollection(_favourite, value: value);
-        } catch (error) {
-          fleetError = error;
-        }
-      }
+              .read(collectionFavouritesProvider)
+              .set(_favourite, value: value);
+          // Pushed here, not in the device's record: this is the layer allowed
+          // to know about Pulsar. A fleet that is down must not undo the tap —
+          // the device already agrees with the user. No session check here:
+          // the write checks the session itself, so a session still loading
+          // cannot silently drop the account's copy.
+          try {
+            await ref
+                .read(pulsarFavouritesProvider.notifier)
+                .setCollection(_favourite, value: value);
+          } catch (error) {
+            fleetError = error;
+          }
+        },
+      );
       ref
         ..invalidate(collectionFavouriteStateProvider(_key))
         ..invalidate(deviceCollectionFavouriteStateProvider(_key))
@@ -68,9 +73,10 @@ class _CollectionFavouriteButtonState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (fleetError != null && mounted) {
+    final failure = fleetError;
+    if (failure != null && mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(describeServerError(fleetError))),
+        SnackBar(content: Text(describeServerError(failure))),
       );
     }
   }

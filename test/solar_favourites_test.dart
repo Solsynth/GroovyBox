@@ -84,7 +84,11 @@ const _plainLibrary = 'subsonic:music.example.com';
 /// A Solar Network API that records what was written to the account and
 /// answers the favourites list from [account].
 class _FakeSolar {
-  _FakeSolar(this.account, {this.records = const {}});
+  _FakeSolar(
+    this.account, {
+    this.records = const {},
+    this.omitCatalogId = false,
+  });
 
   /// Stable library-scoped keys the account holds.
   final Set<String> account;
@@ -92,6 +96,10 @@ class _FakeSolar {
   /// What each key's catalog record says. A key with no entry answers with
   /// the placeholder the first version of this fake used.
   final Map<String, _Record> records;
+
+  /// Whether the list omits `catalog_id`, as some fleet versions do. The
+  /// catalog record's own `id` is then the only handle a removal can name.
+  final bool omitCatalogId;
 
   /// What each key is: a track unless named here. The server stores it on
   /// the entry, not the catalog record.
@@ -119,7 +127,7 @@ class _FakeSolar {
           for (final key in account)
             {
               'id': 'item-$key',
-              'catalog_id': 'cat-$key',
+              if (!omitCatalogId) 'catalog_id': 'cat-$key',
               if (kinds[key] != null) 'kind': kinds[key],
               'updated_at': '2026-01-02T03:04:05Z',
               'catalog_item': {
@@ -204,6 +212,7 @@ Future<_Harness> _harness({
   bool signedIn = true,
   List<LibrarySource> sources = const [],
   Map<String, _Record> records = const {},
+  bool omitCatalogId = false,
 }) async {
   SharedPreferences.setMockInitialValues({
     if (signedIn)
@@ -215,7 +224,11 @@ Future<_Harness> _harness({
   final prefs = await SharedPreferences.getInstance();
   final db = LibraryDatabase(NativeDatabase.memory());
   addTearDown(db.close);
-  final solar = _FakeSolar({...account}, records: records);
+  final solar = _FakeSolar(
+    {...account},
+    records: records,
+    omitCatalogId: omitCatalogId,
+  );
   solar.dio = Dio()..httpClientAdapter = solar.adapter();
   final container = ProviderContainer(
     overrides: [
@@ -450,4 +463,52 @@ void main() {
     expect(harness.solar.added, isEmpty);
   });
 
+  test('unfavouriting clears every account entry for one recording', () async {
+    // The same recording twice: once under this device's stable key, once
+    // under the connection-scoped key an older build wrote. The list also
+    // omits `catalog_id`, so only the catalog record's own id can name the
+    // entries — the case that used to remove nothing at all.
+    final harness = await _harness(
+      account: {'$_plainLibrary:s1', 'subsonic-9zz8qq:s1'},
+      sources: [_Plain()],
+      records: {
+        '$_plainLibrary:s1': (title: 'Brave Song', artist: 'Aoi Tada'),
+        'subsonic-9zz8qq:s1': (title: 'Brave Song', artist: 'Aoi Tada'),
+      },
+      omitCatalogId: true,
+    );
+    // Build the list first, as the player page's heart does.
+    await harness.container.read(pulsarFavouritesProvider.future);
+
+    await harness.container
+        .read(pulsarFavouritesProvider.notifier)
+        .set(_songA, value: false);
+
+    expect(
+      harness.solar.removed,
+      unorderedEquals(['cat-$_plainLibrary:s1', 'cat-subsonic-9zz8qq:s1']),
+    );
+  });
+
+  test('an album is not the track it shares a name with', () async {
+    const album = 'album:subsonic%3Amusic.example.com:al-9';
+    final harness = await _harness(
+      account: {album},
+      sources: [_Plain()],
+      records: {album: (title: 'Brave Song', artist: 'Aoi Tada')},
+    );
+    harness.solar.kinds[album] = 'album';
+
+    // The album's name and artist match the song, but a heart on the album
+    // is not a heart on the recording.
+    expect(await _heart(harness.container, _songA), isFalse);
+
+    await harness.container.read(pulsarFavouritesProvider.future);
+    await harness.container
+        .read(pulsarFavouritesProvider.notifier)
+        .set(_songA, value: false);
+
+    // Unfavouriting the track must not delete the album on the account.
+    expect(harness.solar.removed, isEmpty);
+  });
 }

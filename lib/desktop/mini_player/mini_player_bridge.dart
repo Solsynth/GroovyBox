@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/services.dart';
+import 'package:groovy_box/core/activity.dart';
 import 'package:groovy_box/desktop/mini_player/link.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -182,32 +183,42 @@ class MiniPlayerBridge extends Notifier<void> {
           Map<String, dynamic>.from(call.arguments as Map),
         );
         if (!_actionsFor(song).canFavourite) return null;
-        final favourite = await ref.read(
-          solarFavouriteStateProvider(song).future,
-        );
-        final next = !favourite;
-        // The device's record first, then the account's, exactly as the
-        // player page's bar writes it: one order, one meaning of the heart.
-        final error = await ref.read(favouritesProvider).set(song, value: next);
-        Object? fleetError;
-        if (ref.read(pulsarSessionProvider).value != null && !song.isRadio) {
-          try {
-            await ref
-                .read(pulsarFavouritesProvider.notifier)
+        // One task from the guest's tap to the fleet's answer: the heart in
+        // that window has no local state to spin, and the host's indicator is
+        // what says the press landed.
+        return ref.read(globalActivityProvider.notifier).track(
+          'activitySavingFavourite',
+          () async {
+            final favourite = await ref.read(
+              solarFavouriteStateProvider(song).future,
+            );
+            final next = !favourite;
+            // The device's record first, then the account's, exactly as the
+            // player page's bar writes it: one order, one meaning of the heart.
+            final error = await ref
+                .read(favouritesProvider)
                 .set(song, value: next);
-          } catch (error) {
-            fleetError = error;
-          }
-        }
-        // Dropping the family entries is what turns every surface showing
-        // this track — the host's own pages included — with one write.
-        ref.invalidate(favouriteStateProvider(song));
-        ref.invalidate(solarFavouriteStateProvider(song));
-        final failure = error ?? fleetError;
-        return {
-          'value': next,
-          if (failure != null) 'error': describeServerError(failure),
-        };
+            Object? fleetError;
+            if (!song.isRadio) {
+              try {
+                await ref
+                    .read(pulsarFavouritesProvider.notifier)
+                    .set(song, value: next);
+              } catch (error) {
+                fleetError = error;
+              }
+            }
+            // Dropping the family entries is what turns every surface showing
+            // this track — the host's own pages included — with one write.
+            ref.invalidate(favouriteStateProvider(song));
+            ref.invalidate(solarFavouriteStateProvider(song));
+            final failure = error ?? fleetError;
+            return {
+              'value': next,
+              if (failure != null) 'error': describeServerError(failure),
+            };
+          },
+        );
       case kPlaylistTargetsMethod:
         final song = LibrarySong.fromJson(
           Map<String, dynamic>.from(call.arguments as Map),

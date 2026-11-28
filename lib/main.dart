@@ -27,6 +27,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/shell/window_frame.dart';
+import 'package:groovy_box/widgets/activity_indicator.dart';
 import 'package:groovy_box/widgets/artwork_pixels.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -386,6 +387,10 @@ class GroovyBoxApp extends ConsumerWidget {
               // Closing the window ends the app; a music player sitting in the
               // tray with no UI would be a surprise, not a convenience.
               onClose: () => WindowManager.instance.getCurrent()?.close(),
+              // Global rather than per page: a favourite write or a sync is
+              // the window's work, and the surface that started it may close
+              // before the network answers.
+              overlays: const [GlobalActivityIndicator()],
               child: child ?? const SizedBox.shrink(),
             ),
           ),

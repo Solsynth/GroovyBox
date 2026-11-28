@@ -15,6 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/activity.dart';
 import '../core/app.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
@@ -249,23 +250,35 @@ class SolarFavouritesSync {
     }
     final client = _ref.read(pulsarClientProvider);
 
-    try {
-      final account = await client.favourites(session);
-      // The account is the record: adopt it onto this device first, then
-      // offer only what the account does not hold. A run that pushed first
-      // could hand the fleet this device's older spelling of a heart the
-      // account already carries, which is exactly how two devices drift.
-      final pulled = await _pull(account, catalog);
-      final pushed = await _push(session, account, catalog);
-      if (pushed > 0 || pulled > 0) _invalidateFavourites();
-      return SolarFavouriteRun(at: startedAt, pushed: pushed, pulled: pulled);
-    } on PulsarException catch (error) {
-      debugPrint('[Solar] Favourites sync failed: $error');
-      return SolarFavouriteRun(at: startedAt, error: error.message);
-    } catch (error) {
-      debugPrint('[Solar] Favourites sync failed: $error');
-      return SolarFavouriteRun(at: startedAt, error: error.toString());
-    }
+    // The sync runs on its own from launch, resume and track end, so the
+    // window's indicator is the only place it can say it is working: no
+    // button is open to spin.
+    return _ref.read(globalActivityProvider.notifier).track(
+      'activitySyncingFavourites',
+      () async {
+        try {
+          final account = await client.favourites(session);
+          // The account is the record: adopt it onto this device first, then
+          // offer only what the account does not hold. A run that pushed first
+          // could hand the fleet this device's older spelling of a heart the
+          // account already carries, which is exactly how two devices drift.
+          final pulled = await _pull(account, catalog);
+          final pushed = await _push(session, account, catalog);
+          if (pushed > 0 || pulled > 0) _invalidateFavourites();
+          return SolarFavouriteRun(
+            at: startedAt,
+            pushed: pushed,
+            pulled: pulled,
+          );
+        } on PulsarException catch (error) {
+          debugPrint('[Solar] Favourites sync failed: $error');
+          return SolarFavouriteRun(at: startedAt, error: error.message);
+        } catch (error) {
+          debugPrint('[Solar] Favourites sync failed: $error');
+          return SolarFavouriteRun(at: startedAt, error: error.toString());
+        }
+      },
+    );
   }
 
   Future<int> _push(
@@ -288,8 +301,11 @@ class SolarFavouritesSync {
     };
     final knownFingerprints = {
       for (final item in account)
-        if (item.catalogItem case final track?)
-          solarFavouriteFingerprint(track.title, track.subtitle),
+        // Recordings only: an album named like a song must not convince the
+        // push that the song has already travelled.
+        if (!item.kind.isCollection)
+          if (item.catalogItem case final track?)
+            solarFavouriteFingerprint(track.title, track.subtitle),
     };
     var pushed = 0;
     for (final favourite in await catalog.favourites()) {
@@ -449,8 +465,9 @@ class SolarFavouritesSync {
     };
     final knownFingerprints = {
       for (final item in account)
-        if (item.catalogItem case final track?)
-          solarFavouriteFingerprint(track.title, track.subtitle),
+        if (!item.kind.isCollection)
+          if (item.catalogItem case final track?)
+            solarFavouriteFingerprint(track.title, track.subtitle),
     };
     var pushed = 0;
     for (final song in songs) {

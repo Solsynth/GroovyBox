@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/activity.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -363,6 +364,10 @@ class _SolinkFavouritesScreenState
     if (!agreed || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final songs = ref.read(solarFavouriteSongsProvider).value;
+    // The whole batch is one visible task: a set of removals is one decision
+    // to the user, and the indicator must not blink between rows.
+    final activity = ref.read(globalActivityProvider.notifier);
+    final token = activity.begin('activitySavingFavourite');
     try {
       for (final item in picked) {
         final catalogId = item.catalogId!;
@@ -390,6 +395,7 @@ class _SolinkFavouritesScreenState
         SnackBar(content: Text(describeServerError(error))),
       );
     } finally {
+      activity.end(token);
       _selection.end();
     }
   }
@@ -400,6 +406,8 @@ class _SolinkFavouritesScreenState
     LibrarySong? song,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final activity = ref.read(globalActivityProvider.notifier);
+    final token = activity.begin('activitySavingFavourite');
     try {
       await ref.read(pulsarFavouritesProvider.notifier).clear(catalogId);
       // The device's own heart goes with it: the sync pushes every local heart
@@ -422,6 +430,8 @@ class _SolinkFavouritesScreenState
       messenger?.showSnackBar(
         SnackBar(content: Text(describeServerError(error))),
       );
+    } finally {
+      activity.end(token);
     }
   }
 }

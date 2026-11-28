@@ -532,6 +532,9 @@
   "settingsLibrarySyncDisabled": "Library Sync is off on this device.",
   "settingsLibrarySyncNeedsSignIn": "Sign in with Solarpass to sync your library.",
   "settingsLibrarySyncProgress": "Syncing…",
+  "activitySyncingLibrary": "Syncing library…",
+  "activitySyncingFavourites": "Syncing favourites…",
+  "activitySavingFavourite": "Saving favourite…",
   "settingsLibrarySyncFailed": "Sync failed. Check the connection and try again.",
   "settingsLibrarySyncLastSync": {
     "one": "Synced {} minute ago",

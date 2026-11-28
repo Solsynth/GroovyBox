@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/activity.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -187,28 +188,37 @@ class _SongActionBarState extends ConsumerState<SongActionBar> {
       // put it and the forward is what is reported.
       _favourite = next;
     });
-    final error = await ref
-        .read(favouritesProvider)
-        .set(widget.song, value: next);
-    // The fleet copy is pushed here, not in the device's record: this is the
-    // layer that may know about Pulsar. A failure is reported once and never
-    // undoes the tap — the device already agrees with the user.
-    final fleetError = await _pushFavouriteToFleet(widget.song, next);
-    if (!mounted) return;
-    // The account's key set changed by one entry: dropping the family entries
-    // is what turns the player page's prefix heart with this bar's.
-    ref.invalidate(favouriteStateProvider(widget.song));
-    ref.invalidate(solarFavouriteStateProvider(widget.song));
-    setState(() => _busy = false);
-    if (error != null) _report(error);
-    if (fleetError != null) _report(fleetError);
+    // From the tap, not from the first network call: the read that decides
+    // the next value can itself wait on the account, and the user who just
+    // pressed the heart should see that the press landed.
+    await ref.read(globalActivityProvider.notifier).track(
+      'activitySavingFavourite',
+      () async {
+        final error = await ref
+            .read(favouritesProvider)
+            .set(widget.song, value: next);
+        // The fleet copy is pushed here, not in the device's record: this is
+        // the layer that may know about Pulsar. A failure is reported once
+        // and never undoes the tap — the device already agrees with the user.
+        final fleetError = await _pushFavouriteToFleet(widget.song, next);
+        if (!mounted) return;
+        // The account's key set changed by one entry: dropping the family
+        // entries is what turns the player page's prefix heart with this
+        // bar's.
+        ref.invalidate(favouriteStateProvider(widget.song));
+        ref.invalidate(solarFavouriteStateProvider(widget.song));
+        if (error != null) _report(error);
+        if (fleetError != null) _report(fleetError);
+      },
+    );
+    if (mounted) setState(() => _busy = false);
   }
 
   /// Mirrors the heart into the account's Pulsar favourites, when signed in.
   /// Signed out is not a failure: the device keeps the opinion and the fleet
   /// learns it on the next sync.
   Future<Object?> _pushFavouriteToFleet(LibrarySong song, bool value) async {
-    if (!_signedIn || song.isRadio) return null;
+    if (song.isRadio) return null;
     try {
       await ref.read(pulsarFavouritesProvider.notifier).set(song, value: value);
       return null;
@@ -376,34 +386,40 @@ abstract final class SongActionsRunner {
   ) async {
     if (!actions.canFavourite || !context.mounted) return;
     final container = ProviderScope.containerOf(context, listen: false);
-    final favourites = container.read(favouritesProvider);
-    // Solar Network answers first, exactly as the bar reads it: the menu and
-    // the bar must never disagree about a heart.
-    final value = await container.read(
-      solarFavouriteStateProvider(actions.song).future,
+    // The indicator starts at the tap: the deciding read and both writes are
+    // one action to the reader, even though they are two layers underneath.
+    await container.read(globalActivityProvider.notifier).track(
+      'activitySavingFavourite',
+      () async {
+        final favourites = container.read(favouritesProvider);
+        // Solar Network answers first, exactly as the bar reads it: the menu and
+        // the bar must never disagree about a heart.
+        final value = await container.read(
+          solarFavouriteStateProvider(actions.song).future,
+        );
+        final next = !value;
+        final error = await favourites.set(actions.song, value: next);
+        // The fleet copy, same as the bar's: the two surfaces answer a tap
+        // identically, so neither may be the one that forgets the account.
+        Object? fleetError;
+        if (!actions.song.isRadio) {
+          try {
+            await container
+                .read(pulsarFavouritesProvider.notifier)
+                .set(actions.song, value: next);
+          } catch (error) {
+            fleetError = error;
+          }
+        }
+        if (!context.mounted) return;
+        // The state is the provider, not any widget's field: dropping the family
+        // entry is what turns the prefix heart and the menu item together.
+        container.invalidate(favouriteStateProvider(actions.song));
+        container.invalidate(solarFavouriteStateProvider(actions.song));
+        if (error != null) _report(context, error);
+        if (fleetError != null) _report(context, fleetError);
+      },
     );
-    final next = !value;
-    final error = await favourites.set(actions.song, value: next);
-    // The fleet copy, same as the bar's: the two surfaces answer a tap
-    // identically, so neither may be the one that forgets the account.
-    Object? fleetError;
-    if (container.read(pulsarSessionProvider).value != null &&
-        !actions.song.isRadio) {
-      try {
-        await container
-            .read(pulsarFavouritesProvider.notifier)
-            .set(actions.song, value: next);
-      } catch (error) {
-        fleetError = error;
-      }
-    }
-    if (!context.mounted) return;
-    // The state is the provider, not any widget's field: dropping the family
-    // entry is what turns the prefix heart and the menu item together.
-    container.invalidate(favouriteStateProvider(actions.song));
-    container.invalidate(solarFavouriteStateProvider(actions.song));
-    if (error != null) _report(context, error);
-    if (fleetError != null) _report(context, fleetError);
   }
 
   /// Opens the playlist picker and puts the track where it was chosen.

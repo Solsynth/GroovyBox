@@ -214,18 +214,27 @@ class PlaylistItem {
     if (catalogItem != null) 'catalog_item': catalogItem!.toJson(),
   };
 
-  factory PlaylistItem.fromJson(Map<String, dynamic> json) => PlaylistItem(
-    id: json['id']?.toString() ?? '',
-    catalogId: json['catalog_id']?.toString(),
-    position: (json['position'] as num?)?.toInt(),
-    kind: FavouriteKind.parse(json['kind'] as String?),
-    decidedAt: DateTime.tryParse(
-      (json['updated_at'] ?? json['created_at']) as String? ?? '',
-    ),
-    catalogItem: (json['catalog_item'] as Map<String, dynamic>?) == null
+  factory PlaylistItem.fromJson(Map<String, dynamic> json) {
+    final catalogItem = (json['catalog_item'] as Map<String, dynamic>?) == null
         ? null
-        : CatalogItem.fromJson(json['catalog_item'] as Map<String, dynamic>),
-  );
+        : CatalogItem.fromJson(json['catalog_item'] as Map<String, dynamic>);
+    final catalogId = json['catalog_id'];
+    return PlaylistItem(
+      id: json['id']?.toString() ?? '',
+      // The handle a removal names. Older fleet responses spell only the
+      // catalogue record's own id; reading it as the entry's is what keeps
+      // the trash button working against those.
+      catalogId: catalogId is String && catalogId.isNotEmpty
+          ? catalogId
+          : catalogItem?.id,
+      position: (json['position'] as num?)?.toInt(),
+      kind: FavouriteKind.parse(json['kind'] as String?),
+      decidedAt: DateTime.tryParse(
+        (json['updated_at'] ?? json['created_at']) as String? ?? '',
+      ),
+      catalogItem: catalogItem,
+    );
+  }
 }
 
 /// A Pulsar collection with kind playlist. The server's list response is a

@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/activity.dart';
 import '../core/app.dart';
 import '../library/providers.dart';
 import '../library/store.dart';
@@ -136,11 +137,21 @@ class LibrarySyncStatusView extends Notifier<LibrarySyncStatusViewState> {
       return null;
     }
     state = state.copyWith(running: true);
-    final result = await engine.run(
-      session: session,
-      refreshSession: () =>
-          ref.read(solarpassSessionProvider.notifier).validSession(),
-    );
+    // The run travels between devices on its own schedule as well as from
+    // this button; the window's indicator is what tells a reader it is busy
+    // when they are not looking at Settings.
+    final activity = ref.read(globalActivityProvider.notifier);
+    final token = activity.begin('activitySyncingLibrary');
+    final SyncRunResult result;
+    try {
+      result = await engine.run(
+        session: session,
+        refreshSession: () =>
+            ref.read(solarpassSessionProvider.notifier).validSession(),
+      );
+    } finally {
+      activity.end(token);
+    }
     state = state.copyWith(running: false, lastRun: result);
     await ref
         .read(sharedPreferencesProvider)
