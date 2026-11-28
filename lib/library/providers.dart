@@ -258,13 +258,21 @@ LibraryAggregator libraryAggregator(Ref ref) {
   return LibraryAggregator(
     ref.watch(librarySourcesWithLocalProvider),
     onSongs: adopt,
-    onFailure: (sourceId, error) =>
-        ref.read(sourceFailuresProvider.notifier).report(sourceId, error),
+    // A read started by a previous build can still be in flight when the
+    // sources change and this provider recomputes; its callbacks must not
+    // reach for the disposed Ref. The stale read's outcome is already
+    // irrelevant — its caller has been replaced too.
+    onFailure: (sourceId, error) {
+      if (!ref.mounted) return;
+      ref.read(sourceFailuresProvider.notifier).report(sourceId, error);
+    },
     // Clearing here, rather than before the fan-out, keeps this out of the
     // window where a provider is still building: riverpod forbids one provider
     // mutating another during `build`.
-    onSuccess: (sourceId) =>
-        ref.read(sourceFailuresProvider.notifier).clearSource(sourceId),
+    onSuccess: (sourceId) {
+      if (!ref.mounted) return;
+      ref.read(sourceFailuresProvider.notifier).clearSource(sourceId);
+    },
   );
 }
 

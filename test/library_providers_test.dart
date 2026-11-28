@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
@@ -78,6 +80,20 @@ class _FlakySource extends LibrarySource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+/// A source whose answer is held until the test lets it through, so a fan-out
+/// can be kept in flight while the provider graph changes under it.
+class _SlowSource extends _FlakySource {
+  _SlowSource(super.id);
+
+  final gate = Completer<void>();
+
+  @override
+  Future<List<LibraryAlbum>> recentlyAdded({int limit = 50}) async {
+    await gate.future;
+    return super.recentlyAdded(limit: limit);
+  }
+}
+
 Future<ProviderContainer> _container(
   List<LibrarySource> sources, {
   LibraryDatabase? database,
@@ -119,6 +135,25 @@ void main() {
   test('no sources means an empty library, not an error', () async {
     final container = await _container(const []);
     expect(await container.read(recentAlbumsProvider.future), isEmpty);
+  });
+
+  test('a read in flight when the aggregator rebuilds outlives it', () async {
+    // The reported crash: a background refresh was still fanning out when a
+    // source change rebuilt the aggregator, and its callbacks then used the
+    // Ref the rebuild had disposed.
+    final source = _SlowSource('slow');
+    final container = await _container([source]);
+
+    final pending = container.read(libraryAggregatorProvider).recentlyAdded();
+    // A source added while the fan-out is still waiting rebuilds the provider.
+    container.invalidate(libraryAggregatorProvider);
+    container.read(libraryAggregatorProvider);
+
+    source.gate.complete();
+    final albums = await pending;
+
+    expect(albums.single.sourceId, 'slow');
+    expect(container.read(sourceFailuresProvider), isEmpty);
   });
 
   group('lookup across libraries', () {
