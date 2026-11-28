@@ -279,6 +279,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         if (_appleMode) return;
         if (completed) _onTrackCompleted();
       }),
+      _player.stream.error.listen((error) {
+        // media-kit reports a stream that never became audible here, not from
+        // `open()`: without this the failure would be a silent track.
+        debugPrint('[Playback] media error: $error');
+      }),
       _player.stream.volume.listen((volume) {
         if (_appleMode) return;
         state = state.copyWith(volume: volume);
@@ -1136,9 +1141,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       return (opened: true, preview: null);
     } on PreviewOnlyException catch (error) {
       return (opened: false, preview: error.previewUri);
-    } catch (_) {
+    } catch (error) {
       // Expired session, no entitlement, offline source, gone track: the
-      // caller asks the same question — does another library have it?
+      // caller asks the same question — does another library have it? The log
+      // keeps that fallback from hiding why the first copy said no.
+      debugPrint('[Playback] ${source.id} could not open ${song.id}: $error');
       return (opened: false, preview: null);
     }
   }
@@ -1567,8 +1574,9 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           ? restoredDuration
           : songDuration;
 
-      final restoredSource =
-          ref.read(librarySourceByIdProvider)[_order[index].sourceId];
+      final restoredSource = ref.read(
+        librarySourceByIdProvider,
+      )[_order[index].sourceId];
       final restoredIsPlatform = restoredSource is PlatformPlayedSource;
       _appleMode = restoredIsPlatform;
       state = state.copyWith(

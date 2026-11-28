@@ -30,6 +30,8 @@ class _SilentPlayerStream extends Fake implements PlayerStream {
   Stream<bool> get completed => const Stream.empty();
   @override
   Stream<double> get volume => const Stream.empty();
+  @override
+  Stream<String> get error => const Stream.empty();
 }
 
 class _FakePlayer extends Fake implements Player {
@@ -799,94 +801,91 @@ void main() {
     expect(local.read(playbackProvider).current?.id, 'i.1');
   });
 
-  test(
-    'MusicKit playback keeps the app audio_service handler stood down across tracks',
-    () async {
-      final handler = GroovyBoxAudioHandler();
-      final emitted = <audio_service.PlaybackState>[];
-      final sub = handler.playbackState.skip(1).listen(emitted.add);
-      addTearDown(sub.cancel);
+  test('MusicKit playback keeps the app audio_service handler stood down across tracks', () async {
+    final handler = GroovyBoxAudioHandler();
+    final emitted = <audio_service.PlaybackState>[];
+    final sub = handler.playbackState.skip(1).listen(emitted.add);
+    addTearDown(sub.cancel);
 
-      final streamed = _NamedSource(id: 'subsonic-1', songs: const []);
-      final prefs = await SharedPreferences.getInstance();
-      final local = ProviderContainer(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          libraryDatabaseProvider.overrideWithValue(db),
-          librarySourcesProvider.overrideWithValue([_PlatformSource(), streamed]),
-          musicKitClientProvider.overrideWithValue(kit),
-          audioHandlerProvider.overrideWithValue(handler),
-          playbackProvider.overrideWith(() => Playback(player)),
-        ],
-      );
-      addTearDown(local.dispose);
-      final transport = local.read(playbackProvider.notifier);
+    final streamed = _NamedSource(id: 'subsonic-1', songs: const []);
+    final prefs = await SharedPreferences.getInstance();
+    final local = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(db),
+        librarySourcesProvider.overrideWithValue([_PlatformSource(), streamed]),
+        musicKitClientProvider.overrideWithValue(kit),
+        audioHandlerProvider.overrideWithValue(handler),
+        playbackProvider.overrideWith(() => Playback(player)),
+      ],
+    );
+    addTearDown(local.dispose);
+    final transport = local.read(playbackProvider.notifier);
 
-      // 1. Fresh start with an Apple Music track: audio_service must never be
-      // woken with `playing: true` or a non-idle state.
-      await transport.playQueue([song]);
-      kit.statuses.add(ApplePlayerStatus.playing);
-      await pumpEventQueue();
+    // 1. Fresh start with an Apple Music track: audio_service must never be
+    // woken with `playing: true` or a non-idle state.
+    await transport.playQueue([song]);
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
 
-      expect(local.read(playbackProvider).playing, isTrue);
-      expect(
-        emitted,
-        isEmpty,
-        reason: 'audio_service stays untouched while MusicKit owns playback',
-      );
-      expect(
-        handler.playbackState.value.processingState,
-        audio_service.AudioProcessingState.idle,
-      );
-      expect(handler.playbackState.value.playing, isFalse);
+    expect(local.read(playbackProvider).playing, isTrue);
+    expect(
+      emitted,
+      isEmpty,
+      reason: 'audio_service stays untouched while MusicKit owns playback',
+    );
+    expect(
+      handler.playbackState.value.processingState,
+      audio_service.AudioProcessingState.idle,
+    );
+    expect(handler.playbackState.value.playing, isFalse);
 
-      // 2. Switching to a second Apple Music track: a trailing `stopped` event
-      // from retiring the previous queue must not leak a platformOwned=false
-      // publish into audio_service.
-      const second = LibrarySong(
-        sourceId: 'apple-1',
-        id: 'i.2',
-        title: 'Second',
+    // 2. Switching to a second Apple Music track: a trailing `stopped` event
+    // from retiring the previous queue must not leak a platformOwned=false
+    // publish into audio_service.
+    const second = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'i.2',
+      title: 'Second',
+      duration: Duration(minutes: 2),
+    );
+    final nextOpen = transport.playQueue([second]);
+    kit.statuses.add(ApplePlayerStatus.stopped);
+    await nextOpen;
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+
+    expect(
+      emitted,
+      isEmpty,
+      reason: 'switching between MusicKit tracks must not wake audio_service',
+    );
+
+    // 3. Handing over to a streamed track wakes audio_service, and handing
+    // back to MusicKit retires it with idle + playing: false.
+    await transport.playQueue([
+      const LibrarySong(
+        sourceId: 'subsonic-1',
+        id: 's.1',
+        title: 'Streamed',
         duration: Duration(minutes: 2),
-      );
-      final nextOpen = transport.playQueue([second]);
-      kit.statuses.add(ApplePlayerStatus.stopped);
-      await nextOpen;
-      kit.statuses.add(ApplePlayerStatus.playing);
-      await pumpEventQueue();
+      ),
+    ]);
+    await pumpEventQueue();
+    expect(
+      handler.playbackState.value.processingState,
+      audio_service.AudioProcessingState.ready,
+    );
 
-      expect(
-        emitted,
-        isEmpty,
-        reason: 'switching between MusicKit tracks must not wake audio_service',
-      );
+    await transport.playQueue([song]);
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
 
-      // 3. Handing over to a streamed track wakes audio_service, and handing
-      // back to MusicKit retires it with idle + playing: false.
-      await transport.playQueue([
-        const LibrarySong(
-          sourceId: 'subsonic-1',
-          id: 's.1',
-          title: 'Streamed',
-          duration: Duration(minutes: 2),
-        ),
-      ]);
-      await pumpEventQueue();
-      expect(
-        handler.playbackState.value.processingState,
-        audio_service.AudioProcessingState.ready,
-      );
-
-      await transport.playQueue([song]);
-      kit.statuses.add(ApplePlayerStatus.playing);
-      await pumpEventQueue();
-
-      expect(
-        handler.playbackState.value.processingState,
-        audio_service.AudioProcessingState.idle,
-      );
-      expect(handler.playbackState.value.playing, isFalse);
-      expect(handler.mediaItem.value, isNull);
-    },
-  );
+    expect(
+      handler.playbackState.value.processingState,
+      audio_service.AudioProcessingState.idle,
+    );
+    expect(handler.playbackState.value.playing, isFalse);
+    expect(handler.mediaItem.value, isNull);
+  });
 }

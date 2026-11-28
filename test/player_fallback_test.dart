@@ -26,6 +26,8 @@ class _SilentPlayerStream extends Fake implements PlayerStream {
   Stream<bool> get completed => const Stream.empty();
   @override
   Stream<double> get volume => const Stream.empty();
+  @override
+  Stream<String> get error => const Stream.empty();
 }
 
 class _FakePlayer extends Fake implements Player {
@@ -223,28 +225,31 @@ void main() {
     expect(player.opened, ['https://preview.example/101.aac']);
   });
 
-  test('a neighbour asked for the track answers with its own refusal', () async {
-    final container = await containerFor([
-      _MintingSource('ne', preview: true),
-      _MintingSource(
-        'jam',
-        preview: true,
-        catalogue: const [
-          LibrarySong(
-            sourceId: 'jam',
-            id: 's-1',
-            title: 'Yellow',
-            artist: 'Coldplay',
-            duration: Duration(milliseconds: 266773),
-          ),
-        ],
-      ),
-    ]);
+  test(
+    'a neighbour asked for the track answers with its own refusal',
+    () async {
+      final container = await containerFor([
+        _MintingSource('ne', preview: true),
+        _MintingSource(
+          'jam',
+          preview: true,
+          catalogue: const [
+            LibrarySong(
+              sourceId: 'jam',
+              id: 's-1',
+              title: 'Yellow',
+              artist: 'Coldplay',
+              duration: Duration(milliseconds: 266773),
+            ),
+          ],
+        ),
+      ]);
 
-    await container.read(playbackProvider.notifier).playQueue([_wanted]);
+      await container.read(playbackProvider.notifier).playQueue([_wanted]);
 
-    expect(player.opened, ['https://preview.example/101.aac']);
-  });
+      expect(player.opened, ['https://preview.example/101.aac']);
+    },
+  );
 
   test('a row whose library is gone is served from another library', () async {
     // A restored session keeps the row after its library was disconnected:
@@ -520,10 +525,11 @@ void main() {
       ),
     ]);
 
-    expect(
-      container.read(playbackProvider).queue.map((song) => song.id),
-      ['current', 'later', 'last'],
-    );
+    expect(container.read(playbackProvider).queue.map((song) => song.id), [
+      'current',
+      'later',
+      'last',
+    ]);
   });
 
   test('queueing with nothing playing starts what was queued', () async {

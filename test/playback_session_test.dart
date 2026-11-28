@@ -21,6 +21,7 @@ class _FakePlayerStream extends Fake implements PlayerStream {
   final _duration = StreamController<Duration>.broadcast();
   final _completed = StreamController<bool>.broadcast();
   final _volume = StreamController<double>.broadcast();
+  final _error = StreamController<String>.broadcast();
 
   @override
   Stream<bool> get playing => _playing.stream;
@@ -34,6 +35,8 @@ class _FakePlayerStream extends Fake implements PlayerStream {
   Stream<bool> get completed => _completed.stream;
   @override
   Stream<double> get volume => _volume.stream;
+  @override
+  Stream<String> get error => _error.stream;
 }
 
 class _FakePlayer extends Fake implements Player {
@@ -196,9 +199,7 @@ void main() {
   });
 
   test('infinite playback can be disabled via preference', () async {
-    SharedPreferences.setMockInitialValues({
-      'app_infinite_playback': false,
-    });
+    SharedPreferences.setMockInitialValues({'app_infinite_playback': false});
     final prefs = await SharedPreferences.getInstance();
     final db = LibraryDatabase(NativeDatabase.memory());
     addTearDown(db.close);
