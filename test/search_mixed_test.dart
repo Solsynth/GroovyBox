@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/router.dart';
@@ -77,14 +79,16 @@ class _Store extends LibrarySource implements ExtendableSource {
   Future<void> setFavourite(LibrarySong song, {required bool value}) async {}
 
   @override
-  Future<void> addToPlaylist(LibraryPlaylist playlist, LibrarySong song) async {}
+  Future<void> addToPlaylist(
+    LibraryPlaylist playlist,
+    LibrarySong song,
+  ) async {}
 
   @override
   Future<List<LibraryPlaylist>> editablePlaylists() async => const [];
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError();
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
 /// A playlist page with nothing in it: this suite is about search rows.
@@ -161,6 +165,35 @@ class _SecondStore extends _Store {
   }) async => const [];
 }
 
+/// A source whose only job is to answer a search, when the test says.
+class _AnsweringSource extends LibrarySource {
+  _AnsweringSource(this.id, this.answer);
+
+  @override
+  final String id;
+  final Future<List<LibrarySong>> Function() answer;
+
+  @override
+  SourceConfig get config => SourceConfig(
+    id: id,
+    kind: LibraryKind.subsonic,
+    baseUrl: 'https://$id.example.com',
+    displayName: id,
+  );
+
+  @override
+  Future<List<LibrarySong>> search(String query, {int limit = 40}) => answer();
+
+  @override
+  Uri streamUri(LibrarySong song) => Uri.parse('https://x/${song.id}');
+
+  @override
+  Uri? artworkUri(String? artId, {int size = 600}) => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 /// Pumps the page inside the real router, so a store row can be followed to the
 /// page it opens.
 Future<void> _pumpRouted(WidgetTester tester) async {
@@ -177,10 +210,10 @@ Future<void> _pumpRouted(WidgetTester tester) async {
         playbackProvider.overrideWith(_Idle.new),
         libraryDatabaseProvider.overrideWithValue(null),
         searchSongsProvider.overrideWith(
-          (ref, query) async => const <LibrarySong>[],
+          (ref, query) => Stream.value(const <LibrarySong>[]),
         ),
         searchGroupsProvider.overrideWith(
-          (ref, query) async => const LibraryGroups(),
+          (ref, query) => Stream.value(const LibraryGroups()),
         ),
         playlistSongsProvider.overrideWith2((_) => _NoPlaylistSongs()),
       ],
@@ -213,9 +246,9 @@ Future<void> _pump(
         librarySourcesProvider.overrideWithValue([_Store()]),
         playbackProvider.overrideWith(_Idle.new),
         libraryDatabaseProvider.overrideWithValue(null),
-        searchSongsProvider('sunset').overrideWith((ref) async => held),
+        searchSongsProvider('sunset').overrideWith((ref) => Stream.value(held)),
         searchGroupsProvider.overrideWith(
-          (ref, query) async => const LibraryGroups(),
+          (ref, query) => Stream.value(const LibraryGroups()),
         ),
       ],
       child: MaterialApp(
@@ -228,6 +261,68 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('the first library to answer draws before the slow one does', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final slow = Completer<List<LibrarySong>>();
+    const fastSong = LibrarySong(
+      sourceId: 'fast',
+      id: 'fast-hit',
+      title: 'Instant Sunrise',
+      artist: 'The Early Birds',
+      duration: Duration(seconds: 200),
+    );
+    const slowSong = LibrarySong(
+      sourceId: 'slow',
+      id: 'slow-hit',
+      title: 'Late Sunrise',
+      artist: 'The Night Owls',
+      duration: Duration(seconds: 220),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          librarySourcesProvider.overrideWithValue([
+            _AnsweringSource('fast', () async => const [fastSong]),
+            _AnsweringSource('slow', () => slow.future),
+          ]),
+          playbackProvider.overrideWith(_Idle.new),
+          libraryDatabaseProvider.overrideWithValue(null),
+        ],
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const SearchScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(SearchBar), 'sunrise');
+    await tester.pump(const Duration(milliseconds: 400));
+    // The debounce has fired and the fast source has answered; the slow one
+    // is still holding its future, so anything on screen now came from the
+    // first library alone.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('Instant Sunrise'), findsOneWidget);
+    expect(find.text('Late Sunrise'), findsNothing);
+
+    slow.complete(const [slowSong]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Instant Sunrise'), findsOneWidget);
+    expect(find.text('Late Sunrise'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the Library tab answers only what the libraries hold', (
     tester,
   ) async {
@@ -307,22 +402,27 @@ void main() {
           librarySourcesProvider.overrideWithValue([_Store()]),
           playbackProvider.overrideWith(_Idle.new),
           libraryDatabaseProvider.overrideWithValue(null),
-          searchSongsProvider(
-            'sunset',
-          ).overrideWith((ref) async => const [_held]),
+          searchSongsProvider('sunset')
+              .overrideWith((ref) => Stream.value(const [_held])),
           searchGroupsProvider.overrideWith(
-            (ref, query) async => LibraryGroups(
-              artists: const [
-                LibraryArtist(sourceId: 'a', id: 'ar1', name: 'The Paper Kites'),
-              ],
-              albums: const [
-                LibraryAlbum(
-                  sourceId: 'a',
-                  id: 'al1',
-                  name: 'On the Corner Where You Live',
-                  duration: Duration.zero,
-                ),
-              ],
+            (ref, query) => Stream.value(
+              LibraryGroups(
+                artists: const [
+                  LibraryArtist(
+                    sourceId: 'a',
+                    id: 'ar1',
+                    name: 'The Paper Kites',
+                  ),
+                ],
+                albums: const [
+                  LibraryAlbum(
+                    sourceId: 'a',
+                    id: 'al1',
+                    name: 'On the Corner Where You Live',
+                    duration: Duration.zero,
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -370,9 +470,11 @@ void main() {
           librarySourcesProvider.overrideWithValue([_Store(), _SecondStore()]),
           playbackProvider.overrideWith(_Idle.new),
           libraryDatabaseProvider.overrideWithValue(null),
-          searchSongsProvider.overrideWith((ref, query) async => const [_held]),
+          searchSongsProvider.overrideWith(
+            (ref, query) => Stream.value(const [_held]),
+          ),
           searchGroupsProvider.overrideWith(
-            (ref, query) async => const LibraryGroups(),
+            (ref, query) => Stream.value(const LibraryGroups()),
           ),
         ],
         child: MaterialApp(

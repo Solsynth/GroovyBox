@@ -1022,7 +1022,9 @@ String _$extendableSourcesHash() => r'8365582f858d6cd6c675e6b4904907643b1d404f';
 /// A store search, fanned out over every library that has a store.
 ///
 /// Empty query = no request: the field is the whole flow, so typing is what
-/// asks.
+/// asks. Results are emitted as each store answers, so a fast store is not
+/// held back by a slow one; the merged empty answer is emitted only once every
+/// store has had its say.
 
 @ProviderFor(catalogSearch)
 final catalogSearchProvider = CatalogSearchFamily._();
@@ -1030,20 +1032,24 @@ final catalogSearchProvider = CatalogSearchFamily._();
 /// A store search, fanned out over every library that has a store.
 ///
 /// Empty query = no request: the field is the whole flow, so typing is what
-/// asks.
+/// asks. Results are emitted as each store answers, so a fast store is not
+/// held back by a slow one; the merged empty answer is emitted only once every
+/// store has had its say.
 
 final class CatalogSearchProvider
     extends
         $FunctionalProvider<
           AsyncValue<CatalogSearch>,
           CatalogSearch,
-          FutureOr<CatalogSearch>
+          Stream<CatalogSearch>
         >
-    with $FutureModifier<CatalogSearch>, $FutureProvider<CatalogSearch> {
+    with $FutureModifier<CatalogSearch>, $StreamProvider<CatalogSearch> {
   /// A store search, fanned out over every library that has a store.
   ///
   /// Empty query = no request: the field is the whole flow, so typing is what
-  /// asks.
+  /// asks. Results are emitted as each store answers, so a fast store is not
+  /// held back by a slow one; the merged empty answer is emitted only once every
+  /// store has had its say.
   CatalogSearchProvider._({
     required CatalogSearchFamily super.from,
     required String super.argument,
@@ -1067,12 +1073,12 @@ final class CatalogSearchProvider
 
   @$internal
   @override
-  $FutureProviderElement<CatalogSearch> $createElement(
+  $StreamProviderElement<CatalogSearch> $createElement(
     $ProviderPointer pointer,
-  ) => $FutureProviderElement(pointer);
+  ) => $StreamProviderElement(pointer);
 
   @override
-  FutureOr<CatalogSearch> create(Ref ref) {
+  Stream<CatalogSearch> create(Ref ref) {
     final argument = this.argument as String;
     return catalogSearch(ref, argument);
   }
@@ -1088,15 +1094,17 @@ final class CatalogSearchProvider
   }
 }
 
-String _$catalogSearchHash() => r'252be45e1172f62133059eef71bf8386cba92f1e';
+String _$catalogSearchHash() => r'b020d40432e02813f6a5fcb153df4355c1c60656';
 
 /// A store search, fanned out over every library that has a store.
 ///
 /// Empty query = no request: the field is the whole flow, so typing is what
-/// asks.
+/// asks. Results are emitted as each store answers, so a fast store is not
+/// held back by a slow one; the merged empty answer is emitted only once every
+/// store has had its say.
 
 final class CatalogSearchFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<CatalogSearch>, String> {
+    with $FunctionalFamilyOverride<Stream<CatalogSearch>, String> {
   CatalogSearchFamily._()
     : super(
         retry: null,
@@ -1109,7 +1117,9 @@ final class CatalogSearchFamily extends $Family
   /// A store search, fanned out over every library that has a store.
   ///
   /// Empty query = no request: the field is the whole flow, so typing is what
-  /// asks.
+  /// asks. Results are emitted as each store answers, so a fast store is not
+  /// held back by a slow one; the merged empty answer is emitted only once every
+  /// store has had its say.
 
   CatalogSearchProvider call(String query) =>
       CatalogSearchProvider._(argument: query, from: this);
@@ -1745,6 +1755,16 @@ abstract class _$PlaylistSongs extends $AsyncNotifier<List<LibrarySong>> {
 /// source — so the artist page is addressed by [LibraryRef], and the same
 /// name on two servers stays two rows rather than collapsing into one the
 /// way a merged album list would want it to.
+///
+/// The portrait an artist listing carries is whatever the service filed
+/// *for the artist*, and servers commonly file none: Jellyfin only tags an
+/// artist with a primary image when somebody uploaded one, so a library whose
+/// portraits were never filled in lists hundreds of acts that draw a person
+/// icon forever. The recordings are filed under the act, though, and their
+/// covers are already on this device — so a row with no portrait borrows the
+/// newest cover its own tracks carry, by name. That is a picture of the music
+/// rather than of the person, and a tile with one is legible where a wall of
+/// identical placeholders is not.
 
 @ProviderFor(LibraryArtists)
 final libraryArtistsProvider = LibraryArtistsProvider._();
@@ -1755,6 +1775,16 @@ final libraryArtistsProvider = LibraryArtistsProvider._();
 /// source — so the artist page is addressed by [LibraryRef], and the same
 /// name on two servers stays two rows rather than collapsing into one the
 /// way a merged album list would want it to.
+///
+/// The portrait an artist listing carries is whatever the service filed
+/// *for the artist*, and servers commonly file none: Jellyfin only tags an
+/// artist with a primary image when somebody uploaded one, so a library whose
+/// portraits were never filled in lists hundreds of acts that draw a person
+/// icon forever. The recordings are filed under the act, though, and their
+/// covers are already on this device — so a row with no portrait borrows the
+/// newest cover its own tracks carry, by name. That is a picture of the music
+/// rather than of the person, and a tile with one is legible where a wall of
+/// identical placeholders is not.
 final class LibraryArtistsProvider
     extends $AsyncNotifierProvider<LibraryArtists, List<LibraryArtist>> {
   /// Every artist the connected libraries list, merged in source order.
@@ -1763,6 +1793,16 @@ final class LibraryArtistsProvider
   /// source — so the artist page is addressed by [LibraryRef], and the same
   /// name on two servers stays two rows rather than collapsing into one the
   /// way a merged album list would want it to.
+  ///
+  /// The portrait an artist listing carries is whatever the service filed
+  /// *for the artist*, and servers commonly file none: Jellyfin only tags an
+  /// artist with a primary image when somebody uploaded one, so a library whose
+  /// portraits were never filled in lists hundreds of acts that draw a person
+  /// icon forever. The recordings are filed under the act, though, and their
+  /// covers are already on this device — so a row with no portrait borrows the
+  /// newest cover its own tracks carry, by name. That is a picture of the music
+  /// rather than of the person, and a tile with one is legible where a wall of
+  /// identical placeholders is not.
   LibraryArtistsProvider._()
     : super(
         from: null,
@@ -1782,7 +1822,7 @@ final class LibraryArtistsProvider
   LibraryArtists create() => LibraryArtists();
 }
 
-String _$libraryArtistsHash() => r'39f86e1822f02952163650fca7149f249af0bb74';
+String _$libraryArtistsHash() => r'46766c7ceb324e74cf275e312053d4bd43679af2';
 
 /// Every artist the connected libraries list, merged in source order.
 ///
@@ -1790,6 +1830,16 @@ String _$libraryArtistsHash() => r'39f86e1822f02952163650fca7149f249af0bb74';
 /// source — so the artist page is addressed by [LibraryRef], and the same
 /// name on two servers stays two rows rather than collapsing into one the
 /// way a merged album list would want it to.
+///
+/// The portrait an artist listing carries is whatever the service filed
+/// *for the artist*, and servers commonly file none: Jellyfin only tags an
+/// artist with a primary image when somebody uploaded one, so a library whose
+/// portraits were never filled in lists hundreds of acts that draw a person
+/// icon forever. The recordings are filed under the act, though, and their
+/// covers are already on this device — so a row with no portrait borrows the
+/// newest cover its own tracks carry, by name. That is a picture of the music
+/// rather than of the person, and a tile with one is legible where a wall of
+/// identical placeholders is not.
 
 abstract class _$LibraryArtists extends $AsyncNotifier<List<LibraryArtist>> {
   FutureOr<List<LibraryArtist>> build();
@@ -1995,19 +2045,39 @@ final class DiscoveredAlbumFamily extends $Family
   String toString() => r'discoveredAlbumProvider';
 }
 
+/// The songs the libraries hold that match [query], emitted as each answers.
+///
+/// A stream rather than a future: a search page that waited for every library
+/// before drawing anything felt as slow as its slowest server. The aggregator
+/// appends each source's hits as they land, while an empty answer still waits
+/// for the last source so "nothing found" is never printed early.
+
 @ProviderFor(searchSongs)
 final searchSongsProvider = SearchSongsFamily._();
+
+/// The songs the libraries hold that match [query], emitted as each answers.
+///
+/// A stream rather than a future: a search page that waited for every library
+/// before drawing anything felt as slow as its slowest server. The aggregator
+/// appends each source's hits as they land, while an empty answer still waits
+/// for the last source so "nothing found" is never printed early.
 
 final class SearchSongsProvider
     extends
         $FunctionalProvider<
           AsyncValue<List<LibrarySong>>,
           List<LibrarySong>,
-          FutureOr<List<LibrarySong>>
+          Stream<List<LibrarySong>>
         >
     with
         $FutureModifier<List<LibrarySong>>,
-        $FutureProvider<List<LibrarySong>> {
+        $StreamProvider<List<LibrarySong>> {
+  /// The songs the libraries hold that match [query], emitted as each answers.
+  ///
+  /// A stream rather than a future: a search page that waited for every library
+  /// before drawing anything felt as slow as its slowest server. The aggregator
+  /// appends each source's hits as they land, while an empty answer still waits
+  /// for the last source so "nothing found" is never printed early.
   SearchSongsProvider._({
     required SearchSongsFamily super.from,
     required String super.argument,
@@ -2031,12 +2101,12 @@ final class SearchSongsProvider
 
   @$internal
   @override
-  $FutureProviderElement<List<LibrarySong>> $createElement(
+  $StreamProviderElement<List<LibrarySong>> $createElement(
     $ProviderPointer pointer,
-  ) => $FutureProviderElement(pointer);
+  ) => $StreamProviderElement(pointer);
 
   @override
-  FutureOr<List<LibrarySong>> create(Ref ref) {
+  Stream<List<LibrarySong>> create(Ref ref) {
     final argument = this.argument as String;
     return searchSongs(ref, argument);
   }
@@ -2052,10 +2122,17 @@ final class SearchSongsProvider
   }
 }
 
-String _$searchSongsHash() => r'411dfe1f6850fe1c019b0ac2c47d2dfc330b3ac3';
+String _$searchSongsHash() => r'7367384827f962ba944f07d6b9a5329e557aaeaa';
+
+/// The songs the libraries hold that match [query], emitted as each answers.
+///
+/// A stream rather than a future: a search page that waited for every library
+/// before drawing anything felt as slow as its slowest server. The aggregator
+/// appends each source's hits as they land, while an empty answer still waits
+/// for the last source so "nothing found" is never printed early.
 
 final class SearchSongsFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<List<LibrarySong>>, String> {
+    with $FunctionalFamilyOverride<Stream<List<LibrarySong>>, String> {
   SearchSongsFamily._()
     : super(
         retry: null,
@@ -2064,6 +2141,13 @@ final class SearchSongsFamily extends $Family
         $allTransitiveDependencies: null,
         isAutoDispose: true,
       );
+
+  /// The songs the libraries hold that match [query], emitted as each answers.
+  ///
+  /// A stream rather than a future: a search page that waited for every library
+  /// before drawing anything felt as slow as its slowest server. The aggregator
+  /// appends each source's hits as they land, while an empty answer still waits
+  /// for the last source so "nothing found" is never printed early.
 
   SearchSongsProvider call(String query) =>
       SearchSongsProvider._(argument: query, from: this);
@@ -2083,6 +2167,9 @@ final class SearchSongsFamily extends $Family
 /// without the capability, a server mid-restart) answers here with nothing
 /// rather than failing the page. The songs still carry the failure, and the
 /// search field still answered the question the reader asked.
+///
+/// Emitted progressively, like [searchSongs]: the first server with an act or
+/// a record to show is drawn without waiting for the others.
 
 @ProviderFor(searchGroups)
 final searchGroupsProvider = SearchGroupsFamily._();
@@ -2098,15 +2185,18 @@ final searchGroupsProvider = SearchGroupsFamily._();
 /// without the capability, a server mid-restart) answers here with nothing
 /// rather than failing the page. The songs still carry the failure, and the
 /// search field still answered the question the reader asked.
+///
+/// Emitted progressively, like [searchSongs]: the first server with an act or
+/// a record to show is drawn without waiting for the others.
 
 final class SearchGroupsProvider
     extends
         $FunctionalProvider<
           AsyncValue<LibraryGroups>,
           LibraryGroups,
-          FutureOr<LibraryGroups>
+          Stream<LibraryGroups>
         >
-    with $FutureModifier<LibraryGroups>, $FutureProvider<LibraryGroups> {
+    with $FutureModifier<LibraryGroups>, $StreamProvider<LibraryGroups> {
   /// The artists and albums the libraries hold that match [query].
   ///
   /// The search page's other two sections: one search field answers three
@@ -2118,6 +2208,9 @@ final class SearchGroupsProvider
   /// without the capability, a server mid-restart) answers here with nothing
   /// rather than failing the page. The songs still carry the failure, and the
   /// search field still answered the question the reader asked.
+  ///
+  /// Emitted progressively, like [searchSongs]: the first server with an act or
+  /// a record to show is drawn without waiting for the others.
   SearchGroupsProvider._({
     required SearchGroupsFamily super.from,
     required String super.argument,
@@ -2141,12 +2234,12 @@ final class SearchGroupsProvider
 
   @$internal
   @override
-  $FutureProviderElement<LibraryGroups> $createElement(
+  $StreamProviderElement<LibraryGroups> $createElement(
     $ProviderPointer pointer,
-  ) => $FutureProviderElement(pointer);
+  ) => $StreamProviderElement(pointer);
 
   @override
-  FutureOr<LibraryGroups> create(Ref ref) {
+  Stream<LibraryGroups> create(Ref ref) {
     final argument = this.argument as String;
     return searchGroups(ref, argument);
   }
@@ -2162,7 +2255,7 @@ final class SearchGroupsProvider
   }
 }
 
-String _$searchGroupsHash() => r'a2903d42c4c2f6c77b7f00461996c883ce159e20';
+String _$searchGroupsHash() => r'53cba86a8b1a65ac95888a0b4174748237638ca5';
 
 /// The artists and albums the libraries hold that match [query].
 ///
@@ -2175,9 +2268,12 @@ String _$searchGroupsHash() => r'a2903d42c4c2f6c77b7f00461996c883ce159e20';
 /// without the capability, a server mid-restart) answers here with nothing
 /// rather than failing the page. The songs still carry the failure, and the
 /// search field still answered the question the reader asked.
+///
+/// Emitted progressively, like [searchSongs]: the first server with an act or
+/// a record to show is drawn without waiting for the others.
 
 final class SearchGroupsFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<LibraryGroups>, String> {
+    with $FunctionalFamilyOverride<Stream<LibraryGroups>, String> {
   SearchGroupsFamily._()
     : super(
         retry: null,
@@ -2198,6 +2294,9 @@ final class SearchGroupsFamily extends $Family
   /// without the capability, a server mid-restart) answers here with nothing
   /// rather than failing the page. The songs still carry the failure, and the
   /// search field still answered the question the reader asked.
+  ///
+  /// Emitted progressively, like [searchSongs]: the first server with an act or
+  /// a record to show is drawn without waiting for the others.
 
   SearchGroupsProvider call(String query) =>
       SearchGroupsProvider._(argument: query, from: this);
@@ -2425,11 +2524,16 @@ String _$lrclibHash() => r'2be44ac976f498e84546d0f61047ca77fda7de3e';
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
 ///
-/// LRCLIB first: it is vetted, keyed by recording, and needs no account. A
-/// signed-in NetEase account follows, because its catalogue is far larger than
-/// that account's own library — this is what gives a local file or a Subsonic
-/// track words when only NetEase knows them. Adding a service here is what
-/// puts it in the chain; the resolver never names one.
+/// A signed-in NetEase account goes first: its catalogue carries the CJK
+/// releases — the ones with romanization beside the words and a translation
+/// layer already written — that LRCLIB's volunteer submissions often lack, and
+/// asking it first is what keeps a Japanese or Chinese track from landing on a
+/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
+/// cannot: an unsigned listener, a session that expired, a release the service
+/// has never carried. The fleet's listener contributions come last, and win
+/// only by being timed where the services above returned a plain block — they
+/// exist for the recordings no service carries at all. Adding a service here is
+/// what puts it in the chain; the resolver never names one.
 
 @ProviderFor(lyricsQuerySources)
 final lyricsQuerySourcesProvider = LyricsQuerySourcesProvider._();
@@ -2437,11 +2541,16 @@ final lyricsQuerySourcesProvider = LyricsQuerySourcesProvider._();
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
 ///
-/// LRCLIB first: it is vetted, keyed by recording, and needs no account. A
-/// signed-in NetEase account follows, because its catalogue is far larger than
-/// that account's own library — this is what gives a local file or a Subsonic
-/// track words when only NetEase knows them. Adding a service here is what
-/// puts it in the chain; the resolver never names one.
+/// A signed-in NetEase account goes first: its catalogue carries the CJK
+/// releases — the ones with romanization beside the words and a translation
+/// layer already written — that LRCLIB's volunteer submissions often lack, and
+/// asking it first is what keeps a Japanese or Chinese track from landing on a
+/// plain LRCLIB block. LRCLIB follows, and answers for everything the account
+/// cannot: an unsigned listener, a session that expired, a release the service
+/// has never carried. The fleet's listener contributions come last, and win
+/// only by being timed where the services above returned a plain block — they
+/// exist for the recordings no service carries at all. Adding a service here is
+/// what puts it in the chain; the resolver never names one.
 
 final class LyricsQuerySourcesProvider
     extends
@@ -2454,11 +2563,16 @@ final class LyricsQuerySourcesProvider
   /// Every service that can find a song's words by title and artist, in the
   /// order they are asked.
   ///
-  /// LRCLIB first: it is vetted, keyed by recording, and needs no account. A
-  /// signed-in NetEase account follows, because its catalogue is far larger than
-  /// that account's own library — this is what gives a local file or a Subsonic
-  /// track words when only NetEase knows them. Adding a service here is what
-  /// puts it in the chain; the resolver never names one.
+  /// A signed-in NetEase account goes first: its catalogue carries the CJK
+  /// releases — the ones with romanization beside the words and a translation
+  /// layer already written — that LRCLIB's volunteer submissions often lack, and
+  /// asking it first is what keeps a Japanese or Chinese track from landing on a
+  /// plain LRCLIB block. LRCLIB follows, and answers for everything the account
+  /// cannot: an unsigned listener, a session that expired, a release the service
+  /// has never carried. The fleet's listener contributions come last, and win
+  /// only by being timed where the services above returned a plain block — they
+  /// exist for the recordings no service carries at all. Adding a service here is
+  /// what puts it in the chain; the resolver never names one.
   LyricsQuerySourcesProvider._()
     : super(
         from: null,
@@ -2494,7 +2608,7 @@ final class LyricsQuerySourcesProvider
 }
 
 String _$lyricsQuerySourcesHash() =>
-    r'2b42428f2041def046f69edcd073dcfaea523328';
+    r'056b63362fa1a787a9219e3eb0498e5c4935c55b';
 
 /// Resolves lyrics: stored answer first, then the library, then the query
 /// sources.

@@ -296,6 +296,14 @@ void main() {
         ),
       ];
     final container = await _container([catalogue], database: db);
+    // The provider is auto-disposed: a bare read would let it go before its
+    // stream had a chance to answer, so keep a listener on it for the read.
+    final watching = container.listen(
+      searchSongsProvider('Someone'),
+      (_, _) {},
+      fireImmediately: true,
+    );
+    addTearDown(watching.close);
 
     await container.read(searchSongsProvider('Someone').future);
     // Adoption is fire-and-forget; a turn of the event loop lets it land, so

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
@@ -80,6 +82,26 @@ class LibraryAggregator {
     return merged;
   }
 
+  /// Each source's answer as it lands, tagged with the source's index.
+  ///
+  /// [Stream.fromFutures] emits in completion order rather than list order,
+  /// which is exactly what a search wants: the page can draw the server that
+  /// answered while the one that is still thinking keeps its spinner. Failures
+  /// ride as values rather than stream errors so one dead source does not cut
+  /// the answers that follow it.
+  Stream<({int index, Object? result})> _settled<T>(
+    List<LibrarySource> targets,
+    Future<T> Function(LibrarySource source) task,
+  ) {
+    if (targets.isEmpty) return const Stream.empty();
+    return Stream.fromFutures([
+      for (var index = 0; index < targets.length; index++)
+        task(targets[index])
+            .then<Object?>((items) => items, onError: (Object error) => error)
+            .then((result) => (index: index, result: result)),
+    ]);
+  }
+
   Future<List<LibraryAlbum>> recentlyAdded({int limit = 50}) =>
       _fanOut((source) => source.recentlyAdded(limit: limit), adopt: true);
 
@@ -110,6 +132,49 @@ class LibraryAggregator {
   Future<List<LibrarySong>> search(String query, {int limit = 40}) async {
     final songs = await _fanOut((source) => source.search(query, limit: limit));
     return _deduplicateSongs(songs);
+  }
+
+  /// [search], emitted as each source answers.
+  ///
+  /// The first source with a hit is enough to draw the first rows; waiting for
+  /// every library before showing any of them made a search feel as slow as
+  /// its slowest server. Rows are appended in completion order and deduped as
+  /// they arrive, so a row already on screen never moves. An empty answer is
+  /// held back until every source has answered: "nothing found" while a
+  /// server is still thinking would be a lie.
+  Stream<List<LibrarySong>> searchProgressively(
+    String query, {
+    int limit = 40,
+  }) async* {
+    final merged = <LibrarySong>[];
+    final seen = <String>{};
+    final failed = <String>{};
+    Object? firstFailure;
+    await for (final done in _settled(
+      sources,
+      (source) => source.search(query, limit: limit),
+    )) {
+      final result = done.result;
+      if (result is List<LibrarySong>) {
+        for (final song in result) {
+          final key = song.mbid ?? TrackIdentity.of(song).fingerprint;
+          if (seen.add(key)) merged.add(song);
+        }
+        if (merged.isNotEmpty) yield List<LibrarySong>.unmodifiable(merged);
+      } else if (result != null) {
+        final sourceId = sources[done.index].id;
+        failed.add(sourceId);
+        firstFailure ??= result;
+        onFailure?.call(sourceId, result);
+      }
+    }
+    for (final source in sources) {
+      if (!failed.contains(source.id)) onSuccess?.call(source.id);
+    }
+    if (failed.length == sources.length && firstFailure != null) {
+      throw firstFailure;
+    }
+    if (merged.isEmpty) yield const <LibrarySong>[];
   }
 
   /// The artists and albums the libraries **hold** that match [query].
@@ -146,6 +211,58 @@ class LibraryAggregator {
       }
     }
     return LibraryGroups(artists: artists, albums: albums);
+  }
+
+  /// [searchGroups], emitted as each source answers.
+  ///
+  /// The same progressive rule as [searchProgressively]: an act or a record
+  /// from the first server that names one is drawn immediately, and an empty
+  /// answer waits for the last source. A source that cannot answer contributes
+  /// nothing, exactly as in the awaiting version.
+  Stream<LibraryGroups> searchGroupsProgressively(
+    String query, {
+    int limit = 20,
+  }) async* {
+    final seenArtists = <String>{};
+    final seenAlbums = <String>{};
+    final artists = <LibraryArtist>[];
+    final albums = <LibraryAlbum>[];
+    var emitted = false;
+    await for (final done in _settled(
+      sources,
+      (source) =>
+          source.searchGroups(query, limit: limit).catchError((Object error) {
+            debugPrint('[Library] groups on ${source.id}: $error');
+            return const LibraryGroups();
+          }),
+    )) {
+      final group = done.result;
+      if (group is! LibraryGroups) continue;
+      var added = false;
+      for (final artist in group.artists) {
+        if (seenArtists.add(artist.name.trim().toLowerCase())) {
+          artists.add(artist);
+          added = true;
+        }
+      }
+      for (final album in group.albums) {
+        final key =
+            '${album.name.trim().toLowerCase()}\u0000'
+            '${(album.artist ?? '').trim().toLowerCase()}';
+        if (seenAlbums.add(key)) {
+          albums.add(album);
+          added = true;
+        }
+      }
+      if (added) {
+        emitted = true;
+        yield LibraryGroups(
+          artists: List<LibraryArtist>.unmodifiable(artists),
+          albums: List<LibraryAlbum>.unmodifiable(albums),
+        );
+      }
+    }
+    if (!emitted) yield const LibraryGroups();
   }
 
   /// The same question asked of everything each library can *reach*.

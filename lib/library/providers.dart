@@ -461,26 +461,34 @@ List<ExtendableSource> extendableSources(Ref ref) => [
 /// A store search, fanned out over every library that has a store.
 ///
 /// Empty query = no request: the field is the whole flow, so typing is what
-/// asks.
+/// asks. Results are emitted as each store answers, so a fast store is not
+/// held back by a slow one; the merged empty answer is emitted only once every
+/// store has had its say.
 @riverpod
-Future<CatalogSearch> catalogSearch(Ref ref, String query) async {
+Stream<CatalogSearch> catalogSearch(Ref ref, String query) async* {
   final term = query.trim();
-  if (term.isEmpty) return const CatalogSearch();
+  if (term.isEmpty) {
+    yield const CatalogSearch();
+    return;
+  }
   final sources = ref.watch(extendableSourcesProvider);
-  if (sources.isEmpty) return const CatalogSearch();
+  if (sources.isEmpty) {
+    yield const CatalogSearch();
+    return;
+  }
 
-  final results = await Future.wait([
+  var merged = const CatalogSearch();
+  await for (final result in Stream.fromFutures([
     for (final source in sources)
       source.searchCatalog(term).catchError((Object error) {
         debugPrint('[Library] catalog search on ${source.displayName}: $error');
         return const CatalogSearch();
       }),
-  ]);
-  var merged = const CatalogSearch();
-  for (final result in results) {
+  ])) {
     merged = merged.merge(result);
+    if (!merged.isEmpty) yield merged;
   }
-  return merged;
+  if (merged.isEmpty) yield const CatalogSearch();
 }
 
 /// Adds catalog items to the account that owns the store they came from.
@@ -821,12 +829,20 @@ Future<LibraryAlbum?> discoveredAlbum(
   return null;
 }
 
+/// The songs the libraries hold that match [query], emitted as each answers.
+///
+/// A stream rather than a future: a search page that waited for every library
+/// before drawing anything felt as slow as its slowest server. The aggregator
+/// appends each source's hits as they land, while an empty answer still waits
+/// for the last source so "nothing found" is never printed early.
 @riverpod
-Future<List<LibrarySong>> searchSongs(Ref ref, String query) async {
+Stream<List<LibrarySong>> searchSongs(Ref ref, String query) {
   final trimmed = query.trim();
-  if (trimmed.isEmpty) return const [];
-  if (ref.watch(librarySourcesWithLocalProvider).isEmpty) return const [];
-  return ref.watch(libraryAggregatorProvider).search(trimmed);
+  if (trimmed.isEmpty) return Stream.value(const []);
+  if (ref.watch(librarySourcesWithLocalProvider).isEmpty) {
+    return Stream.value(const []);
+  }
+  return ref.watch(libraryAggregatorProvider).searchProgressively(trimmed);
 }
 
 /// The artists and albums the libraries hold that match [query].
@@ -840,19 +856,19 @@ Future<List<LibrarySong>> searchSongs(Ref ref, String query) async {
 /// without the capability, a server mid-restart) answers here with nothing
 /// rather than failing the page. The songs still carry the failure, and the
 /// search field still answered the question the reader asked.
+///
+/// Emitted progressively, like [searchSongs]: the first server with an act or
+/// a record to show is drawn without waiting for the others.
 @riverpod
-Future<LibraryGroups> searchGroups(Ref ref, String query) async {
+Stream<LibraryGroups> searchGroups(Ref ref, String query) {
   final trimmed = query.trim();
-  if (trimmed.isEmpty) return const LibraryGroups();
+  if (trimmed.isEmpty) return Stream.value(const LibraryGroups());
   if (ref.watch(librarySourcesWithLocalProvider).isEmpty) {
-    return const LibraryGroups();
+    return Stream.value(const LibraryGroups());
   }
-  try {
-    return await ref.watch(libraryAggregatorProvider).searchGroups(trimmed);
-  } catch (error) {
-    debugPrint('[Library] group search for "$trimmed": $error');
-    return const LibraryGroups();
-  }
+  return ref
+      .watch(libraryAggregatorProvider)
+      .searchGroupsProgressively(trimmed);
 }
 
 /// The local library, opened in `main` and injected into the container.

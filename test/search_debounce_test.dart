@@ -55,10 +55,10 @@ Future<void> _pump(WidgetTester tester) async {
         sharedPreferencesProvider.overrideWithValue(prefs),
         playbackProvider.overrideWith(_Idle.new),
         librarySourcesProvider.overrideWithValue([_Server()]),
-        searchSongsProvider.overrideWith((ref, query) async {
-          if (query.trim().isEmpty) return const <LibrarySong>[];
+        searchSongsProvider.overrideWith((ref, query) {
+          if (query.trim().isEmpty) return Stream.value(const <LibrarySong>[]);
           _asked.add(query);
-          return const <LibrarySong>[];
+          return Stream.value(const <LibrarySong>[]);
         }),
       ],
       child: MaterialApp(
@@ -89,11 +89,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
 
-    expect(
-      _asked,
-      ['sunset over'],
-      reason: 'one request for the word, not one per keystroke',
-    );
+    expect(_asked, [
+      'sunset over',
+    ], reason: 'one request for the word, not one per keystroke');
   });
 
   testWidgets('clearing the field drops the results at once', (tester) async {
@@ -102,17 +100,11 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(
-      find.text('You don’t have a match for “sunset”.'),
-      findsOneWidget,
-    );
+    expect(find.text('You don’t have a match for “sunset”.'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Clear'));
     await tester.pump();
 
-    expect(
-      find.text('You don’t have a match for “sunset”.'),
-      findsNothing,
-    );
+    expect(find.text('You don’t have a match for “sunset”.'), findsNothing);
   });
 }
