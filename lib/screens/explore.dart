@@ -231,29 +231,32 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         return const [SliverToBoxAdapter(child: FriendsListeningRows())];
       case DashboardSections.recentlyAdded:
         return recentAlbums.when(
-          data: (list) => list.isEmpty
-              ? const [SliverToBoxAdapter(child: SizedBox.shrink())]
-              : [
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: SolSpace.xl,
-                    ),
-                    sliver: SliverGrid.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 200,
-                            mainAxisSpacing: SolSpace.md,
-                            crossAxisSpacing: SolSpace.md,
-                            childAspectRatio: 0.72,
-                          ),
-                      itemCount: list.length,
-                      itemBuilder: (context, index) => AlbumCard(
-                        album: list[index],
-                        onTap: () => _openAlbum(context, list[index]),
+          data: (list) {
+            warmAlbumCovers(ref, list);
+            return list.isEmpty
+                ? const [SliverToBoxAdapter(child: SizedBox.shrink())]
+                : [
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SolSpace.xl,
+                      ),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 200,
+                              mainAxisSpacing: SolSpace.md,
+                              crossAxisSpacing: SolSpace.md,
+                              childAspectRatio: 0.72,
+                            ),
+                        itemCount: list.length,
+                        itemBuilder: (context, index) => AlbumCard(
+                          album: list[index],
+                          onTap: () => _openAlbum(context, list[index]),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ];
+          },
           loading: () => const [DashboardLoadingSliver()],
           error: (error, _) => [
             DashboardErrorSliver(

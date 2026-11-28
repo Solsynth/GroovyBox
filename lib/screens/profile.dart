@@ -10,6 +10,7 @@ import 'package:groovy_box/solarpass/login_dialog.dart';
 import 'package:groovy_box/solarpass/models.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -364,33 +365,29 @@ class _Avatar extends StatelessWidget {
         height: 64,
         color: scheme.primaryContainer,
         child: avatarUrl != null && avatarUrl!.isNotEmpty
-            ? Image.network(
-                avatarUrl!,
+            ? CachedNetworkImage(
+                url: avatarUrl,
+                size: 64,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 24,
-                    ),
-                  ),
-                ),
+                placeholder: _initial(scheme, initial, 24),
+                errorBuilder: (_, _, _) => _initial(scheme, initial, 24),
               )
-            : Center(
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 24,
-                  ),
-                ),
-              ),
+            : _initial(scheme, initial, 24),
       ),
     );
   }
+
+  /// The letter that stands in for a missing or slow avatar.
+  Widget _initial(ColorScheme scheme, String initial, double size) => Center(
+    child: Text(
+      initial,
+      style: TextStyle(
+        color: scheme.onPrimaryContainer,
+        fontWeight: FontWeight.bold,
+        fontSize: size,
+      ),
+    ),
+  );
 }
 
 /// The taste summary: headline numbers, then top tracks and top creators as
@@ -663,17 +660,12 @@ class _RankArtwork extends StatelessWidget {
               // The placeholder sits under the image, so a cover that is still
               // loading (or that fails) reads as a note, not a hole; the
               // errorBuilder keeps the framework's error glyph out of the list.
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  fallback,
-                  Image.network(
-                    cover,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
-                ],
+              child: CachedNetworkImage(
+                url: cover,
+                size: _size,
+                fit: BoxFit.cover,
+                placeholder: fallback,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),
     );

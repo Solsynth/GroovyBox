@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/artwork_cache.dart';
+import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/widgets/artwork_pixels.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -59,7 +65,7 @@ class LibraryArtwork extends ConsumerWidget {
       return _Art(
         sourceId: sourceId,
         artId: artId,
-        pixels: _clampPixels(pixelSize ?? (longest! * dpr).round()),
+        pixels: pixelSize ?? pixelsFor(longest!, dpr),
         width: size ?? width,
         height: size ?? height,
         radius: radius,
@@ -106,6 +112,53 @@ class LibraryArtwork extends ConsumerWidget {
   /// Covers are stored in the low hundreds of pixels; past roughly a retina
   /// player cover there is nothing left to fetch.
   static int _clampPixels(int pixels) => pixels.clamp(64, 1600);
+
+  /// The pixels an explicitly sized cover asks for, as this widget computes
+  /// them. A prefetcher uses this so warming fills the same cache entry the
+  /// tile will later read instead of minting a second size.
+  static int pixelsFor(double logicalSize, double devicePixelRatio) =>
+      _clampPixels((logicalSize * devicePixelRatio).round());
+}
+
+/// Covers this process has already started warming.
+final Set<String> _warmedArtwork = {};
+
+/// Starts fetching covers a list is about to show, before its tiles are built.
+///
+/// The page knows the albums and playlists it is about to scroll through; the
+/// grid only builds the ones on screen. Warming the same handles at the same
+/// [size] the tiles will ask for means an unhurried scroll finds files on disk
+/// rather than a shelf of placeholders. [limit] bounds one list's speculative
+/// traffic; failures are left to the tile that needs the picture.
+void warmArtwork(
+  WidgetRef ref,
+  Iterable<({String? sourceId, String? artId})> handles, {
+  required int size,
+  int limit = 48,
+}) {
+  final cache = ref.read(artworkCacheProvider);
+  if (cache == null) return;
+  final sources = ref.read(librarySourceByIdProvider);
+
+  final jobs = <Future<File?> Function()>[];
+  for (final handle in handles) {
+    if (jobs.length >= limit) break;
+    final sourceId = handle.sourceId;
+    final artId = handle.artId;
+    if (sourceId == null || sourceId.isEmpty) continue;
+    if (artId == null || artId.isEmpty) continue;
+    final source = sources[sourceId];
+    if (source == null) continue;
+    final uri = source.artworkUri(artId, size: size);
+    // A local file is already on the device; only a networked cover needs a
+    // cache entry.
+    if (uri == null || uri.isScheme('file')) continue;
+    final key =
+        '${ArtworkCache.generation}\u0000$sourceId\u0000$artId\u0000$size';
+    if (!_warmedArtwork.add(key)) continue;
+    jobs.add(() => cache.resolve(sourceId, artId, size: size, uri: () => uri));
+  }
+  if (jobs.isNotEmpty) unawaited(cache.warmJobs(jobs));
 }
 
 class _Art extends ConsumerWidget {
@@ -163,10 +216,13 @@ class _Art extends ConsumerWidget {
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
-      ArtworkRemote(:final uri) => Image.network(
-        uri.toString(),
+      // A download that failed still has a URL, and that URL is now painted
+      // through the same disk cache as every other remote picture rather than
+      // a bare Image.network.
+      ArtworkRemote(:final uri) => CachedNetworkImage(
+        url: uri.toString(),
         fit: BoxFit.cover,
-        gaplessPlayback: true,
+        pixelSize: pixels,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
       null => null,

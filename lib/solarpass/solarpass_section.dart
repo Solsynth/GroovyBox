@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import '../widgets/cached_image.dart';
 import '../widgets/common.dart';
 import 'login_dialog.dart';
 import 'models.dart';
@@ -270,33 +271,28 @@ class _UserAvatar extends StatelessWidget {
         height: 44,
         color: scheme.primaryContainer,
         child: avatarUrl != null && avatarUrl!.isNotEmpty
-            ? Image.network(
-                avatarUrl!,
+            ? CachedNetworkImage(
+                url: avatarUrl,
+                size: 44,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Center(
-                  child: Text(
-                    initial,
-                    style: TextStyle(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
+                placeholder: _initial(scheme, initial),
+                errorBuilder: (_, _, _) => _initial(scheme, initial),
               )
-            : Center(
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
+            : _initial(scheme, initial),
       ),
     );
   }
+
+  Widget _initial(ColorScheme scheme, String initial) => Center(
+    child: Text(
+      initial,
+      style: TextStyle(
+        color: scheme.onPrimaryContainer,
+        fontWeight: FontWeight.bold,
+        fontSize: 18,
+      ),
+    ),
+  );
 }
 
 class _SolarpassConfigSheet extends ConsumerStatefulWidget {

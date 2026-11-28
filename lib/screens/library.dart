@@ -10,6 +10,7 @@ import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_card.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
@@ -91,32 +92,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 id: _albums,
                 title: 'exploreRecentlyAdded'.tr(),
                 builder: () => albums.when(
-                  data: (list) => list.isEmpty
-                      ? const [_EmptyAlbums()]
-                      : [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(
-                              SolSpace.xl,
-                              0,
-                              SolSpace.xl,
-                              0,
-                            ),
-                            sliver: SliverGrid.builder(
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 200,
-                                    mainAxisSpacing: SolSpace.md,
-                                    crossAxisSpacing: SolSpace.md,
-                                    childAspectRatio: 0.72,
-                                  ),
-                              itemCount: list.length,
-                              itemBuilder: (context, index) => AlbumCard(
-                                album: list[index],
-                                onTap: () => _openAlbum(context, list[index]),
+                  data: (list) {
+                    warmAlbumCovers(ref, list);
+                    return list.isEmpty
+                        ? const [_EmptyAlbums()]
+                        : [
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(
+                                SolSpace.xl,
+                                0,
+                                SolSpace.xl,
+                                0,
+                              ),
+                              sliver: SliverGrid.builder(
+                                gridDelegate:
+                                    const SliverGridDelegateWithMaxCrossAxisExtent(
+                                      maxCrossAxisExtent: 200,
+                                      mainAxisSpacing: SolSpace.md,
+                                      crossAxisSpacing: SolSpace.md,
+                                      childAspectRatio: 0.72,
+                                    ),
+                                itemCount: list.length,
+                                itemBuilder: (context, index) => AlbumCard(
+                                  album: list[index],
+                                  onTap: () => _openAlbum(context, list[index]),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ];
+                  },
                   loading: () => const [_LoadingSliver()],
                   error: (error, _) => [
                     _ErrorSliver(
@@ -443,12 +447,15 @@ class PlaylistCard extends StatelessWidget {
                         radius: SolRadius.md,
                         fallbackIcon: entry.icon,
                       ),
-                      _ when art != null && art.isNotEmpty => Image.network(
-                        art,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            _coverFallback(colorScheme, entry.icon),
-                      ),
+                      _ when art != null && art.isNotEmpty =>
+                        CachedNetworkImage(
+                          url: art,
+                          size: 52,
+                          fit: BoxFit.cover,
+                          placeholder: _coverFallback(colorScheme, entry.icon),
+                          errorBuilder: (_, _, _) =>
+                              _coverFallback(colorScheme, entry.icon),
+                        ),
                       _ => _coverFallback(colorScheme, entry.icon),
                     },
                   ),
@@ -549,6 +556,20 @@ class _PlaylistRows extends ConsumerWidget {
                 .firstOrNull,
           ),
     ];
+
+    // A playlist's cover is known before its row is built: warm both kinds —
+    // a library handle and a cloud list's own URL — so the list scrolls
+    // through covers instead of settling into them.
+    warmArtwork(
+      ref,
+      entries.map((entry) => (sourceId: entry.artSourceId, artId: entry.artId)),
+      size: LibraryArtwork.pixelsFor(
+        52,
+        MediaQuery.devicePixelRatioOf(context),
+      ),
+      limit: 32,
+    );
+    warmCachedImages(ref, entries.map((entry) => entry.artworkUrl), limit: 32);
 
     // Every list is still loading: a spinner says more than an empty page
     final loading =

@@ -27,6 +27,14 @@ class AlbumCard extends StatefulWidget {
   final LibraryAlbum album;
   final VoidCallback onTap;
 
+  /// Pixels every album tile asks for.
+  ///
+  /// The grid caps a tile at 200 logical pixels, so 640 stays sharp through a
+  /// 3x screen — and, because every album grid asks for the same size,
+  /// [warmAlbumCovers] can warm exactly the entry the tile will read instead
+  /// of guessing from each window's layout.
+  static const int coverPixels = 640;
+
   const AlbumCard({super.key, required this.album, required this.onTap});
 
   @override
@@ -75,6 +83,7 @@ class _AlbumCardState extends State<AlbumCard> {
                       child: LibraryArtwork(
                         sourceId: widget.album.sourceId,
                         artId: widget.album.artId,
+                        pixelSize: AlbumCard.coverPixels,
                         radius: SolRadius.md,
                         fallbackIcon: Symbols.album,
                       ),
@@ -105,6 +114,19 @@ class _AlbumCardState extends State<AlbumCard> {
       ),
     );
   }
+}
+
+/// Starts fetching the covers of an album grid before its tiles are built.
+///
+/// The grid is lazy, so only the visible rows would otherwise ask the cache.
+/// The page already holds the whole list, and warming it at [AlbumCard]'s own
+/// pixel size means a scroll finds files rather than placeholders.
+void warmAlbumCovers(WidgetRef ref, Iterable<LibraryAlbum> albums) {
+  warmArtwork(
+    ref,
+    albums.map((album) => (sourceId: album.sourceId, artId: album.artId)),
+    size: AlbumCard.coverPixels,
+  );
 }
 
 /// One album's track list, with a play-all header.

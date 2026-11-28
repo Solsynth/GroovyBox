@@ -11,6 +11,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
@@ -163,6 +164,7 @@ class _BodyState extends ConsumerState<_Body> {
             if (mounted) setState(() => _topTracks = songs.take(5).toList());
           });
     }
+    warmAlbumCovers(ref, albums);
 
     return Scaffold(
       body: ContentFrame(
@@ -402,8 +404,9 @@ class _FleetSection extends ConsumerWidget {
                       ? null
                       : ClipRRect(
                           borderRadius: BorderRadius.circular(SolRadius.sm),
-                          child: Image.network(
-                            item.artworkUrl!,
+                          child: CachedNetworkImage(
+                            url: item.artworkUrl,
+                            size: 44,
                             width: 44,
                             height: 44,
                             fit: BoxFit.cover,
@@ -596,8 +599,8 @@ class _DiscographyTileState extends ConsumerState<_DiscographyTile> {
                           ),
                         )
                       else
-                        Image.network(
-                          art,
+                        CachedNetworkImage(
+                          url: art,
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => ColoredBox(
                             color: theme.colorScheme.surfaceContainerHigh,

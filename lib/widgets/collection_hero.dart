@@ -1,6 +1,7 @@
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -172,9 +173,11 @@ class _Sleeve extends StatelessWidget {
               borderRadius: BorderRadius.circular(SolRadius.lg),
               child: SizedBox.square(
                 dimension: size,
-                child: Image.network(
-                  url,
+                child: CachedNetworkImage(
+                  url: url,
+                  size: size,
                   fit: BoxFit.cover,
+                  placeholder: _fallback(context),
                   errorBuilder: (_, _, _) => _fallback(context),
                 ),
               ),

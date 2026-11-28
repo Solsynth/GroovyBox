@@ -11,6 +11,7 @@ import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/store.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -462,7 +463,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                 final String code when code.startsWith('data:') => Image.memory(
                   base64Decode(code.split(',').last),
                 ),
-                final String code => Image.network(code),
+                final String code => CachedNetworkImage(
+                  url: code,
+                  size: 200,
+                  fit: BoxFit.contain,
+                ),
                 _ => const Center(child: CircularProgressIndicator()),
               },
             ),

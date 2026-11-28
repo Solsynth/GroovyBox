@@ -12,6 +12,7 @@ import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
@@ -71,8 +72,7 @@ class _SolinkFavouritesScreenState
   ) => [
     for (var i = 0; i < list.length; i++)
       if (!list[i].kind.isCollection)
-        if (list[i].catalogId case final id?
-            when _selection.contains(id))
+        if (list[i].catalogId case final id? when _selection.contains(id))
           if (i < resolved.length) ?resolved[i],
   ];
 
@@ -92,10 +92,7 @@ class _SolinkFavouritesScreenState
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            'playlistSelectionAdded'.plural(
-              result.added,
-              args: [result.name],
-            ),
+            'playlistSelectionAdded'.plural(result.added, args: [result.name]),
           ),
         ),
       );
@@ -334,7 +331,8 @@ class _SolinkFavouritesScreenState
                       message: describeServerError(error),
                       iconColor: Theme.of(context).colorScheme.error,
                       action: FilledButton(
-                        onPressed: () => ref.invalidate(pulsarFavouritesProvider),
+                        onPressed: () =>
+                            ref.invalidate(pulsarFavouritesProvider),
                         child: Text('commonTryAgain'.tr()),
                       ),
                     ),
@@ -469,9 +467,17 @@ class _CloudFavouriteCover extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
               )
-            : Image.network(
-                art,
+            : CachedNetworkImage(
+                url: art,
+                size: 48,
                 fit: BoxFit.cover,
+                placeholder: ColoredBox(
+                  color: scheme.surfaceContainerHigh,
+                  child: Icon(
+                    Symbols.favorite_rounded,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
                 errorBuilder: (_, _, _) => ColoredBox(
                   color: scheme.surfaceContainerHigh,
                   child: Icon(
@@ -609,13 +615,13 @@ class _FavouriteCollectionRow extends ConsumerWidget {
                 albumName: favourite.name,
               ),
             ),
-            FavouriteKind.playlist || FavouriteKind.track when isSolink =>
-              context.router.push(
-                PulsarPlaylistDetailRoute(
-                  playlistId: favourite.id,
-                  playlistName: favourite.name,
-                ),
+            FavouriteKind.playlist ||
+            FavouriteKind.track when isSolink => context.router.push(
+              PulsarPlaylistDetailRoute(
+                playlistId: favourite.id,
+                playlistName: favourite.name,
               ),
+            ),
             _ => context.router.push(
               PlaylistDetailRoute(
                 sourceId: favourite.sourceId,
@@ -644,9 +650,14 @@ class _FavouriteCollectionRow extends ConsumerWidget {
                         fallbackIcon: _icon,
                       ),
                       _ when outfit != null && outfit.isNotEmpty =>
-                        Image.network(
-                          outfit,
+                        CachedNetworkImage(
+                          url: outfit,
+                          size: 48,
                           fit: BoxFit.cover,
+                          placeholder: ColoredBox(
+                            color: scheme.surfaceContainerHigh,
+                            child: Icon(_icon, color: scheme.onSurfaceVariant),
+                          ),
                           errorBuilder: (_, _, _) => ColoredBox(
                             color: scheme.surfaceContainerHigh,
                             child: Icon(_icon, color: scheme.onSurfaceVariant),
@@ -673,10 +684,7 @@ class _FavouriteCollectionRow extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        [
-                          _kindLabel,
-                          ?favourite.subtitle,
-                        ].join('  ·  '),
+                        [_kindLabel, ?favourite.subtitle].join('  ·  '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -706,9 +714,10 @@ class _FavouriteCollectionRow extends ConsumerWidget {
 
   String get _kindLabel => switch (favourite.kind) {
     FavouriteKind.album => 'albumsEyebrow'.tr(),
-    FavouriteKind.playlist => favourite.sourceId == kSolinkSourceId
-        ? 'pulsarPlaylistKind'.tr()
-        : 'playlistsKind'.tr(),
+    FavouriteKind.playlist =>
+      favourite.sourceId == kSolinkSourceId
+          ? 'pulsarPlaylistKind'.tr()
+          : 'playlistsKind'.tr(),
     FavouriteKind.track => 'libraryCloudFavouriteTrack'.tr(),
   };
 }

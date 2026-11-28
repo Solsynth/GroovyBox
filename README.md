@@ -191,6 +191,17 @@ than block you behind a form.
   first. Random draws, login polls and minted playback URLs use
   `CachePolicy.none` and are never stored. Entries older than two weeks are
   pruned at startup; Settings shows the count and size and can clear them.
+- **Images** — covers and the remote pictures that only have a URL (avatars,
+  cloud-playlist art, friends' art) share one disk cache
+  (`lib/library/artwork_cache.dart`): covers keyed by their library art handle,
+  URL images by the URL itself. `lib/widgets/cached_image.dart` is the one
+  widget every URL image goes through, and it paints the previous frame while
+  the next one loads. Lists warm the covers they are about to show
+  (`warmArtwork` for handles, `warmCachedImages` for URLs) three requests at a
+  time, so scrolling finds files rather than placeholders; album grids ask for
+  one shared pixel size, which makes the warm entry exactly the one the tile
+  reads. `lib/core/image_cache.dart` raises the engine's decoded-image budget
+  so scrolling back is a blit, not a decode.
 - **Downloads** — `lib/library/downloads.dart` copies a library's stream into
   the app's own storage (`downloads/` under the support directory) and records
   the link it came from in `downloads`, with the cover written beside it. It is

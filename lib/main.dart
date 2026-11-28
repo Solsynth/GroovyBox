@@ -16,6 +16,7 @@ import 'package:groovy_box/desktop/mini_player/mini_playback.dart';
 import 'package:groovy_box/desktop/mini_player/mini_player_app.dart';
 import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/image_cache.dart';
 import 'package:groovy_box/core/update_preferences.dart';
 import 'package:groovy_box/core/router.dart';
 import 'package:groovy_box/data/local/library_database.dart';
@@ -51,6 +52,10 @@ const kMinimumWindowSize = Size(380, 620);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Before either engine paints: a cover-heavy first screen should not spend
+  // the session evicting the images it just decoded.
+  configureImageCache();
 
   // The mini player runs a second Flutter engine in its own window. This
   // engine boots through the same `main`, so detect it before any heavy init:

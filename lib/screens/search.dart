@@ -108,7 +108,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   controller: _controller,
                   hintText: 'searchPlaceholder'.tr(),
                   leading: const Icon(Symbols.search_rounded),
-                  constraints: const BoxConstraints(minHeight: 52, maxHeight: 52),
+                  constraints: const BoxConstraints(
+                    minHeight: 52,
+                    maxHeight: 52,
+                  ),
                   trailing: [
                     if (_draft.isNotEmpty)
                       IconButton(
@@ -269,6 +272,9 @@ class _LibraryResultsState extends ConsumerState<_LibraryResults> {
     final artists = groups.value?.artists ?? const <LibraryArtist>[];
     final albums = groups.value?.albums ?? const <LibraryAlbum>[];
     final tracks = songs.value ?? const <LibrarySong>[];
+    // The hits are known before the grids are built: warm their covers, so a
+    // query's results settle in rather than pop in one tile at a time.
+    warmAlbumCovers(ref, albums);
     // "Nothing here" is only honest once both questions have answered: the
     // group search can land a frame after the songs, and a note drawn on the
     // songs' empty answer would then sit above the artists it denied.
@@ -316,9 +322,12 @@ class _LibraryResultsState extends ConsumerState<_LibraryResults> {
                   height: 168,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: SolSpace.xl,
+                    ),
                     itemCount: artists.take(_artists).length,
-                    separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(width: SolSpace.md),
                     itemBuilder: (context, index) => SizedBox(
                       width: 132,
                       child: ArtistCard(

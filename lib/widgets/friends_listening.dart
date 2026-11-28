@@ -1,6 +1,7 @@
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -51,6 +52,13 @@ class _FriendRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final activity = friend.nowPlaying!;
     final avatar = friend.account.avatarUrl;
+    final fallback = CircleAvatar(
+      child: Text(
+        friend.account.displayName.isEmpty
+            ? '?'
+            : friend.account.displayName[0].toUpperCase(),
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: SolSpace.xs),
       child: Row(
@@ -59,17 +67,16 @@ class _FriendRow extends StatelessWidget {
             width: 36,
             height: 36,
             child: avatar != null && avatar.isNotEmpty
-                ? CircleAvatar(
-                    backgroundImage: NetworkImage(avatar),
-                    onBackgroundImageError: (_, _) {},
-                  )
-                : CircleAvatar(
-                    child: Text(
-                      friend.account.displayName.isEmpty
-                          ? '?'
-                          : friend.account.displayName[0].toUpperCase(),
+                ? ClipOval(
+                    child: CachedNetworkImage(
+                      url: avatar,
+                      size: 36,
+                      fit: BoxFit.cover,
+                      placeholder: fallback,
+                      errorBuilder: (_, _, _) => fallback,
                     ),
-                  ),
+                  )
+                : fallback,
           ),
           const SizedBox(width: SolSpace.sm),
           Expanded(
