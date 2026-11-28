@@ -9,6 +9,7 @@ import 'lyrics.dart';
 import 'models.dart';
 import 'subsonic_adapter.dart';
 import 'netease_adapter.dart';
+import 'ytmusic_adapter.dart';
 import 'plugins/plugin_host.dart';
 import 'plugins/plugin_source.dart';
 import 'plugins/plugin_schema.dart';
@@ -22,6 +23,10 @@ enum LibraryKind {
   /// Apple Music: the account comes from the system, so there is no address
   /// or password to ask for and the setup form shows one button.
   appleMusic('libraryKindAppleMusic', ''),
+
+  /// YouTube Music: talks directly to InnerTube (guest or signed-in cookie),
+  /// so there is no server address to ask for.
+  youtubeMusic('libraryKindYoutubeMusic', ''),
 
   /// Files this device owns. There is nothing to sign in to, so this kind has
   /// no adapter: [LocalLibrarySource] is constructed directly.
@@ -55,6 +60,7 @@ enum LibraryKind {
     // The icon set has no Apple mark; the music note is the app's
     // own mark for an account-backed library.
     LibraryKind.appleMusic => Symbols.cloud_rounded,
+    LibraryKind.youtubeMusic => Symbols.play_circle_rounded,
     LibraryKind.local => Symbols.smartphone_rounded,
     LibraryKind.plugin => Symbols.extension_rounded,
     LibraryKind.netease || LibraryKind.subsonic || LibraryKind.jellyfin => null,
@@ -70,6 +76,7 @@ enum LibraryKind {
     LibraryKind.subsonic => Symbols.dns_rounded,
     LibraryKind.jellyfin => Symbols.movie_rounded,
     LibraryKind.appleMusic => Symbols.cloud_rounded,
+    LibraryKind.youtubeMusic => Symbols.play_circle_rounded,
     LibraryKind.local => Symbols.smartphone_rounded,
     LibraryKind.plugin => Symbols.extension_rounded,
   };
@@ -550,11 +557,29 @@ class BusyLoginStep extends LoginStep {
   const BusyLoginStep({required this.id, required this.prompt});
 }
 
+/// A cloud service that works anonymously or with an optional session cookie
+/// (no server address or username/password form).
+///
+/// The setup screen shows [setupNote] and an optional cookie input; leaving
+/// it blank connects as a guest, while pasting a cookie signs into the
+/// account.
+abstract interface class OptionalCookieAdapter implements LibraryAdapter {
+  /// Explains what works without signing in and how to optionally sign in.
+  String get setupNote;
+
+  /// Label for the optional cookie field.
+  String get cookieFieldLabel;
+
+  /// Placeholder for the optional cookie field.
+  String get cookieFieldHint;
+}
+
 /// One adapter per kind.
 final Map<LibraryKind, LibraryAdapter> libraryAdapters = {
   LibraryKind.subsonic: SubsonicAdapter(),
   LibraryKind.jellyfin: JellyfinAdapter(),
   LibraryKind.netease: NeteaseAdapter(),
+  LibraryKind.youtubeMusic: YoutubeMusicAdapter(),
   LibraryKind.appleMusic: AppleMusicAdapter(),
 };
 

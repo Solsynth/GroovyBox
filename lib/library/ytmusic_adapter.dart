@@ -1,0 +1,1473 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:easy_localization/easy_localization.dart';
+
+import 'http.dart';
+import 'http_cache.dart';
+import 'lyrics.dart';
+import 'models.dart';
+import 'source.dart';
+
+/// The default InnerTube API root for YouTube Music.
+const kYoutubeMusicApiRoot = 'https://music.youtube.com/youtubei/v1';
+
+/// The origin used for `SAPISIDHASH` signatures and InnerTube web headers.
+const _kYoutubeMusicOrigin = 'https://music.youtube.com';
+
+/// YouTube Music, read directly through InnerTube's HTTP API.
+///
+/// Supports both modes:
+/// - **Guest / anonymous** (no cookie): catalog search, Explore, album/artist
+///   browsing, radio/Up Next (`SimilarSource`), lyrics, home shelves, and
+///   audio streaming (`ResolvedStreamSource`).
+/// - **Signed-in** (browser `Cookie` header containing `SAPISID` or
+///   `__Secure-3PAPISID`): everything above plus personal playlists, saved
+///   albums, library artists, liked songs (`RatedSource`), and library/playlist
+///   writes (`ExtendableSource`).
+class YoutubeMusicAdapter implements OptionalCookieAdapter {
+  /// [apiRoot] is injectable so tests can point at a local fake server.
+  YoutubeMusicAdapter({String? apiRoot})
+    : _apiRoot = apiRoot ?? kYoutubeMusicApiRoot;
+
+  final String _apiRoot;
+
+  @override
+  LibraryKind get kind => LibraryKind.youtubeMusic;
+
+  @override
+  bool get isAvailable => true;
+
+  @override
+  bool get needsCredentials => false;
+
+  @override
+  String get setupNote => 'setupYoutubeMusicNote'.tr();
+
+  @override
+  String get cookieFieldLabel => 'setupYoutubeMusicCookieLabel'.tr();
+
+  @override
+  String get cookieFieldHint => 'setupYoutubeMusicCookieHint'.tr();
+
+  @override
+  Future<SourceConfig> connect({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) async {
+    final root = baseUrl.trim().isEmpty
+        ? _apiRoot
+        : normalizeBaseUrl(baseUrl);
+    final cookie = _normalizeCookie(password);
+
+    if (cookie != null) {
+      if (extractSapisid(cookie) == null) {
+        throw const LibraryException(
+          'The cookie does not contain SAPISID. Copy the full Cookie header '
+          'from a signed-in music.youtube.com request.',
+          messageKey: 'libraryYtMusicInvalidCookie',
+        );
+      }
+      final probe = YoutubeMusicSource(
+        SourceConfig(
+          id: newSourceId(LibraryKind.youtubeMusic),
+          kind: LibraryKind.youtubeMusic,
+          baseUrl: root,
+          displayName: 'YouTube Music',
+          auth: {'cookie': cookie},
+        ),
+      );
+      final account = await probe.accountName();
+      if (account == null) {
+        throw const LibraryException(
+          'YouTube Music did not accept that cookie. Sign in again and copy a '
+          'fresh Cookie header.',
+          messageKey: 'libraryYtMusicSignedOut',
+        );
+      }
+      return SourceConfig(
+        id: probe.config.id,
+        kind: LibraryKind.youtubeMusic,
+        baseUrl: root,
+        displayName: account,
+        auth: {'cookie': cookie},
+      );
+    }
+
+    // Guest mode: verify that InnerTube is reachable before saving.
+    final config = SourceConfig(
+      id: newSourceId(LibraryKind.youtubeMusic),
+      kind: LibraryKind.youtubeMusic,
+      baseUrl: root,
+      displayName: 'YouTube Music',
+    );
+    await YoutubeMusicSource(config).verifyGuest();
+    return config;
+  }
+
+  @override
+  LibrarySource sourceFor(SourceConfig config, {ResponseCache? cache}) =>
+      YoutubeMusicSource(config, cache: cache);
+
+  static String? _normalizeCookie(String raw) {
+    var value = raw.trim();
+    if (value.isEmpty) return null;
+    if (value.toLowerCase().startsWith('cookie:')) {
+      value = value.substring('cookie:'.length).trim();
+    }
+    return value.isEmpty ? null : value;
+  }
+}
+
+/// Extracts `SAPISID` (or `__Secure-3PAPISID`) from a raw `Cookie` header.
+String? extractSapisid(String cookie) {
+  String? fallback;
+  for (final part in cookie.split(';')) {
+    final eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    final name = part.substring(0, eq).trim();
+    final value = part.substring(eq + 1).trim();
+    if (value.isEmpty) continue;
+    if (name == 'SAPISID') return value;
+    if (name == '__Secure-3PAPISID') fallback = value;
+  }
+  return fallback;
+}
+
+/// Builds YouTube's `SAPISIDHASH` authorization header value.
+String buildSapisidHash(
+  String sapisid, {
+  String origin = _kYoutubeMusicOrigin,
+  DateTime? now,
+}) {
+  final ts = ((now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000);
+  final digest = sha1.convert(utf8.encode('$ts $sapisid $origin')).toString();
+  return 'SAPISIDHASH ${ts}_$digest';
+}
+
+/// InnerTube client profile used for web browsing or direct stream resolution.
+class _InnertubeClient {
+  final String name;
+  final String version;
+  final String userAgent;
+  final Map<String, dynamic> extraContext;
+
+  const _InnertubeClient({
+    required this.name,
+    required this.version,
+    required this.userAgent,
+    this.extraContext = const {},
+  });
+
+  Map<String, dynamic> context({String hl = 'en', String gl = 'US'}) => {
+    'client': {
+      'clientName': name,
+      'clientVersion': version,
+      'hl': hl,
+      'gl': gl,
+      ...extraContext,
+    },
+  };
+}
+
+const _kWebRemixClient = _InnertubeClient(
+  name: 'WEB_REMIX',
+  version: '1.20250409.01.00',
+  userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+);
+
+/// Mobile clients that return direct (non-ciphered) audio stream URLs from
+/// `/player`, tried in order until one yields a playable audio format.
+const _kPlayerClients = [
+  _InnertubeClient(
+    name: 'ANDROID_VR',
+    version: '1.61.48',
+    userAgent:
+        'com.google.android.apps.youtube.vr.oculus/1.61.48 '
+        '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extraContext: {
+      'deviceMake': 'Oculus',
+      'deviceModel': 'Quest 3',
+      'osName': 'Android',
+      'osVersion': '12',
+      'androidSdkVersion': 32,
+    },
+  ),
+  _InnertubeClient(
+    name: 'IOS',
+    version: '20.10.4',
+    userAgent:
+        'com.google.ios.youtube/20.10.4 '
+        '(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    extraContext: {
+      'deviceMake': 'Apple',
+      'deviceModel': 'iPhone16,2',
+      'osName': 'iPhone',
+      'osVersion': '18.3.2.22D82',
+    },
+  ),
+  _InnertubeClient(
+    name: 'ANDROID_MUSIC',
+    version: '8.10.52',
+    userAgent:
+        'com.google.android.apps.youtube.music/8.10.52 '
+        '(Linux; U; Android 14) gzip',
+    extraContext: {
+      'osName': 'Android',
+      'osVersion': '14',
+      'androidSdkVersion': 34,
+    },
+  ),
+];
+
+/// InnerTube search `params` values for specific entity filters.
+const _kSearchSongsParams = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+const _kSearchAlbumsParams = 'EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D';
+const _kSearchPlaylistsParams = 'EgeKAQQoAEABagoQAxAEEAkQChAF';
+const _kSearchLibraryParams = 'agIYAw%3D%3D';
+
+/// One YouTube Music connection (either guest or signed-in).
+class YoutubeMusicSource extends LibrarySource
+    implements
+        RatedSource,
+        CuratedSource,
+        ResolvedStreamSource,
+        ExtendableSource,
+        SimilarSource {
+  YoutubeMusicSource(this.config, {ResponseCache? cache})
+    : _apiRoot = config.baseUrl.isEmpty
+          ? kYoutubeMusicApiRoot
+          : config.baseUrl,
+      _cookie = _nonEmpty(config.auth['cookie']),
+      _dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 12),
+          receiveTimeout: const Duration(seconds: 25),
+          responseType: ResponseType.json,
+        ),
+      ) {
+    if (cache != null) {
+      _dio.interceptors.add(cache.interceptorFor(config.id));
+    }
+  }
+
+  @override
+  final SourceConfig config;
+
+  final String _apiRoot;
+  final String? _cookie;
+  final Dio _dio;
+
+  /// Whether this connection carries a signed-in YouTube Music cookie.
+  bool get isSignedIn => _cookie != null && extractSapisid(_cookie) != null;
+
+  /// Direct API connection has no user-typed server address to display.
+  @override
+  String get addressLabel => '';
+
+  /// Cached resolved stream URLs with expiry timestamps.
+  final Map<String, ({Uri uri, Map<String, String> headers, DateTime expires})>
+  _streamCache = {};
+
+  /// Last headers for each song, read synchronously by [streamHeaders].
+  final Map<String, Map<String, String>> _streamHeaders = {};
+
+  static const _kMaxStreamCacheEntries = 64;
+
+  /// Cached liked video IDs for fast [isFavourite] checks.
+  Set<String>? _likedIds;
+  DateTime _likedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // ---- HTTP layer -----------------------------------------------------------
+
+  Map<String, String> _headersFor(
+    _InnertubeClient client, {
+    bool includeAuth = true,
+  }) {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'User-Agent': client.userAgent,
+      'Origin': _kYoutubeMusicOrigin,
+      'Referer': '$_kYoutubeMusicOrigin/',
+      'X-Origin': _kYoutubeMusicOrigin,
+    };
+    if (includeAuth && _cookie != null) {
+      final sapisid = extractSapisid(_cookie);
+      if (sapisid != null) {
+        headers['Cookie'] = _cookie;
+        headers['Authorization'] = buildSapisidHash(sapisid);
+        headers['X-Goog-AuthUser'] = '0';
+      }
+    }
+    return headers;
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String endpoint,
+    Map<String, dynamic> body, {
+    _InnertubeClient client = _kWebRemixClient,
+    bool includeAuth = true,
+    bool cacheable = true,
+    bool mutating = false,
+  }) async {
+    final payload = <String, dynamic>{
+      'context': client.context(),
+      ...body,
+    };
+    final options = Options(
+      headers: _headersFor(client, includeAuth: includeAuth),
+      extra: switch ((cacheable, mutating)) {
+        (_, true) => {
+          kCachePolicyExtra: CachePolicy.none,
+          kCacheMutationExtra: true,
+        },
+        (false, _) => {kCachePolicyExtra: CachePolicy.none},
+        _ => null,
+      },
+    );
+    final Response<dynamic> response;
+    try {
+      response = await _dio.post<dynamic>(
+        '$_apiRoot/$endpoint',
+        queryParameters: const {'prettyPrint': 'false'},
+        data: payload,
+        options: options,
+      );
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401 ||
+          error.response?.statusCode == 403) {
+        throw const LibraryException(
+          'This YouTube Music account is not signed in. Connect it again from Settings.',
+          code: 401,
+          messageKey: 'libraryYtMusicSignedOut',
+        );
+      }
+      throw describeDioError(error);
+    }
+    final data = response.data;
+    if (data is! Map) {
+      throw const LibraryException(
+        'Malformed YouTube Music response.',
+        messageKey: 'libraryMalformedResponse',
+      );
+    }
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Verifies guest connectivity against InnerTube.
+  Future<void> verifyGuest() async {
+    await _post(
+      'browse',
+      const {'browseId': 'FEmusic_home'},
+      includeAuth: false,
+      cacheable: false,
+    );
+  }
+
+  /// Returns the signed-in Google account display name, or null when the
+  /// cookie is rejected or anonymous.
+  Future<String?> accountName() async {
+    if (!isSignedIn) return null;
+    final body = await _post(
+      'account/account_menu',
+      const {'deviceTheme': 'DEVICE_THEME_SELECTED'},
+      cacheable: false,
+    );
+    final actions = body['actions'];
+    if (actions is! List) return null;
+    for (final action in actions) {
+      if (action is! Map) continue;
+      final renderer = _dig(action, [
+        'openPopupAction',
+        'popup',
+        'multiPageMenuRenderer',
+        'header',
+        'activeAccountHeaderRenderer',
+      ]);
+      if (renderer is Map) {
+        final name = _runsText(renderer['accountName']);
+        if (name != null && name.isNotEmpty) return name;
+      }
+    }
+    return null;
+  }
+
+  void _requireSignedIn() {
+    if (!isSignedIn) {
+      throw const LibraryException(
+        'Sign in to YouTube Music with a cookie in Settings to use this feature.',
+        messageKey: 'libraryYtMusicSignInRequired',
+      );
+    }
+  }
+
+  // ---- library reads --------------------------------------------------------
+
+  @override
+  Future<List<LibraryPlaylist>> playlists() async {
+    if (!isSignedIn) return const [];
+    final body = await _post('browse', const {
+      'browseId': 'FEmusic_liked_playlists',
+    });
+    return _extractPlaylists(body);
+  }
+
+  @override
+  Future<List<LibrarySong>> playlistSongs(String playlistId) async {
+    final browseId = playlistId.startsWith('VL') ? playlistId : 'VL$playlistId';
+    final body = await _post('browse', {'browseId': browseId});
+    return _extractSongs(body);
+  }
+
+  @override
+  Future<List<LibraryAlbum>> albums({int limit = 60, int offset = 0}) async {
+    if (!isSignedIn) return const [];
+    final body = await _post('browse', const {
+      'browseId': 'FEmusic_liked_albums',
+    });
+    final all = _extractAlbums(body);
+    if (offset >= all.length) return const [];
+    return all.skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<List<LibraryAlbum>> recentlyAdded({int limit = 50}) async {
+    if (!isSignedIn) return const [];
+    return albums(limit: limit);
+  }
+
+  @override
+  Future<LibraryAlbum?> album(String albumId) async {
+    final body = await _post('browse', {'browseId': albumId});
+    final header =
+        _dig(body, ['header', 'musicDetailHeaderRenderer']) ??
+        _dig(body, ['header', 'musicResponsiveHeaderRenderer']) ??
+        _findFirstMap(body, 'musicResponsiveHeaderRenderer') ??
+        _findFirstMap(body, 'musicDetailHeaderRenderer');
+    if (header is! Map) return null;
+    final name = _runsText(header['title']);
+    if (name == null || name.isEmpty) return null;
+    final subtitleRuns = _runsList(header['subtitle']);
+    final strapline = _runsText(header['straplineTextOne']);
+    final artist = strapline ?? _subtitleArtist(subtitleRuns);
+    final year = _extractYear(subtitleRuns);
+    final artId = _bestThumbnailUrl(
+      header['thumbnail'] ??
+          _dig(header, ['thumbnail', 'croppedSquareThumbnailRenderer']),
+    );
+    return LibraryAlbum(
+      sourceId: id,
+      id: albumId,
+      name: name,
+      artist: artist,
+      duration: Duration.zero,
+      artId: artId,
+      year: year,
+    );
+  }
+
+  @override
+  Future<List<LibrarySong>> albumSongs(String albumId) async {
+    final body = await _post('browse', {'browseId': albumId});
+    final header =
+        _dig(body, ['header', 'musicDetailHeaderRenderer']) ??
+        _dig(body, ['header', 'musicResponsiveHeaderRenderer']) ??
+        _findFirstMap(body, 'musicResponsiveHeaderRenderer') ??
+        _findFirstMap(body, 'musicDetailHeaderRenderer');
+    final albumName = header is Map ? _runsText(header['title']) : null;
+    final albumArtist = header is Map
+        ? (_runsText(header['straplineTextOne']) ??
+              _subtitleArtist(_runsList(header['subtitle'])))
+        : null;
+    final albumArt = header is Map
+        ? _bestThumbnailUrl(header['thumbnail'])
+        : null;
+    final rawSongs = _extractSongs(body);
+    return [
+      for (var i = 0; i < rawSongs.length; i++)
+        LibrarySong(
+          sourceId: id,
+          id: rawSongs[i].id,
+          title: rawSongs[i].title,
+          artist: rawSongs[i].artist ?? albumArtist,
+          artistId: rawSongs[i].artistId,
+          album: rawSongs[i].album ?? albumName,
+          albumArtist: rawSongs[i].albumArtist ?? albumArtist,
+          albumId: rawSongs[i].albumId ?? albumId,
+          duration: rawSongs[i].duration,
+          track: rawSongs[i].track ?? (i + 1),
+          discNumber: rawSongs[i].discNumber,
+          year: rawSongs[i].year,
+          genre: rawSongs[i].genre,
+          artId: rawSongs[i].artId ?? albumArt,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<LibraryArtist>> artists() async {
+    if (!isSignedIn) return const [];
+    final body = await _post('browse', const {
+      'browseId': 'FEmusic_library_corpus_track_artists',
+    });
+    final found = _extractArtists(body);
+    if (found.isNotEmpty) return found;
+    final fallback = await _post('browse', const {
+      'browseId': 'FEmusic_liked_artists',
+    });
+    return _extractArtists(fallback);
+  }
+
+  @override
+  Future<List<LibraryAlbum>> artistAlbums(String artistId) async {
+    final body = await _post('browse', {'browseId': artistId});
+    return _extractAlbums(body);
+  }
+
+  /// Searches the user's library when signed in, or falls back to the catalog
+  /// when connected as a guest (a guest connection has no personal library).
+  @override
+  Future<List<LibrarySong>> search(String query, {int limit = 40}) async {
+    final term = query.trim();
+    if (term.isEmpty) return const [];
+    if (!isSignedIn) return searchCatalogue(term, limit: limit);
+    final body = await _post('search', {
+      'query': term,
+      'params': _kSearchLibraryParams,
+    });
+    return _extractSongs(body).take(limit).toList();
+  }
+
+  @override
+  Future<List<LibrarySong>> searchCatalogue(
+    String query, {
+    int limit = 40,
+  }) async {
+    final term = query.trim();
+    if (term.isEmpty) return const [];
+    final body = await _post('search', {
+      'query': term,
+      'params': _kSearchSongsParams,
+    });
+    return _extractSongs(body).take(limit).toList();
+  }
+
+  @override
+  Future<List<LibrarySong>> randomSongs({int size = 40}) async {
+    final body = await _post(
+      'browse',
+      const {'browseId': 'FEmusic_home'},
+      cacheable: false,
+    );
+    final songs = _extractSongs(body)..shuffle();
+    return songs.take(size).toList();
+  }
+
+  // ---- lyrics ---------------------------------------------------------------
+
+  @override
+  Future<Lyrics> lyrics(LibrarySong song) async {
+    final next = await _post('next', {
+      'videoId': song.id,
+      'isAudioOnly': true,
+    });
+    final lyricsBrowseId = _findLyricsBrowseId(next);
+    if (lyricsBrowseId == null) return Lyrics.empty;
+    final body = await _post('browse', {'browseId': lyricsBrowseId});
+    final text = _extractLyricsText(body);
+    if (text == null || text.trim().isEmpty) return Lyrics.empty;
+    final lines = [
+      for (final line in text.split('\n'))
+        if (line.trim().isNotEmpty) LyricLine(Duration.zero, line.trim()),
+    ];
+    return lines.isEmpty ? Lyrics.empty : Lyrics(lines: lines, synced: false);
+  }
+
+  // ---- playback -------------------------------------------------------------
+
+  @override
+  Uri streamUri(LibrarySong song) => throw const LibraryException(
+    'YouTube Music tracks are streamed through a resolved URL.',
+    messageKey: 'libraryYtMusicStreamFailed',
+  );
+
+  @override
+  Future<Uri> resolveStreamUri(LibrarySong song) async {
+    final cached = _streamCache[song.id];
+    if (cached != null && DateTime.now().isBefore(cached.expires)) {
+      _rememberHeaders(song, cached.headers);
+      return cached.uri;
+    }
+
+    LibraryException? lastError;
+    for (final client in _kPlayerClients) {
+      try {
+        final body = await _post(
+          'player',
+          {
+            'videoId': song.id,
+            'contentCheckOk': true,
+            'racyCheckOk': true,
+          },
+          client: client,
+          // ANDROID_VR / IOS work reliably without web cookies; ANDROID_MUSIC
+          // uses auth when available for Premium / personal uploads.
+          includeAuth: client.name == 'ANDROID_MUSIC',
+          cacheable: false,
+        );
+        final status = _dig(body, ['playabilityStatus', 'status']);
+        if (status is String && status != 'OK') {
+          final reason = _dig(body, ['playabilityStatus', 'reason']);
+          lastError = LibraryException(
+            reason is String && reason.isNotEmpty
+                ? reason
+                : 'YouTube Music refused playback ($status).',
+            messageKey: 'libraryYtMusicUnplayable',
+          );
+          continue;
+        }
+        final resolved = _pickAudioStreamUrl(body);
+        if (resolved == null) {
+          lastError = const LibraryException(
+            'YouTube Music did not return a direct audio stream.',
+            messageKey: 'libraryYtMusicStreamFailed',
+          );
+          continue;
+        }
+        final headers = {'User-Agent': client.userAgent};
+        final expires = _streamExpiry(resolved);
+        if (_streamCache.length >= _kMaxStreamCacheEntries) {
+          _streamCache.clear();
+        }
+        _streamCache[song.id] = (
+          uri: resolved,
+          headers: headers,
+          expires: expires,
+        );
+        _rememberHeaders(song, headers);
+        return resolved;
+      } on LibraryException catch (error) {
+        lastError = error;
+      }
+    }
+
+    throw lastError ??
+        const LibraryException(
+          'Could not resolve a YouTube Music stream.',
+          messageKey: 'libraryYtMusicStreamFailed',
+        );
+  }
+
+  @override
+  Map<String, String> streamHeaders(LibrarySong song) =>
+      _streamHeaders[song.id] ?? const {};
+
+  void _rememberHeaders(LibrarySong song, Map<String, String> headers) {
+    if (_streamHeaders.length >= _kMaxStreamCacheEntries) {
+      _streamHeaders.clear();
+    }
+    _streamHeaders[song.id] = headers;
+  }
+
+  /// Picks the highest-bitrate direct audio stream URL from `streamingData`.
+  static Uri? _pickAudioStreamUrl(Map<String, dynamic> body) {
+    final streaming = body['streamingData'];
+    if (streaming is! Map) return null;
+
+    final candidates = <({Uri uri, int bitrate})>[];
+    final adaptive = streaming['adaptiveFormats'];
+    if (adaptive is List) {
+      for (final item in adaptive) {
+        if (item is! Map) continue;
+        final mime = item['mimeType'];
+        final url = item['url'];
+        if (mime is! String || !mime.startsWith('audio/')) continue;
+        if (url is! String || url.isEmpty) continue;
+        final uri = Uri.tryParse(url);
+        if (uri == null) continue;
+        final bitrate =
+            (item['averageBitrate'] as num?)?.toInt() ??
+            (item['bitrate'] as num?)?.toInt() ??
+            0;
+        candidates.add((uri: uri, bitrate: bitrate));
+      }
+    }
+    if (candidates.isNotEmpty) {
+      candidates.sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      return candidates.first.uri;
+    }
+
+    // Fallback to muxed formats if adaptive audio had no direct URL.
+    final formats = streaming['formats'];
+    if (formats is List) {
+      for (final item in formats) {
+        if (item is! Map) continue;
+        final url = item['url'];
+        if (url is String && url.isNotEmpty) {
+          final uri = Uri.tryParse(url);
+          if (uri != null) return uri;
+        }
+      }
+    }
+
+    final hls = streaming['hlsManifestUrl'];
+    if (hls is String && hls.isNotEmpty) {
+      return Uri.tryParse(hls);
+    }
+    return null;
+  }
+
+  static DateTime _streamExpiry(Uri uri) {
+    final now = DateTime.now();
+    final fallback = now.add(const Duration(minutes: 45));
+    final rawExpire = uri.queryParameters['expire'];
+    if (rawExpire == null) return fallback;
+    final seconds = int.tryParse(rawExpire);
+    if (seconds == null) return fallback;
+    final expires = DateTime.fromMillisecondsSinceEpoch(seconds * 1000)
+        .subtract(const Duration(minutes: 10));
+    if (expires.isBefore(now)) return now.add(const Duration(minutes: 5));
+    return expires.isBefore(fallback) ? expires : fallback;
+  }
+
+  @override
+  Uri? artworkUri(String? artId, {int size = 600}) {
+    if (artId == null || artId.isEmpty) return null;
+    // Google usercontent thumbnails encode size as `=w120-h120-...`; rewrite
+    // to the requested square dimension when present.
+    final resized = artId.replaceFirst(
+      RegExp(r'=w\d+-h\d+[^&]*'),
+      '=w$size-h$size-l90-rj',
+    );
+    return Uri.tryParse(resized);
+  }
+
+  // ---- similar / radio ------------------------------------------------------
+
+  @override
+  Future<List<LibrarySong>> similarSongs(
+    LibrarySong song, {
+    int limit = 30,
+  }) async {
+    final body = await _post('next', {
+      'videoId': song.id,
+      'playlistId': 'RDAMVM${song.id}',
+      'isAudioOnly': true,
+    });
+    return _extractWatchNextSongs(body).take(limit).toList();
+  }
+
+  // ---- curated --------------------------------------------------------------
+
+  @override
+  Future<List<LandingShelf>> landingShelves() async {
+    try {
+      final body = await _post('browse', const {'browseId': 'FEmusic_home'});
+      return _extractHomeShelves(body);
+    } on LibraryException {
+      return const [];
+    }
+  }
+
+  @override
+  Future<LibraryDigest?> digest() async {
+    if (!isSignedIn) return null;
+    try {
+      final liked = await _likes();
+      return LibraryDigest(
+        sourceId: id,
+        libraryTracks: liked.isEmpty ? null : liked.length,
+      );
+    } on LibraryException {
+      return null;
+    }
+  }
+
+  // ---- favourites -----------------------------------------------------------
+
+  Future<Set<String>> _likes() async {
+    if (!isSignedIn) return const {};
+    final cached = _likedIds;
+    if (cached != null &&
+        DateTime.now().difference(_likedAt) < const Duration(seconds: 30)) {
+      return cached;
+    }
+    final songs = await playlistSongs('LM');
+    final ids = {for (final song in songs) song.id};
+    _likedIds = ids;
+    _likedAt = DateTime.now();
+    return ids;
+  }
+
+  @override
+  Future<bool> isFavourite(LibrarySong song) async {
+    if (!isSignedIn) return false;
+    try {
+      return (await _likes()).contains(song.id);
+    } on LibraryException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> setFavourite(LibrarySong song, {required bool value}) async {
+    _requireSignedIn();
+    await _post(
+      value ? 'like/like' : 'like/removelike',
+      {
+        'target': {'videoId': song.id},
+      },
+      mutating: true,
+    );
+    _likedIds = null;
+  }
+
+  @override
+  Future<List<LibrarySong>> favouriteSongs() async {
+    if (!isSignedIn) return const [];
+    return playlistSongs('LM');
+  }
+
+  // ---- store / extendable ---------------------------------------------------
+
+  @override
+  Future<CatalogSearch> searchCatalog(String query, {int limit = 25}) async {
+    final term = query.trim();
+    if (term.isEmpty) return const CatalogSearch();
+
+    final results = await Future.wait([
+      _post('search', {'query': term, 'params': _kSearchSongsParams})
+          .then((body) => _extractSongs(body).take(limit).toList())
+          .catchError((_) => const <LibrarySong>[]),
+      _post('search', {'query': term, 'params': _kSearchAlbumsParams})
+          .then((body) => _extractAlbums(body).take(limit).toList())
+          .catchError((_) => const <LibraryAlbum>[]),
+      _post('search', {'query': term, 'params': _kSearchPlaylistsParams})
+          .then((body) => _extractPlaylists(body).take(limit).toList())
+          .catchError((_) => const <LibraryPlaylist>[]),
+    ]);
+
+    return CatalogSearch(
+      songs: results[0] as List<LibrarySong>,
+      albums: results[1] as List<LibraryAlbum>,
+      playlists: results[2] as List<LibraryPlaylist>,
+    );
+  }
+
+  @override
+  Future<int> addToLibrary(CatalogKind kind, List<String> ids) async {
+    _requireSignedIn();
+    var added = 0;
+    for (final itemId in ids) {
+      switch (kind) {
+        case CatalogKind.songs:
+          await _post(
+            'like/like',
+            {
+              'target': {'videoId': itemId},
+            },
+            mutating: true,
+          );
+          added++;
+        case CatalogKind.playlists:
+          final playlistId = itemId.startsWith('VL')
+              ? itemId.substring(2)
+              : itemId;
+          await _post(
+            'like/like',
+            {
+              'target': {'playlistId': playlistId},
+            },
+            mutating: true,
+          );
+          added++;
+        case CatalogKind.albums:
+          // Albums in YT Music are saved via their audioPlaylistId when
+          // available; resolve it from the album browse page first.
+          final body = await _post('browse', {'browseId': itemId});
+          final playlistId = _findFirstString(body, 'playlistId');
+          if (playlistId != null && playlistId.isNotEmpty) {
+            await _post(
+              'like/like',
+              {
+                'target': {'playlistId': playlistId},
+              },
+              mutating: true,
+            );
+            added++;
+          }
+      }
+    }
+    _likedIds = null;
+    return added;
+  }
+
+  @override
+  Future<void> addToPlaylist(LibraryPlaylist playlist, LibrarySong song) async {
+    _requireSignedIn();
+    final playlistId = playlist.id.startsWith('VL')
+        ? playlist.id.substring(2)
+        : playlist.id;
+    await _post(
+      'browse/edit_playlist',
+      {
+        'playlistId': playlistId,
+        'actions': [
+          {
+            'action': 'ACTION_ADD_VIDEO',
+            'addedVideoId': song.id,
+          },
+        ],
+      },
+      mutating: true,
+    );
+  }
+
+  @override
+  Future<List<LibraryPlaylist>> editablePlaylists() async {
+    if (!isSignedIn) return const [];
+    final all = await playlists();
+    return [
+      for (final playlist in all)
+        if (playlist.id != 'LM' && playlist.id != 'VLLM') playlist,
+    ];
+  }
+
+  // ---- InnerTube JSON parsing -----------------------------------------------
+
+  List<LibrarySong> _extractSongs(Map<String, dynamic> root) {
+    final songs = <LibrarySong>[];
+    final seen = <String>{};
+    for (final item in _findAllMaps(root, 'musicResponsiveListItemRenderer')) {
+      final song = _parseResponsiveSong(item);
+      if (song != null && seen.add(song.id)) {
+        songs.add(song);
+      }
+    }
+    return songs;
+  }
+
+  List<LibrarySong> _extractWatchNextSongs(Map<String, dynamic> root) {
+    final songs = <LibrarySong>[];
+    final seen = <String>{};
+    for (final item in _findAllMaps(root, 'playlistPanelVideoRenderer')) {
+      final videoId = item['videoId'];
+      if (videoId is! String || videoId.isEmpty || !seen.add(videoId)) continue;
+      final title = _runsText(item['title']);
+      if (title == null || title.isEmpty) continue;
+      final bylineRuns = _runsList(item['longBylineText'] ?? item['shortBylineText']);
+      String? artist;
+      String? artistId;
+      String? album;
+      String? albumId;
+      for (final run in bylineRuns) {
+        final text = run['text'];
+        if (text is! String || _isSeparator(text)) continue;
+        final browseId = _browseIdOf(run);
+        if (browseId != null && browseId.startsWith('MPREb_')) {
+          album ??= text;
+          albumId ??= browseId;
+        } else if (browseId != null && browseId.startsWith('UC')) {
+          artist ??= text;
+          artistId ??= browseId;
+        } else {
+          artist ??= text;
+        }
+      }
+      songs.add(
+        LibrarySong(
+          sourceId: id,
+          id: videoId,
+          title: title,
+          artist: artist,
+          artistId: artistId,
+          album: album,
+          albumId: albumId,
+          duration: _parseDuration(_runsText(item['lengthText'])),
+          artId: _bestThumbnailUrl(item['thumbnail']),
+        ),
+      );
+    }
+    return songs;
+  }
+
+  LibrarySong? _parseResponsiveSong(Map<String, dynamic> item) {
+    final videoId = _extractVideoId(item);
+    if (videoId == null || videoId.isEmpty) return null;
+
+    final flexColumns = item['flexColumns'];
+    if (flexColumns is! List || flexColumns.isEmpty) return null;
+
+    final title = _flexColumnText(flexColumns[0]);
+    if (title == null || title.isEmpty) return null;
+
+    String? artist;
+    String? artistId;
+    String? album;
+    String? albumId;
+    Duration duration = Duration.zero;
+
+    for (var i = 1; i < flexColumns.length; i++) {
+      final runs = _flexColumnRuns(flexColumns[i]);
+      for (final run in runs) {
+        final text = run['text'];
+        if (text is! String || _isSeparator(text)) continue;
+        final browseId = _browseIdOf(run);
+        if (browseId != null && browseId.startsWith('MPREb_')) {
+          album ??= text;
+          albumId ??= browseId;
+        } else if (browseId != null &&
+            (browseId.startsWith('UC') || browseId.startsWith('FEmusic_'))) {
+          artist ??= text;
+          artistId ??= browseId;
+        } else if (_looksLikeDuration(text)) {
+          duration = _parseDuration(text);
+        } else if (!_isMetadataLabel(text)) {
+          artist ??= text;
+        }
+      }
+    }
+
+    final fixedColumns = item['fixedColumns'];
+    if (duration == Duration.zero && fixedColumns is List) {
+      for (final col in fixedColumns) {
+        final text = _runsText(
+          _dig(col, ['musicResponsiveListItemFixedColumnRenderer', 'text']),
+        );
+        if (text != null && _looksLikeDuration(text)) {
+          duration = _parseDuration(text);
+          break;
+        }
+      }
+    }
+
+    return LibrarySong(
+      sourceId: id,
+      id: videoId,
+      title: title,
+      artist: artist,
+      artistId: artistId,
+      album: album,
+      albumId: albumId,
+      duration: duration,
+      artId: _bestThumbnailUrl(item['thumbnail']),
+    );
+  }
+
+  List<LibraryAlbum> _extractAlbums(Map<String, dynamic> root) {
+    final albums = <LibraryAlbum>[];
+    final seen = <String>{};
+
+    for (final item in _findAllMaps(root, 'musicTwoRowItemRenderer')) {
+      final browseId = _dig(item, [
+        'navigationEndpoint',
+        'browseEndpoint',
+        'browseId',
+      ]);
+      if (browseId is! String || !browseId.startsWith('MPREb_')) continue;
+      if (!seen.add(browseId)) continue;
+      final name = _runsText(item['title']);
+      if (name == null || name.isEmpty) continue;
+      final subtitleRuns = _runsList(item['subtitle']);
+      albums.add(
+        LibraryAlbum(
+          sourceId: id,
+          id: browseId,
+          name: name,
+          artist: _subtitleArtist(subtitleRuns),
+          duration: Duration.zero,
+          artId: _bestThumbnailUrl(item['thumbnailRenderer']),
+          year: _extractYear(subtitleRuns),
+        ),
+      );
+    }
+
+    for (final item in _findAllMaps(root, 'musicResponsiveListItemRenderer')) {
+      final browseId = _dig(item, [
+        'navigationEndpoint',
+        'browseEndpoint',
+        'browseId',
+      ]);
+      if (browseId is! String || !browseId.startsWith('MPREb_')) continue;
+      if (!seen.add(browseId)) continue;
+      final flexColumns = item['flexColumns'];
+      if (flexColumns is! List || flexColumns.isEmpty) continue;
+      final name = _flexColumnText(flexColumns[0]);
+      if (name == null || name.isEmpty) continue;
+      final subtitleRuns = flexColumns.length > 1
+          ? _flexColumnRuns(flexColumns[1])
+          : const <Map<String, dynamic>>[];
+      albums.add(
+        LibraryAlbum(
+          sourceId: id,
+          id: browseId,
+          name: name,
+          artist: _subtitleArtist(subtitleRuns),
+          duration: Duration.zero,
+          artId: _bestThumbnailUrl(item['thumbnail']),
+          year: _extractYear(subtitleRuns),
+        ),
+      );
+    }
+
+    return albums;
+  }
+
+  List<LibraryPlaylist> _extractPlaylists(Map<String, dynamic> root) {
+    final playlists = <LibraryPlaylist>[];
+    final seen = <String>{};
+
+    for (final item in _findAllMaps(root, 'musicTwoRowItemRenderer')) {
+      final browseId = _dig(item, [
+        'navigationEndpoint',
+        'browseEndpoint',
+        'browseId',
+      ]);
+      if (browseId is! String || !browseId.startsWith('VL')) continue;
+      final playlistId = browseId.substring(2);
+      if (playlistId.isEmpty || !seen.add(playlistId)) continue;
+      final name = _runsText(item['title']);
+      if (name == null || name.isEmpty) continue;
+      final subtitleRuns = _runsList(item['subtitle']);
+      playlists.add(
+        LibraryPlaylist(
+          sourceId: id,
+          id: playlistId,
+          name: name,
+          duration: Duration.zero,
+          owner: _subtitleArtist(subtitleRuns),
+          artId: _bestThumbnailUrl(item['thumbnailRenderer']),
+        ),
+      );
+    }
+
+    for (final item in _findAllMaps(root, 'musicResponsiveListItemRenderer')) {
+      final browseId = _dig(item, [
+        'navigationEndpoint',
+        'browseEndpoint',
+        'browseId',
+      ]);
+      if (browseId is! String || !browseId.startsWith('VL')) continue;
+      final playlistId = browseId.substring(2);
+      if (playlistId.isEmpty || !seen.add(playlistId)) continue;
+      final flexColumns = item['flexColumns'];
+      if (flexColumns is! List || flexColumns.isEmpty) continue;
+      final name = _flexColumnText(flexColumns[0]);
+      if (name == null || name.isEmpty) continue;
+      final subtitleRuns = flexColumns.length > 1
+          ? _flexColumnRuns(flexColumns[1])
+          : const <Map<String, dynamic>>[];
+      playlists.add(
+        LibraryPlaylist(
+          sourceId: id,
+          id: playlistId,
+          name: name,
+          duration: Duration.zero,
+          owner: _subtitleArtist(subtitleRuns),
+          artId: _bestThumbnailUrl(item['thumbnail']),
+        ),
+      );
+    }
+
+    return playlists;
+  }
+
+  List<LibraryArtist> _extractArtists(Map<String, dynamic> root) {
+    final artists = <LibraryArtist>[];
+    final seen = <String>{};
+    for (final item in _findAllMaps(root, 'musicResponsiveListItemRenderer')) {
+      final browseId = _dig(item, [
+        'navigationEndpoint',
+        'browseEndpoint',
+        'browseId',
+      ]);
+      if (browseId is! String ||
+          (!browseId.startsWith('UC') && !browseId.startsWith('MPLA'))) {
+        continue;
+      }
+      if (!seen.add(browseId)) continue;
+      final flexColumns = item['flexColumns'];
+      if (flexColumns is! List || flexColumns.isEmpty) continue;
+      final name = _flexColumnText(flexColumns[0]);
+      if (name == null || name.isEmpty) continue;
+      artists.add(
+        LibraryArtist(
+          sourceId: id,
+          id: browseId,
+          name: name,
+          artId: _bestThumbnailUrl(item['thumbnail']),
+        ),
+      );
+    }
+    return artists;
+  }
+
+  List<LandingShelf> _extractHomeShelves(Map<String, dynamic> root) {
+    final shelves = <LandingShelf>[];
+    for (final shelf in _findAllMaps(root, 'musicCarouselShelfRenderer')) {
+      final title = _runsText(
+        _dig(shelf, [
+          'header',
+          'musicCarouselShelfBasicHeaderRenderer',
+          'title',
+        ]),
+      );
+      if (title == null || title.isEmpty) continue;
+      final songs = _extractSongs(shelf);
+      if (songs.isEmpty) continue;
+      shelves.add(
+        LandingShelf(
+          title: title,
+          sourceId: id,
+          songs: songs,
+        ),
+      );
+      if (shelves.length >= 6) break;
+    }
+    return shelves;
+  }
+
+  static String? _findLyricsBrowseId(Map<String, dynamic> nextBody) {
+    for (final tab in _findAllMaps(nextBody, 'tabRenderer')) {
+      final browseId = _dig(tab, ['endpoint', 'browseEndpoint', 'browseId']);
+      if (browseId is String && browseId.startsWith('MPLYt_')) {
+        return browseId;
+      }
+    }
+    return null;
+  }
+
+  static String? _extractLyricsText(Map<String, dynamic> browseBody) {
+    final renderer = _findFirstMap(
+      browseBody,
+      'musicDescriptionShelfRenderer',
+    );
+    if (renderer == null) return null;
+    return _runsText(renderer['description']);
+  }
+
+  static String? _extractVideoId(Map<String, dynamic> item) {
+    final playlistItem = _dig(item, ['playlistItemData', 'videoId']);
+    if (playlistItem is String && playlistItem.isNotEmpty) return playlistItem;
+    final overlay = _dig(item, [
+      'overlay',
+      'musicItemThumbnailOverlayRenderer',
+      'content',
+      'musicPlayButtonRenderer',
+      'playNavigationEndpoint',
+      'watchEndpoint',
+      'videoId',
+    ]);
+    if (overlay is String && overlay.isNotEmpty) return overlay;
+    final flex = item['flexColumns'];
+    if (flex is List && flex.isNotEmpty) {
+      final runs = _flexColumnRuns(flex[0]);
+      for (final run in runs) {
+        final id = _dig(run, ['navigationEndpoint', 'watchEndpoint', 'videoId']);
+        if (id is String && id.isNotEmpty) return id;
+      }
+    }
+    return null;
+  }
+
+  static String? _flexColumnText(Object? column) => _runsText(
+    _dig(column, ['musicResponsiveListItemFlexColumnRenderer', 'text']),
+  );
+
+  static List<Map<String, dynamic>> _flexColumnRuns(Object? column) =>
+      _runsList(
+        _dig(column, ['musicResponsiveListItemFlexColumnRenderer', 'text']),
+      );
+
+  static String? _runsText(Object? node) {
+    if (node is! Map) return null;
+    final simple = node['simpleText'];
+    if (simple is String) return simple;
+    final runs = node['runs'];
+    if (runs is! List) return null;
+    final buffer = StringBuffer();
+    for (final run in runs) {
+      if (run is Map && run['text'] is String) {
+        buffer.write(run['text']);
+      }
+    }
+    final text = buffer.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static List<Map<String, dynamic>> _runsList(Object? node) {
+    if (node is! Map) return const [];
+    final runs = node['runs'];
+    if (runs is! List) return const [];
+    return [
+      for (final run in runs)
+        if (run is Map) Map<String, dynamic>.from(run),
+    ];
+  }
+
+  static String? _browseIdOf(Map<String, dynamic> run) {
+    final id = _dig(run, ['navigationEndpoint', 'browseEndpoint', 'browseId']);
+    return id is String && id.isNotEmpty ? id : null;
+  }
+
+  static String? _bestThumbnailUrl(Object? node) {
+    if (node == null) return null;
+    final thumbnails =
+        _dig(node, ['musicThumbnailRenderer', 'thumbnail', 'thumbnails']) ??
+        _dig(node, ['thumbnail', 'thumbnails']) ??
+        (node is Map ? node['thumbnails'] : null);
+    if (thumbnails is! List || thumbnails.isEmpty) return null;
+    String? bestUrl;
+    var bestWidth = -1;
+    for (final entry in thumbnails) {
+      if (entry is! Map) continue;
+      final url = entry['url'];
+      if (url is! String || url.isEmpty) continue;
+      final width = (entry['width'] as num?)?.toInt() ?? 0;
+      if (width >= bestWidth) {
+        bestWidth = width;
+        bestUrl = url;
+      }
+    }
+    return bestUrl;
+  }
+
+  static String? _subtitleArtist(List<Map<String, dynamic>> runs) {
+    for (final run in runs) {
+      final text = run['text'];
+      if (text is! String) continue;
+      final trimmed = text.trim();
+      if (trimmed.isEmpty || _isSeparator(trimmed)) continue;
+      if (_isMetadataLabel(trimmed)) continue;
+      if (RegExp(r'^\d{4}$').hasMatch(trimmed)) continue;
+      return trimmed;
+    }
+    return null;
+  }
+
+  static int? _extractYear(List<Map<String, dynamic>> runs) {
+    for (final run in runs) {
+      final text = run['text'];
+      if (text is String) {
+        final match = RegExp(r'\b(19|20)\d{2}\b').firstMatch(text);
+        if (match != null) return int.tryParse(match.group(0)!);
+      }
+    }
+    return null;
+  }
+
+  static bool _isSeparator(String text) {
+    final trimmed = text.trim();
+    return trimmed.isEmpty ||
+        trimmed == '•' ||
+        trimmed == '·' ||
+        trimmed == ',' ||
+        trimmed == '&';
+  }
+
+  static bool _isMetadataLabel(String text) {
+    final lower = text.trim().toLowerCase();
+    return lower == 'song' ||
+        lower == 'video' ||
+        lower == 'album' ||
+        lower == 'single' ||
+        lower == 'ep' ||
+        lower == 'playlist' ||
+        lower.endsWith(' plays') ||
+        lower.endsWith(' views') ||
+        lower.endsWith(' songs');
+  }
+
+  static bool _looksLikeDuration(String text) =>
+      RegExp(r'^\d{1,2}:\d{2}(:\d{2})?$').hasMatch(text.trim());
+
+  static Duration _parseDuration(String? raw) {
+    if (raw == null || raw.isEmpty) return Duration.zero;
+    final parts = raw.trim().split(':').map(int.tryParse).toList();
+    if (parts.any((p) => p == null)) return Duration.zero;
+    if (parts.length == 2) {
+      return Duration(minutes: parts[0]!, seconds: parts[1]!);
+    }
+    if (parts.length == 3) {
+      return Duration(hours: parts[0]!, minutes: parts[1]!, seconds: parts[2]!);
+    }
+    return Duration.zero;
+  }
+
+  static Object? _dig(Object? root, List<String> path) {
+    Object? current = root;
+    for (final key in path) {
+      if (current is! Map) return null;
+      current = current[key];
+    }
+    return current;
+  }
+
+  static List<Map<String, dynamic>> _findAllMaps(
+    Object? root,
+    String targetKey,
+  ) {
+    final found = <Map<String, dynamic>>[];
+    void walk(Object? node) {
+      if (node is Map) {
+        final direct = node[targetKey];
+        if (direct is Map) {
+          found.add(Map<String, dynamic>.from(direct));
+        }
+        for (final value in node.values) {
+          walk(value);
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+      }
+    }
+
+    walk(root);
+    return found;
+  }
+
+  static Map<String, dynamic>? _findFirstMap(Object? root, String targetKey) {
+    if (root is Map) {
+      final direct = root[targetKey];
+      if (direct is Map) return Map<String, dynamic>.from(direct);
+      for (final value in root.values) {
+        final nested = _findFirstMap(value, targetKey);
+        if (nested != null) return nested;
+      }
+    } else if (root is List) {
+      for (final item in root) {
+        final nested = _findFirstMap(item, targetKey);
+        if (nested != null) return nested;
+      }
+    }
+    return null;
+  }
+
+  static String? _findFirstString(Object? root, String targetKey) {
+    if (root is Map) {
+      final direct = root[targetKey];
+      if (direct is String && direct.isNotEmpty) return direct;
+      for (final value in root.values) {
+        final nested = _findFirstString(value, targetKey);
+        if (nested != null) return nested;
+      }
+    } else if (root is List) {
+      for (final item in root) {
+        final nested = _findFirstString(item, targetKey);
+        if (nested != null) return nested;
+      }
+    }
+    return null;
+  }
+
+  static String? _nonEmpty(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
+}

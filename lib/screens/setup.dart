@@ -292,6 +292,30 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     if (_isInteractive) {
       return [addressField, ...?_loginSteps?.map(_stepWidget)];
     }
+    if (adapter case final OptionalCookieAdapter optionalCookie) {
+      return [
+        Text(
+          optionalCookie.setupNote,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            height: 1.5,
+          ),
+        ),
+        const SizedBox(height: SolSpace.md),
+        TextFormField(
+          controller: _passwordController,
+          maxLines: 3,
+          minLines: 1,
+          textInputAction: TextInputAction.done,
+          onFieldSubmitted: (_) => _connect(),
+          decoration: InputDecoration(
+            labelText: optionalCookie.cookieFieldLabel,
+            hintText: optionalCookie.cookieFieldHint,
+            prefixIcon: const Icon(Symbols.key_rounded),
+          ),
+        ),
+      ];
+    }
     if (!adapter.needsCredentials) {
       return [
         Text(
@@ -365,7 +389,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         : 'setupConnect'.tr(),
                   ),
           ),
-        if (adapter.needsCredentials) ...[
+        if (adapter.needsCredentials || adapter is OptionalCookieAdapter) ...[
           const SizedBox(height: SolSpace.sm),
           TextButton(
             onPressed: _busy ? null : _test,

@@ -24,6 +24,7 @@ import 'source.dart';
 String libraryIdentityKey(SourceConfig config) => switch (config.kind) {
   LibraryKind.netease => 'netease',
   LibraryKind.appleMusic => 'apple',
+  LibraryKind.youtubeMusic => 'ytmusic',
   LibraryKind.plugin => 'plugin:${config.baseUrl}',
   LibraryKind.local => 'local',
   LibraryKind.subsonic || LibraryKind.jellyfin =>
