@@ -451,4 +451,144 @@ void main() {
     expect(find.byIcon(Symbols.person_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'taste rows resolve fallback artwork when fleet artworkUrl is missing',
+    (tester) async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      tester.view.physicalSize = const Size(420, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            libraryDatabaseProvider.overrideWithValue(db),
+            playbackProvider.overrideWith(_Idle.new),
+            solarpassSessionProvider.overrideWith(_SignedInSession.new),
+            solarpassAccountProvider.overrideWith(_SignedInAccount.new),
+            trackFallbackArtworkProvider(
+              title: 'Yellow',
+              artist: 'Coldplay',
+            ).overrideWith((ref) async => 'https://apple.example/yellow.jpg'),
+            artistFallbackArtworkProvider(
+              'Coldplay',
+            ).overrideWith((ref) async => 'https://apple.example/coldplay.jpg'),
+            pulsarTasteProvider.overrideWith(
+              (ref, window) async => const PulsarMediaStats(
+                totalScrobbles: 42,
+                totalSeconds: 3600,
+                daysActive: 7,
+                topItems: [
+                  PulsarTopEntity(
+                    name: 'Yellow',
+                    subtitle: 'Coldplay',
+                    count: 9,
+                    seconds: 2100,
+                  ),
+                ],
+                topCreators: [
+                  PulsarTopEntity(name: 'Coldplay', count: 12, seconds: 2800),
+                ],
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: createAppThemeSet().light,
+            home: const Scaffold(body: ProfileScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is NetworkImage &&
+              (widget.image as NetworkImage).url ==
+                  'https://apple.example/yellow.jpg',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is NetworkImage &&
+              (widget.image as NetworkImage).url ==
+                  'https://apple.example/coldplay.jpg',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('taste ranked cards cap initial rows at 5 and expand on tap', (
+    tester,
+  ) async {
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final items = [
+      for (var i = 1; i <= 7; i++)
+        PulsarTopEntity(
+          name: 'Track $i',
+          subtitle: 'Artist $i',
+          count: 10 - i,
+          seconds: 300,
+          artworkUrl: 'https://covers.example/$i.jpg',
+        ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          libraryDatabaseProvider.overrideWithValue(db),
+          playbackProvider.overrideWith(_Idle.new),
+          solarpassSessionProvider.overrideWith(_SignedInSession.new),
+          solarpassAccountProvider.overrideWith(_SignedInAccount.new),
+          pulsarTasteProvider.overrideWith(
+            (ref, window) async => PulsarMediaStats(
+              totalScrobbles: 70,
+              totalSeconds: 4200,
+              daysActive: 5,
+              topItems: items,
+              topCreators: const [],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const Scaffold(body: ProfileScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Track 5'), findsOneWidget);
+    expect(find.text('Track 6'), findsNothing);
+    expect(find.text('Track 7'), findsNothing);
+
+    await tester.tap(find.text('See all (7)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Track 6'), findsOneWidget);
+    expect(find.text('Track 7'), findsOneWidget);
+    expect(find.text('Show less'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

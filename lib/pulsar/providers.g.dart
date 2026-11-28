@@ -1830,3 +1830,98 @@ final class AlbumFallbackArtworkFamily extends $Family
   @override
   String toString() => r'albumFallbackArtworkProvider';
 }
+
+/// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+/// when the aggregated scrobble row carried no `artwork_url`.
+
+@ProviderFor(trackFallbackArtwork)
+final trackFallbackArtworkProvider = TrackFallbackArtworkFamily._();
+
+/// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+/// when the aggregated scrobble row carried no `artwork_url`.
+
+final class TrackFallbackArtworkProvider
+    extends $FunctionalProvider<AsyncValue<String?>, String?, FutureOr<String?>>
+    with $FutureModifier<String?>, $FutureProvider<String?> {
+  /// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+  /// when the aggregated scrobble row carried no `artwork_url`.
+  TrackFallbackArtworkProvider._({
+    required TrackFallbackArtworkFamily super.from,
+    required ({String title, String? artist}) super.argument,
+  }) : super(
+         retry: null,
+         name: r'trackFallbackArtworkProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$trackFallbackArtworkHash();
+
+  @override
+  String toString() {
+    return r'trackFallbackArtworkProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<String?> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<String?> create(Ref ref) {
+    final argument = this.argument as ({String title, String? artist});
+    return trackFallbackArtwork(
+      ref,
+      title: argument.title,
+      artist: argument.artist,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is TrackFallbackArtworkProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$trackFallbackArtworkHash() =>
+    r'db8a8e176021ae9046301ca083cfe535a1b39c70';
+
+/// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+/// when the aggregated scrobble row carried no `artwork_url`.
+
+final class TrackFallbackArtworkFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<String?>,
+          ({String title, String? artist})
+        > {
+  TrackFallbackArtworkFamily._()
+    : super(
+        retry: null,
+        name: r'trackFallbackArtworkProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+  /// when the aggregated scrobble row carried no `artwork_url`.
+
+  TrackFallbackArtworkProvider call({required String title, String? artist}) =>
+      TrackFallbackArtworkProvider._(
+        argument: (title: title, artist: artist),
+        from: this,
+      );
+
+  @override
+  String toString() => r'trackFallbackArtworkProvider';
+}

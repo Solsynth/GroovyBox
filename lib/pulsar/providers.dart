@@ -1203,3 +1203,22 @@ Future<String?> albumFallbackArtwork(
   final url = meta?.artworkUrl ?? meta?.imageUrl;
   return (url != null && url.isNotEmpty) ? url : null;
 }
+
+/// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
+/// when the aggregated scrobble row carried no `artwork_url`.
+@riverpod
+Future<String?> trackFallbackArtwork(
+  Ref ref, {
+  required String title,
+  String? artist,
+}) async {
+  final trimmed = title.trim();
+  if (trimmed.isEmpty) return null;
+  try {
+    return await ref
+        .watch(appleCatalogMetadataProvider)
+        .fetchTrackArtwork(title: trimmed, artist: artist);
+  } catch (_) {
+    return null;
+  }
+}

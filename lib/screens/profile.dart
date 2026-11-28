@@ -390,6 +390,39 @@ class _Avatar extends StatelessWidget {
   );
 }
 
+/// Maximum rows shown initially in each ranked/history section on Profile
+/// before the user taps "See all".
+const int _initialPreviewLimit = 5;
+
+/// A compact "See all (N)" / "Show less" toggle for long profile lists.
+class _ExpandToggle extends StatelessWidget {
+  final bool expanded;
+  final int total;
+  final VoidCallback onToggle;
+
+  const _ExpandToggle({
+    required this.expanded,
+    required this.total,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onToggle,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Text(
+        expanded ? 'profileShowLess'.tr() : 'searchSeeAll'.tr(args: ['$total']),
+      ),
+    );
+  }
+}
+
 /// The taste summary: headline numbers, then top tracks and top creators as
 /// the server ranked them. This is the fleet-wide answer; the device's own
 /// story follows below.
@@ -457,47 +490,79 @@ class _TasteBody extends StatelessWidget {
         ),
         if (stats.topItems.isNotEmpty) ...[
           const SizedBox(height: SolSpace.md),
-          IslandCard(
-            margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-            padding: const EdgeInsets.symmetric(vertical: SolSpace.sm),
-            child: Column(
-              children: [
-                for (var i = 0; i < stats.topItems.length; i++)
-                  _RankRow(
-                    rank: i + 1,
-                    name: stats.topItems[i].name,
-                    subtitle: stats.topItems[i].subtitle,
-                    artworkUrl: stats.topItems[i].artworkUrl,
-                    trailing:
-                        '${formatPlayCount(stats.topItems[i].count)}  ·  '
-                        '${formatListeningTime(Duration(seconds: stats.topItems[i].seconds))}',
-                  ),
-              ],
-            ),
-          ),
+          _TasteRankCard(items: stats.topItems, isCreator: false),
         ],
         if (stats.topCreators.isNotEmpty) ...[
           const SizedBox(height: SolSpace.sm),
-          IslandCard(
-            margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-            padding: const EdgeInsets.symmetric(vertical: SolSpace.sm),
-            child: Column(
-              children: [
-                for (var i = 0; i < stats.topCreators.length; i++)
-                  _RankRow(
-                    rank: i + 1,
-                    name: stats.topCreators[i].name,
-                    // A creator's cover, when the fleet has one: the row is a
-                    // name to a person, and a portrait beats a note glyph.
-                    artworkUrl: stats.topCreators[i].artworkUrl,
-                    artworkFallback: Symbols.person_rounded,
-                    trailing: formatPlayCount(stats.topCreators[i].count),
-                  ),
-              ],
-            ),
-          ),
+          _TasteRankCard(items: stats.topCreators, isCreator: true),
         ],
       ],
+    );
+  }
+}
+
+/// One ranked card in the Taste section, capped at [_initialPreviewLimit]
+/// rows until expanded so the page stays scannable.
+class _TasteRankCard extends StatefulWidget {
+  final List<PulsarTopEntity> items;
+  final bool isCreator;
+
+  const _TasteRankCard({required this.items, required this.isCreator});
+
+  @override
+  State<_TasteRankCard> createState() => _TasteRankCardState();
+}
+
+class _TasteRankCardState extends State<_TasteRankCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = widget.items.length;
+    final canExpand = total > _initialPreviewLimit;
+    final visibleCount = (!canExpand || _expanded)
+        ? total
+        : _initialPreviewLimit;
+
+    return IslandCard(
+      margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+      padding: const EdgeInsets.symmetric(vertical: SolSpace.sm),
+      child: Column(
+        children: [
+          for (var i = 0; i < visibleCount; i++)
+            _RankRow(
+              rank: i + 1,
+              name: widget.items[i].name,
+              subtitle: widget.isCreator ? null : widget.items[i].subtitle,
+              artworkUrl: widget.items[i].artworkUrl,
+              artworkFallback: widget.isCreator
+                  ? Symbols.person_rounded
+                  : Symbols.music_note_rounded,
+              isCreator: widget.isCreator,
+              trailing: widget.isCreator
+                  ? formatPlayCount(widget.items[i].count)
+                  : '${formatPlayCount(widget.items[i].count)}  ·  '
+                        '${formatListeningTime(Duration(seconds: widget.items[i].seconds))}',
+            ),
+          if (canExpand)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SolSpace.md,
+                  SolSpace.xs,
+                  SolSpace.md,
+                  0,
+                ),
+                child: _ExpandToggle(
+                  expanded: _expanded,
+                  total: total,
+                  onToggle: () => setState(() => _expanded = !_expanded),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -556,13 +621,14 @@ class _TasteTile extends StatelessWidget {
 /// picture is the row the reader cannot recognise. Rows with no URL (a creator,
 /// an old scrobbler's play) keep the rank in the same slot, so the list stays
 /// aligned instead of jumping.
-class _RankRow extends StatelessWidget {
+class _RankRow extends ConsumerWidget {
   final int rank;
   final String name;
   final String? subtitle;
   final String trailing;
   final String? artworkUrl;
   final IconData artworkFallback;
+  final bool isCreator;
 
   const _RankRow({
     required this.rank,
@@ -571,11 +637,22 @@ class _RankRow extends StatelessWidget {
     required this.trailing,
     this.artworkUrl,
     this.artworkFallback = Symbols.music_note_rounded,
+    this.isCreator = false,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final hasOwnUrl = artworkUrl != null && artworkUrl!.isNotEmpty;
+    final resolvedUrl = hasOwnUrl
+        ? artworkUrl
+        : isCreator
+        ? ref.watch(artistFallbackArtworkProvider(name)).value
+        : ref
+              .watch(
+                trackFallbackArtworkProvider(title: name, artist: subtitle),
+              )
+              .value;
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: SolSpace.lg,
@@ -594,7 +671,7 @@ class _RankRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: SolSpace.sm),
-          _RankArtwork(url: artworkUrl, fallbackIcon: artworkFallback),
+          _RankArtwork(url: resolvedUrl, fallbackIcon: artworkFallback),
           const SizedBox(width: SolSpace.sm),
           Expanded(
             child: Column(
@@ -739,15 +816,70 @@ class _DeviceStory extends ConsumerWidget {
     return [
       SectionLabel('profileDeviceTitle'.tr()),
       _DeviceTotals(stats: stats),
-      if (stats.topTracks.isNotEmpty) ...[
-        SectionLabel('statsMostPlayed'.tr()),
-        _DeviceTopTracks(tracks: stats.topTracks),
-      ],
-      if (stats.recent.isNotEmpty) ...[
-        SectionLabel('statsRecentlyPlayed'.tr()),
-        _DeviceRecent(plays: stats.recent),
-      ],
+      if (stats.topTracks.isNotEmpty)
+        _ExpandableDeviceSection(
+          title: 'statsMostPlayed'.tr(),
+          total: stats.topTracks.length,
+          builder: (limit) => _DeviceTopTracks(
+            tracks: limit == null
+                ? stats.topTracks
+                : stats.topTracks.take(limit).toList(),
+          ),
+        ),
+      if (stats.recent.isNotEmpty)
+        _ExpandableDeviceSection(
+          title: 'statsRecentlyPlayed'.tr(),
+          total: stats.recent.length,
+          builder: (limit) => _DeviceRecent(
+            plays: limit == null
+                ? stats.recent
+                : stats.recent.take(limit).toList(),
+          ),
+        ),
     ];
+  }
+}
+
+/// Wraps a device-history list ("Most played" / "Recently played") with a
+/// header toggle so only [_initialPreviewLimit] rows show initially.
+class _ExpandableDeviceSection extends StatefulWidget {
+  final String title;
+  final int total;
+  final Widget Function(int? limit) builder;
+
+  const _ExpandableDeviceSection({
+    required this.title,
+    required this.total,
+    required this.builder,
+  });
+
+  @override
+  State<_ExpandableDeviceSection> createState() =>
+      _ExpandableDeviceSectionState();
+}
+
+class _ExpandableDeviceSectionState extends State<_ExpandableDeviceSection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final canExpand = widget.total > _initialPreviewLimit;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionLabel(
+          widget.title,
+          trailing: canExpand
+              ? _ExpandToggle(
+                  expanded: _expanded,
+                  total: widget.total,
+                  onToggle: () => setState(() => _expanded = !_expanded),
+                )
+              : null,
+        ),
+        widget.builder((!canExpand || _expanded) ? null : _initialPreviewLimit),
+      ],
+    );
   }
 }
 

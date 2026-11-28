@@ -41,7 +41,10 @@ class AppleCatalogMetadataClient {
                responseType: ResponseType.json,
              ),
            ),
-       _apiRoot = (apiRoot ?? kAppleMusicApiRoot).replaceAll(RegExp(r'/+$'), ''),
+       _apiRoot = (apiRoot ?? kAppleMusicApiRoot).replaceAll(
+         RegExp(r'/+$'),
+         '',
+       ),
        _itunesApiRoot = (itunesApiRoot ?? kItunesSearchApiRoot).replaceAll(
          RegExp(r'/+$'),
          '',
@@ -55,6 +58,7 @@ class AppleCatalogMetadataClient {
 
   final Map<String, Future<PulsarEntityMetadata?>> _artistCache = {};
   final Map<String, Future<PulsarEntityMetadata?>> _albumCache = {};
+  final Map<String, Future<String?>> _trackArtCache = {};
 
   /// Default artwork pixel dimension requested from Apple's `{w}x{h}` template.
   static const int defaultArtworkSize = 600;
@@ -127,8 +131,7 @@ class AppleCatalogMetadataClient {
     if (trimmed.isEmpty && (catalogId == null || catalogId.isEmpty)) {
       return Future.value(null);
     }
-    final key =
-        '${trimmed.toLowerCase()}|${catalogId ?? ''}|${language ?? ''}';
+    final key = '${trimmed.toLowerCase()}|${catalogId ?? ''}|${language ?? ''}';
     return _artistCache.putIfAbsent(
       key,
       () => _fetchArtistUncached(
@@ -353,6 +356,127 @@ class AppleCatalogMetadataClient {
     if (detail == null) return null;
 
     return _parseCatalogAlbum(detail, fallbackTitle: title);
+  }
+
+  /// Fetches a song's cover artwork URL by [title] and optional [artist] via
+  /// the Apple Music Catalog (`types=songs`), falling back to the
+  /// unauthenticated iTunes Search API (`entity=song`).
+  Future<String?> fetchTrackArtwork({required String title, String? artist}) {
+    final trimmedTitle = title.trim();
+    final trimmedArtist = artist?.trim();
+    if (trimmedTitle.isEmpty) return Future.value(null);
+    final key =
+        '${trimmedTitle.toLowerCase()}|${trimmedArtist?.toLowerCase() ?? ''}';
+    return _trackArtCache.putIfAbsent(
+      key,
+      () => _fetchTrackArtworkUncached(
+        title: trimmedTitle,
+        artist: trimmedArtist,
+      ),
+    );
+  }
+
+  Future<String?> _fetchTrackArtworkUncached({
+    required String title,
+    String? artist,
+  }) async {
+    final term = [
+      if (artist != null && artist.isNotEmpty) artist,
+      title,
+    ].join(' ');
+    final token = await _developerToken();
+    if (token != null) {
+      final sf = await _storefront();
+      final searchBody = await _getCatalog(
+        token,
+        '/v1/catalog/$sf/search',
+        query: {'term': term, 'types': 'songs', 'limit': 5},
+      );
+      final results = searchBody?['results'];
+      final section = results is Map ? results['songs'] : null;
+      final candidates = _resources(
+        section is Map ? Map<String, dynamic>.from(section) : const {},
+      );
+      final best = _pickBestTrack(candidates, title: title, artist: artist);
+      final url = resolveArtworkUrl(_attributes(best ?? const {})['artwork']);
+      if (url != null) return url;
+    }
+    return _fetchItunesTrackArtworkFallback(title: title, artist: artist);
+  }
+
+  Future<String?> _fetchItunesTrackArtworkFallback({
+    required String title,
+    String? artist,
+  }) async {
+    try {
+      final term = [
+        if (artist != null && artist.isNotEmpty) artist,
+        title,
+      ].join(' ');
+      final response = await _dio.get<dynamic>(
+        '$_itunesApiRoot/search',
+        queryParameters: {
+          'term': term,
+          'media': 'music',
+          'entity': 'song',
+          'limit': 5,
+        },
+      );
+      final results = _itunesResults(response.data);
+      if (results.isEmpty) return null;
+
+      final lowerTitle = title.toLowerCase();
+      final lowerArtist = artist?.toLowerCase();
+      Map<String, dynamic>? best;
+      for (final row in results) {
+        final rowTitle = (row['trackName'] as String? ?? '')
+            .trim()
+            .toLowerCase();
+        final rowArtist = (row['artistName'] as String? ?? '')
+            .trim()
+            .toLowerCase();
+        final titleMatches =
+            rowTitle == lowerTitle || rowTitle.contains(lowerTitle);
+        final artistMatches =
+            lowerArtist == null ||
+            lowerArtist.isEmpty ||
+            rowArtist == lowerArtist ||
+            rowArtist.contains(lowerArtist);
+        if (titleMatches && artistMatches) {
+          best = row;
+          break;
+        }
+      }
+      best ??= results.first;
+      return upscaleItunesArtwork(best['artworkUrl100'] as String?);
+    } on DioException {
+      return null;
+    }
+  }
+
+  static Map<String, dynamic>? _pickBestTrack(
+    List<Map<String, dynamic>> candidates, {
+    required String title,
+    String? artist,
+  }) {
+    if (candidates.isEmpty) return null;
+    final lowerTitle = title.trim().toLowerCase();
+    final lowerArtist = artist?.trim().toLowerCase();
+    for (final candidate in candidates) {
+      final attrs = _attributes(candidate);
+      final name = (attrs['name'] as String? ?? '').trim().toLowerCase();
+      final artistName = (attrs['artistName'] as String? ?? '')
+          .trim()
+          .toLowerCase();
+      final titleOk = name == lowerTitle || name.contains(lowerTitle);
+      final artistOk =
+          lowerArtist == null ||
+          lowerArtist.isEmpty ||
+          artistName == lowerArtist ||
+          artistName.contains(lowerArtist);
+      if (titleOk && artistOk) return candidate;
+    }
+    return candidates.first;
   }
 
   Future<Map<String, dynamic>?> _getCatalog(
@@ -619,11 +743,11 @@ class AppleCatalogMetadataClient {
 
     final tracks = <PulsarAlbumTrack>[];
     final relationships = resource['relationships'];
-    final tracksSection = relationships is Map
-        ? relationships['tracks']
-        : null;
+    final tracksSection = relationships is Map ? relationships['tracks'] : null;
     if (tracksSection is Map) {
-      for (final track in _resources(Map<String, dynamic>.from(tracksSection))) {
+      for (final track in _resources(
+        Map<String, dynamic>.from(tracksSection),
+      )) {
         final tAttrs = _attributes(track);
         final tTitle = (tAttrs['name'] as String?)?.trim();
         if (tTitle == null || tTitle.isEmpty) continue;
