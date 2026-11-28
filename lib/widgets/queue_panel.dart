@@ -7,6 +7,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/lyrics_editor.dart';
 import 'package:groovy_box/widgets/lyrics_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -363,26 +364,42 @@ class PlaybackInfoSheet extends ConsumerWidget {
                   ],
                 ),
               ),
-            // The origin row says where the words came from; this is how to
-            // disagree with it. A deliberate pick replaces whatever the
-            // automatic chain stored and is never displaced by a later fetch.
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: song.isRadio
-                    ? null
-                    : () async {
-                        await LyricsPickerSheet.show(context, song);
-                        // The sheet underneath is still mounted and its origin
-                        // row was read before the picker opened; without this
-                        // it would keep naming the answer the pick replaced.
-                        if (context.mounted) {
-                          ref.invalidate(lyricsOriginProvider(song));
-                        }
-                      },
-                icon: const Icon(Symbols.edit_note_rounded, size: 18),
-                label: Text('lyricsRescue'.tr()),
-              ),
+            // The origin row says where the words came from; these are the two
+            // ways to fix or author them. A deliberate pick or edit replaces
+            // whatever the automatic chain stored and is never displaced by a
+            // later fetch.
+            Wrap(
+              spacing: SolSpace.sm,
+              runSpacing: SolSpace.xs,
+              children: [
+                TextButton.icon(
+                  onPressed: song.isRadio
+                      ? null
+                      : () async {
+                          await LyricsPickerSheet.show(context, song);
+                          // The sheet underneath is still mounted and its origin
+                          // row was read before the picker opened; without this
+                          // it would keep naming the answer the pick replaced.
+                          if (context.mounted) {
+                            ref.invalidate(lyricsOriginProvider(song));
+                          }
+                        },
+                  icon: const Icon(Symbols.search_rounded, size: 18),
+                  label: Text('lyricsRescue'.tr()),
+                ),
+                TextButton.icon(
+                  onPressed: song.isRadio
+                      ? null
+                      : () async {
+                          await LyricsEditorSheet.show(context, song);
+                          if (context.mounted) {
+                            ref.invalidate(lyricsOriginProvider(song));
+                          }
+                        },
+                  icon: const Icon(Symbols.edit_note_rounded, size: 18),
+                  label: Text('lyricsEdit'.tr()),
+                ),
+              ],
             ),
           ],
         ),

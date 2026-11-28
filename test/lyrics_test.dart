@@ -17,7 +17,10 @@ void main() {
         ['First line', 'Repeated chorus', 'Repeated chorus', 'Last line'],
       );
       expect(lyrics.lines[0].at, const Duration(seconds: 1));
-      expect(lyrics.lines[1].at, const Duration(seconds: 12, milliseconds: 500));
+      expect(
+        lyrics.lines[1].at,
+        const Duration(seconds: 12, milliseconds: 500),
+      );
       expect(lyrics.lines[3].at, const Duration(minutes: 1, seconds: 10));
       expect(
         lyrics.lines[2].at,
@@ -132,18 +135,19 @@ void main() {
     );
 
     expect(LyricsRequest.of(song), LyricsRequest.of(song));
-    expect(
-      LyricsRequest.of(song).hashCode,
-      LyricsRequest.of(song).hashCode,
-    );
+    expect(LyricsRequest.of(song).hashCode, LyricsRequest.of(song).hashCode);
     expect(
       LyricsRequest.of(song),
-      isNot(LyricsRequest.of(const LibrarySong(
-        sourceId: 'a',
-        id: 's2',
-        title: 'A Song',
-        duration: Duration(minutes: 4),
-      ))),
+      isNot(
+        LyricsRequest.of(
+          const LibrarySong(
+            sourceId: 'a',
+            id: 's2',
+            title: 'A Song',
+            duration: Duration(minutes: 4),
+          ),
+        ),
+      ),
     );
   });
 
@@ -203,24 +207,27 @@ void main() {
       expect(timeline[2], isA<LyricLineEntry>());
     });
 
-    test('injects mid-song interlude for long instrumental gaps without blanks', () {
-      const lyrics = Lyrics(
-        synced: true,
-        lines: [
-          LyricLine(Duration(seconds: 1), 'Before solo'),
-          LyricLine(Duration(seconds: 20), 'After solo'),
-        ],
-      );
+    test(
+      'injects mid-song interlude for long instrumental gaps without blanks',
+      () {
+        const lyrics = Lyrics(
+          synced: true,
+          lines: [
+            LyricLine(Duration(seconds: 1), 'Before solo'),
+            LyricLine(Duration(seconds: 20), 'After solo'),
+          ],
+        );
 
-      final timeline = buildLyricTimeline(lyrics);
-      expect(timeline.length, 3);
-      expect(timeline[1], isA<LyricInterludeEntry>());
-      expect(
-        timeline[1].endTime - timeline[1].startTime,
-        greaterThanOrEqualTo(kInterludeGapThreshold),
-      );
-      expect(timeline[1].endTime, const Duration(seconds: 20));
-    });
+        final timeline = buildLyricTimeline(lyrics);
+        expect(timeline.length, 3);
+        expect(timeline[1], isA<LyricInterludeEntry>());
+        expect(
+          timeline[1].endTime - timeline[1].startTime,
+          greaterThanOrEqualTo(kInterludeGapThreshold),
+        );
+        expect(timeline[1].endTime, const Duration(seconds: 20));
+      },
+    );
 
     test('unsynced lyrics produce plain entries with no interludes', () {
       const lyrics = Lyrics(
@@ -245,5 +252,87 @@ void main() {
       expect(item.progressAt(const Duration(seconds: 15)), 0.5);
       expect(item.progressAt(const Duration(seconds: 25)), 1.0);
     });
+  });
+
+  group('formatLrc & shiftLyricsTiming', () {
+    test(
+      'formatLrcTimestamp formats mm:ss.xx and clamps negative durations',
+      () {
+        expect(
+          formatLrcTimestamp(const Duration(milliseconds: -500)),
+          '[00:00.00]',
+        );
+        expect(formatLrcTimestamp(Duration.zero), '[00:00.00]');
+        expect(
+          formatLrcTimestamp(
+            const Duration(minutes: 1, seconds: 23, milliseconds: 450),
+          ),
+          '[01:23.45]',
+        );
+      },
+    );
+
+    test('formatLrc round-trips synced and plain lyrics', () {
+      const synced = Lyrics(
+        synced: true,
+        lines: [
+          LyricLine(Duration(seconds: 3, milliseconds: 500), 'First line'),
+          LyricLine(Duration(minutes: 1, seconds: 2), 'Second line'),
+        ],
+      );
+      expect(
+        formatLrc(synced),
+        '[00:03.50] First line\n[01:02.00] Second line',
+      );
+
+      const plain = Lyrics(
+        synced: false,
+        lines: [
+          LyricLine(Duration.zero, 'Plain one'),
+          LyricLine(Duration.zero, 'Plain two'),
+        ],
+      );
+      expect(formatLrc(plain), 'Plain one\nPlain two');
+    });
+
+    test(
+      'shiftLyricsTiming shifts stamps, clamps at zero, and preserves layers',
+      () {
+        const lyrics = Lyrics(
+          synced: true,
+          language: 'ja',
+          translationLanguage: 'en',
+          translationEngine: 'pulsar',
+          lines: [
+            LyricLine(
+              Duration(milliseconds: 500),
+              '最初',
+              pronunciation: 'saisho',
+              translation: 'first',
+            ),
+            LyricLine(
+              Duration(seconds: 5),
+              '次',
+              pronunciation: 'tsugi',
+              translation: 'next',
+            ),
+          ],
+        );
+
+        final delayed = shiftLyricsTiming(
+          lyrics,
+          const Duration(milliseconds: 500),
+        );
+        expect(delayed.lines[0].at, const Duration(seconds: 1));
+        expect(delayed.lines[1].at, const Duration(milliseconds: 5500));
+        expect(delayed.lines[0].pronunciation, 'saisho');
+        expect(delayed.lines[0].translation, 'first');
+        expect(delayed.language, 'ja');
+
+        final advanced = shiftLyricsTiming(lyrics, const Duration(seconds: -1));
+        expect(advanced.lines[0].at, Duration.zero);
+        expect(advanced.lines[1].at, const Duration(seconds: 4));
+      },
+    );
   });
 }

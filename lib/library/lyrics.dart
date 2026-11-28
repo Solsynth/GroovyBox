@@ -28,12 +28,7 @@ class LyricLine {
   final String? pronunciation;
   final String? translation;
 
-  const LyricLine(
-    this.at,
-    this.text, {
-    this.pronunciation,
-    this.translation,
-  });
+  const LyricLine(this.at, this.text, {this.pronunciation, this.translation});
 
   LyricLine withLayers({String? pronunciation, String? translation}) =>
       LyricLine(
@@ -53,16 +48,18 @@ class Lyrics {
 
   /// Language the server reported, when it did (`'und'`/`'xxx'` when unknown).
   final String? language;
+
   /// Language the translation layer was generated into, when the app added
   /// one (e.g. `'zh-CN'`). Null when the lines carry no generated
   /// translation, or when a server supplied one in a language it did not name.
   final String? translationLanguage;
 
-  /// Which engine wrote the translation layer: `'google'`, `'llm'`, or null
-  /// for a layer the app did not generate (a server's own translation).
+  /// Which engine wrote the translation layer: `'pulsar'`, or null for a
+  /// layer the app did not generate (a server's own translation).
   ///
-  /// Cached with the layer so switching engines re-translates from the stored
-  /// words instead of serving the old engine's voice until the row expires.
+  /// Cached with the layer so a change of translation service re-translates
+  /// from the stored words instead of serving the old engine's voice until the
+  /// row expires.
   final String? translationEngine;
 
   const Lyrics({
@@ -248,7 +245,10 @@ int lyricIndexAt(List<LyricLine> lines, Duration position) {
 /// here once rather than in each adapter.
 Lyrics parseLrc(String raw) {
   final stamp = RegExp(r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
-  final offsetTag = RegExp(r'^\[offset:\s*([+-]?\d+)\s*\]$', caseSensitive: false);
+  final offsetTag = RegExp(
+    r'^\[offset:\s*([+-]?\d+)\s*\]$',
+    caseSensitive: false,
+  );
   var offsetMs = 0;
   final lines = <LyricLine>[];
 
@@ -279,11 +279,13 @@ Lyrics parseLrc(String raw) {
         2 => int.parse(fraction) * 10,
         _ => int.parse(fraction.substring(0, 3)),
       };
-      final at = Duration(
-        minutes: int.parse(match.group(1)!),
-        seconds: int.parse(match.group(2)!),
-        milliseconds: millis,
-      ) - Duration(milliseconds: offsetMs);
+      final at =
+          Duration(
+            minutes: int.parse(match.group(1)!),
+            seconds: int.parse(match.group(2)!),
+            milliseconds: millis,
+          ) -
+          Duration(milliseconds: offsetMs);
       lines.add(LyricLine(at.isNegative ? Duration.zero : at, text));
     }
   }
@@ -302,10 +304,67 @@ Lyrics parseLrc(String raw) {
 const int _kParseIsolateThreshold = 8 * 1024;
 
 /// [parseLrc], off the UI isolate when [raw] is big enough to be worth it.
-Future<Lyrics> parseLrcAsync(String raw) =>
-    raw.length > _kParseIsolateThreshold
+Future<Lyrics> parseLrcAsync(String raw) => raw.length > _kParseIsolateThreshold
     ? Isolate.run(() => parseLrc(raw))
     : Future.value(parseLrc(raw));
+
+/// Formats [at] as an LRC timestamp (`[mm:ss.xx]`), clamped at zero.
+String formatLrcTimestamp(Duration at) {
+  final clamped = at.isNegative ? Duration.zero : at;
+  final totalCentis = (clamped.inMilliseconds / 10).round();
+  final minutes = totalCentis ~/ 6000;
+  final seconds = (totalCentis % 6000) ~/ 100;
+  final centis = totalCentis % 100;
+  final mm = minutes.toString().padLeft(2, '0');
+  final ss = seconds.toString().padLeft(2, '0');
+  final xx = centis.toString().padLeft(2, '0');
+  return '[$mm:$ss.$xx]';
+}
+
+/// Serializes [lyrics] back into LRC text when synced, or plain lines when
+/// unsynced.
+String formatLrc(Lyrics lyrics) {
+  if (lyrics.lines.isEmpty) return '';
+  final buffer = StringBuffer();
+  for (var i = 0; i < lyrics.lines.length; i++) {
+    if (i > 0) buffer.writeln();
+    final line = lyrics.lines[i];
+    if (lyrics.synced) {
+      final stamp = formatLrcTimestamp(line.at);
+      buffer.write(line.text.isEmpty ? stamp : '$stamp ${line.text}');
+    } else {
+      buffer.write(line.text);
+    }
+  }
+  return buffer.toString();
+}
+
+/// Shifts every timestamp in [lyrics] by [offset], clamping at [Duration.zero].
+///
+/// Positive offsets delay lyrics (they appear later); negative offsets advance
+/// them (they appear earlier). Pronunciation and translation layers travel with
+/// each line untouched.
+Lyrics shiftLyricsTiming(Lyrics lyrics, Duration offset) {
+  if (!lyrics.synced || offset == Duration.zero || lyrics.lines.isEmpty) {
+    return lyrics;
+  }
+  final shifted = [
+    for (final line in lyrics.lines)
+      LyricLine(
+        (line.at + offset).isNegative ? Duration.zero : line.at + offset,
+        line.text,
+        pronunciation: line.pronunciation,
+        translation: line.translation,
+      ),
+  ]..sort((a, b) => a.at.compareTo(b.at));
+  return Lyrics(
+    lines: shifted,
+    synced: lyrics.synced,
+    language: lyrics.language,
+    translationLanguage: lyrics.translationLanguage,
+    translationEngine: lyrics.translationEngine,
+  );
+}
 
 /// One timed slot in a prepared lyric timeline: either a sung line or an
 /// instrumental interlude between vocal sections.
@@ -313,10 +372,7 @@ sealed class LyricTimelineItem {
   final Duration startTime;
   final Duration endTime;
 
-  const LyricTimelineItem({
-    required this.startTime,
-    required this.endTime,
-  });
+  const LyricTimelineItem({required this.startTime, required this.endTime});
 
   /// Normalized progress (`0.0` to `1.0`) across `[startTime, endTime]` at
   /// [position].
@@ -341,10 +397,7 @@ class LyricLineEntry extends LyricTimelineItem {
 
 /// An instrumental gap rendered as three sequential breathing dots.
 class LyricInterludeEntry extends LyricTimelineItem {
-  const LyricInterludeEntry({
-    required super.startTime,
-    required super.endTime,
-  });
+  const LyricInterludeEntry({required super.startTime, required super.endTime});
 }
 
 /// Minimum leading instrumental gap before the first vocal line that receives
@@ -426,11 +479,7 @@ List<LyricTimelineItem> buildLyricTimeline(
     if (endTime < line.at) endTime = line.at;
 
     sungEntries.add(
-      LyricLineEntry(
-        line: line,
-        startTime: line.at,
-        endTime: endTime,
-      ),
+      LyricLineEntry(line: line, startTime: line.at, endTime: endTime),
     );
   }
 
