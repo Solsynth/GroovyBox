@@ -156,18 +156,19 @@ than block you behind a form.
   it lands. A lyric therefore draws immediately — a model completing a page can
   take seconds, and nothing on screen waits behind it — and a stalled or failed
   translation leaves the words, not a spinner.
-  Translation is two engines behind one setting (`lib/library/lyrics_enricher.dart`):
-  Google's free web endpoint, or — opt-in, once a model is picked under
-  Settings → Lyrics — the account's own Solar Network AI, through Pulsar's
-  `/lyrics/translate` and `/lyrics/models` endpoints
-  (`lib/library/lyrics_translator.dart`). Pulsar makes the Persona request with
-  the account's own grant and the `raw` agent, so the request writes no
-  conversation, run or memory. The model answers numbered lines and
-  a line it drops stays untranslated rather than shifting the rest. Either way
-  the layer is stored with the language *and* the engine that wrote it, so
-  turning the opt-in engine on or off re-translates from the cached words
-  instead of serving the other engine's voice; a model that refuses falls back
-  to Google and is labelled accordingly, so it is asked again next time.
+  Translation has one engine (`lib/library/lyrics_enricher.dart`): the
+  signed-in account's Solar Network server, through Pulsar's
+  `/lyrics/translate` endpoint (`lib/library/lyrics_translator.dart`). The app
+  sends only the lines and the target language; Pulsar owns the prompt,
+  batching and the AI call, which it makes over Persona's gRPC
+  `DyPersonalityService/Complete` contract with the account's own identity, so
+  the request writes no conversation, run or memory. Pulsar caches both LRCLIB
+  records and finished translations, which means a replayed song costs neither
+  an upstream lookup nor an AI completion. The reply is numbered, and a line
+  the model drops stays untranslated rather than shifting the rest. The layer
+  is stored with the language *and* the engine that wrote it, so an older
+  Google or provider-specific layer is re-translated from the cached words
+  instead of being served as the current engine's voice.
 - **Import** — `LocalImportService` copies picked audio into the app's support
   directory, reads ID3/Vorbis/MP4 tags off the UI isolate, extracts an embedded
   cover next to the file, writes synced or plain lyrics from the tags onto the
