@@ -40,8 +40,9 @@ IconData symbolForVolume(double volume) {
 /// The wheel over the button is the fast path: one notch is one 5% step,
 /// claimed so the page underneath does not scroll instead.
 ///
-/// Disabled while the system player owns the level: MusicKit exposes no
-/// volume API, so a fader that moved without changing anything would lie.
+/// Hidden while the system player owns the level: MusicKit exposes no volume
+/// API, so a fader that moved without changing anything would lie. The button
+/// leaves the row entirely rather than sitting there greyed out.
 ///
 /// Watches only the level it draws, so a track's position tick does not
 /// repaint it, and a drag does not repaint the page around it.
@@ -56,10 +57,31 @@ class VolumeButton extends ConsumerStatefulWidget {
   ConsumerState<VolumeButton> createState() => _VolumeButtonState();
 }
 
-class _VolumeButtonState extends ConsumerState<VolumeButton> {
+class _VolumeButtonState extends ConsumerState<VolumeButton>
+    with SingleTickerProviderStateMixin {
   /// The fader, shown in the nearest overlay so it can rise above the dock
   /// instead of being clipped by the capsule's own row.
   final _portal = OverlayPortalController(debugLabel: 'volume');
+
+  /// The fader's rise and fall. The overlay child stays mounted until the
+  /// reverse finishes, so closing is a fade back into the button rather than
+  /// a cut.
+  late final AnimationController _panel = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+    reverseDuration: const Duration(milliseconds: 140),
+  );
+
+  late final CurvedAnimation _panelCurve = CurvedAnimation(
+    parent: _panel,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  late final Animation<double> _panelScale = Tween<double>(
+    begin: 0.94,
+    end: 1,
+  ).animate(_panelCurve);
 
   /// Whether the pointer is on the button or its panel. Drives the popup for
   /// a mouse; a touch screen never sends enter, so it stays false there.
@@ -84,18 +106,45 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
   bool get _locked => ref.read(playbackProvider).volumeIsSystemControlled;
 
   @override
+  void initState() {
+    super.initState();
+    // The overlay outlives the gesture that opened it: it is removed only
+    // once the closing animation has finished.
+    _panel.addStatusListener(_onPanelStatus);
+  }
+
+  @override
   void dispose() {
     _hoverClose?.cancel();
     _saveTimer?.cancel();
+    _panelCurve.dispose();
+    _panel.dispose();
     super.dispose();
+  }
+
+  void _onPanelStatus(AnimationStatus status) {
+    if (status != AnimationStatus.dismissed) return;
+    // The button may have left the tree while the fader was closing (the
+    // system player took the level); the portal is already gone with it.
+    if (_portal.isShowing) _portal.hide();
   }
 
   void _syncVisibility() {
     if (_showing) {
-      _portal.show();
-    } else {
-      _portal.hide();
+      if (!_portal.isShowing) _portal.show();
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _panel.value = 1;
+      } else {
+        _panel.forward();
+      }
+      return;
     }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _panel.value = 0;
+      if (_portal.isShowing) _portal.hide();
+      return;
+    }
+    _panel.reverse();
   }
 
   void _setHovering(bool hovering) {
@@ -124,7 +173,7 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
       _pinned = false;
       _hovering = false;
     });
-    _portal.hide();
+    _syncVisibility();
   }
 
   void _setLevel(double volume) {
@@ -167,13 +216,23 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
       playbackProvider.select((state) => state.volumeIsSystemControlled),
     );
     // The track can change under an open fader: once the system player owns
-    // the level, the panel has nothing truthful to move.
+    // the level, the panel has nothing truthful to move. Take it down before
+    // the button itself leaves, and park the animation so the next track's
+    // fader starts from the button again.
     ref.listen(
       playbackProvider.select((state) => state.volumeIsSystemControlled),
       (_, next) {
-        if (next) _close();
+        if (!next) return;
+        _close();
+        _panel.stop();
+        _panel.value = 0;
       },
     );
+
+    // MusicKit has no volume API: a control that is still there but does
+    // nothing is worse than no control at all, so the row closes up around
+    // the missing button.
+    if (system) return const SizedBox.shrink();
 
     final anchor = Listener(
       onPointerSignal: _onPointerSignal,
@@ -186,12 +245,10 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
           onEnter: (_) => _setHovering(true),
           onExit: (_) => _scheduleHoverClose(),
           child: IconButton(
-            tooltip: system
-                ? 'playerVolumeSystemHint'.tr()
-                : 'playerVolume'.tr(),
+            tooltip: 'playerVolume'.tr(),
             visualDensity: widget.compact ? VisualDensity.compact : null,
             iconSize: widget.compact ? 20 : 24,
-            onPressed: system ? null : _togglePinned,
+            onPressed: _togglePinned,
             icon: Icon(symbolForVolume(volume)),
           ),
         ),
@@ -221,12 +278,28 @@ class _VolumeButtonState extends ConsumerState<VolumeButton> {
           left: left,
           top: opensUp ? null : rect.bottom + 8,
           bottom: opensUp ? info.overlaySize.height - rect.top + 8 : null,
-          child: _VolumePanel(
-            groupId: this,
-            onHover: _setHovering,
-            onClose: _close,
-            onChanged: _setLevel,
-            onChangeEnd: _commitLevel,
+          child: IgnorePointer(
+            // A closing fader is on its way out: the button and a fresh
+            // hover decide what happens next, not a panel halfway gone.
+            ignoring: !_showing,
+            child: FadeTransition(
+              opacity: _panelCurve,
+              child: ScaleTransition(
+                // The panel grows out of the edge nearest the button, so
+                // the motion points back to the control that raised it.
+                alignment: opensUp
+                    ? Alignment.bottomCenter
+                    : Alignment.topCenter,
+                scale: _panelScale,
+                child: _VolumePanel(
+                  groupId: this,
+                  onHover: _setHovering,
+                  onClose: _close,
+                  onChanged: _setLevel,
+                  onChangeEnd: _commitLevel,
+                ),
+              ),
+            ),
           ),
         );
       },

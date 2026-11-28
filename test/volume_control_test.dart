@@ -173,6 +173,24 @@ void main() {
     expect(_volumeSlider, findsNothing);
   });
 
+  testWidgets('the fader stays mounted while it fades out', (tester) async {
+    await _pump(tester);
+
+    await tester.tap(find.byType(VolumeButton));
+    await tester.pumpAndSettle();
+    expect(_volumeSlider, findsOneWidget);
+
+    await tester.tap(find.byType(VolumeButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    // Mid-fall the panel is still there, shrinking back into the button;
+    // only the end of the reverse removes it from the overlay.
+    expect(_volumeSlider, findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(_volumeSlider, findsNothing);
+  });
+
   testWidgets('the wheel over the button steps the level by five', (
     tester,
   ) async {
@@ -218,26 +236,28 @@ void main() {
     expect(_playback.volumes.last, greaterThan(60));
   });
 
-  testWidgets('a platform-played track disables the button', (tester) async {
+  testWidgets('a platform-played track hides the button', (tester) async {
     await _pump(tester);
     _playback.lockVolume();
     await tester.pumpAndSettle();
 
-    // MusicKit has no volume API: the control says the level belongs to the
-    // system instead of moving a rail that changes nothing.
-    final button = tester.widget<IconButton>(
+    // MusicKit has no volume API: the control leaves the row rather than
+    // sitting there greyed out beside the transport.
+    expect(
       find.descendant(
         of: find.byType(VolumeButton),
         matching: find.byType(IconButton),
       ),
+      findsNothing,
     );
-    expect(button.onPressed, isNull);
+    expect(find.byTooltip('Volume'), findsNothing);
     expect(
       find.byTooltip('The system player owns the level of this track'),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(tester.getSize(find.byType(VolumeButton)), Size.zero);
 
-    // Hovering must not raise a fader either.
+    // There is no button left to hover, so no fader can be raised.
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(
       pointer.hover(tester.getCenter(find.byType(VolumeButton))),
