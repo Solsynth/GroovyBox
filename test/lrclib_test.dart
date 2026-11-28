@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/library/lrclib.dart';
 import 'package:groovy_box/library/lyrics.dart';
 
-/// A stand-in for lrclib.net: exactly the two endpoints the client calls.
+/// A stand-in for Pulsar's LRCLIB proxy: exactly the two endpoints the client
+/// calls.
 class _FakeLrclib {
   _FakeLrclib(this._server);
 
@@ -31,7 +32,7 @@ class _FakeLrclib {
 
   Future<void> close() => _server.close(force: true);
 
-  /// The `/api/get` answer, keyed by nothing: one fixed record per test.
+  /// The `/get` answer, keyed by nothing: one fixed record per test.
   Map<String, Object?>? exact;
   List<Map<String, Object?>> searchResults = [];
 
@@ -53,7 +54,7 @@ class _FakeLrclib {
 
     response.headers.contentType = ContentType.json;
     switch (request.uri.path) {
-      case '/api/get':
+      case '/get':
         final record = exact;
         if (record == null) {
           response.statusCode = HttpStatus.notFound;
@@ -61,7 +62,7 @@ class _FakeLrclib {
         } else {
           response.write(jsonEncode(record));
         }
-      case '/api/search':
+      case '/search':
         response.write(jsonEncode(searchResults));
       default:
         response.statusCode = HttpStatus.notFound;
@@ -101,6 +102,7 @@ const _song = LyricsRequest(
 );
 
 Future<Lrclib> _client(_FakeLrclib fake) async => Lrclib(
+  baseUrl: fake.baseUrl,
   dio: Dio(
     BaseOptions(
       baseUrl: fake.baseUrl,
@@ -127,7 +129,7 @@ void main() {
     expect(lookup.result!.lyrics.lines.first.text, 'Look at the stars');
     expect(
       fake.requests.map((uri) => uri.path),
-      ['/api/get'],
+      ['/get'],
       reason: 'the exact endpoint answered, so no search is needed',
     );
     // The library's duration is rounded down and sent as whole seconds.
@@ -143,7 +145,7 @@ void main() {
     final lookup = await (await _client(fake)).findLyrics(_song);
 
     expect(lookup.result!.id, 8);
-    expect(fake.requests.map((uri) => uri.path), ['/api/get', '/api/search']);
+    expect(fake.requests.map((uri) => uri.path), ['/get', '/search']);
   });
 
   test('a search hit outside the runtime tolerance is rejected', () async {
@@ -211,7 +213,7 @@ void main() {
     expect(fake.requests, hasLength(1));
 
     // The exact endpoint failing on the limit also stops the search.
-    expect(fake.requests.single.path, '/api/get');
+    expect(fake.requests.single.path, '/get');
   });
 
   test('a song without an artist is not asked about', () async {

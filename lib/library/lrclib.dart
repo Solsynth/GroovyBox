@@ -2,9 +2,10 @@
 ///
 /// One [LyricsQuerySource] among several — a connected account that can find
 /// words for songs it does not hold joins it — and preferred over a library's
-/// unsynced block when LRCLIB has a timed one. The API needs no key; the
-/// client identifies itself and keeps to one request at a time with a short
-/// gap, because LRCLIB is a free service shared by everyone.
+/// unsynced block when LRCLIB has a timed one. The requests travel through
+/// Pulsar's `/lyrics/lrclib` endpoints rather than to lrclib.net directly: the
+/// server keeps the fleet's shared request gap and rate-limit window in one
+/// place, and this client only decides which record belongs to the recording.
 library;
 
 import 'dart:async';
@@ -17,28 +18,33 @@ import 'lyrics.dart';
 import 'lyrics_query.dart';
 import 'lyrics_store.dart';
 
-/// Client for `https://lrclib.net`.
+/// Client for the LRCLIB records Pulsar proxies.
 class Lrclib implements LyricsQuerySource {
-  Lrclib({Dio? dio, this.identity = defaultIdentity})
-    : _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              baseUrl: 'https://lrclib.net',
-              connectTimeout: const Duration(seconds: 8),
-              receiveTimeout: const Duration(seconds: 12),
-              responseType: ResponseType.json,
-              headers: {
-                'User-Agent': identity,
-                'Accept': 'application/json',
-              },
-              // A 404 is the API's "no such track"; it is read from the
-              // response rather than thrown. Only 5xx is a transport failure.
-              validateStatus: (status) => status != null && status < 500,
-            ),
-          );
+  Lrclib({
+    required String baseUrl,
+    Dio? dio,
+    this.identity = defaultIdentity,
+  }) : _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               baseUrl: baseUrl,
+               connectTimeout: const Duration(seconds: 8),
+               receiveTimeout: const Duration(seconds: 12),
+               responseType: ResponseType.json,
+               headers: {
+                 'User-Agent': identity,
+                 'Accept': 'application/json',
+               },
+               // A 404 is the API's "no such track"; it is read from the
+               // response rather than thrown. Only 5xx is a transport failure.
+               validateStatus: (status) => status != null && status < 500,
+             ),
+           );
 
   /// LRCLIB asks every client to name itself and to leave a way to be reached.
+  /// Pulsar sends the upstream identity now; this header names the app to the
+  /// proxy, where it is still useful when reading logs.
   static const defaultIdentity =
       '$kAppName/$kAppVersion (+https://github.com/littlesheep/GroovyBox)';
 
@@ -46,7 +52,9 @@ class Lrclib implements LyricsQuerySource {
   /// title and artist match: live takes, remasters and edits all collide.
   static const durationTolerance = Duration(seconds: 3);
 
-  /// Gap between requests, as the API docs ask for.
+  /// Gap between this device's requests. Pulsar enforces the fleet-wide gap
+  /// against LRCLIB; keeping one here means a single lookup's exact-then-search
+  /// pair does not queue at the proxy either.
   static const requestGap = Duration(milliseconds: 250);
 
   final Dio _dio;
@@ -54,7 +62,7 @@ class Lrclib implements LyricsQuerySource {
 
   /// Requests are chained so the next one starts only after the last answer
   /// plus [requestGap]; two lyrics requests in flight at once would double the
-  /// rate-limit cost for no benefit.
+  /// load for no benefit.
   Future<void> _queue = Future.value();
   DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -100,7 +108,7 @@ class Lrclib implements LyricsQuerySource {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
     return _serialized(null, () async {
-      final response = await _send('/api/search', {'q': trimmed});
+      final response = await _send('/search', {'q': trimmed});
       if (response == null || response.statusCode == 429) return null;
       if (response.statusCode != 200) return const [];
       final body = response.data;
@@ -150,11 +158,11 @@ class Lrclib implements LyricsQuerySource {
     return completer.future;
   }
 
-  /// `/api/get` — the exact-signature lookup.
+  /// `/get` — the exact-signature lookup.
   Future<LyricsLookup> _get(LyricsRequest song) async {
     final seconds = _seconds(song.duration);
     final album = song.album?.trim();
-    final response = await _send('/api/get', {
+    final response = await _send('/get', {
       'track_name': song.title.trim(),
       'artist_name': song.artist!.trim(),
       if (album != null && album.isNotEmpty) 'album_name': album,
@@ -175,9 +183,9 @@ class Lrclib implements LyricsQuerySource {
         : LyricsLookup(result: hit, settled: true);
   }
 
-  /// `/api/search` — keywords, then a local pick. At most 20 rows, no paging.
+  /// `/search` — keywords, then a local pick. At most 20 rows, no paging.
   Future<_SearchOutcome> _search(String title, String artist) async {
-    final response = await _send('/api/search', {
+    final response = await _send('/search', {
       'track_name': title,
       'artist_name': artist,
     });

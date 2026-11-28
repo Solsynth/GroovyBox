@@ -1,10 +1,11 @@
 /// Translating lyric lines with an LLM on the user's own Solar Network
-/// account, through Persona's OpenAI-compatible endpoint.
+/// account, through Pulsar's `/lyrics/translate` endpoint.
 ///
 /// Opt-in: the resolver asks for a translator only when this device has picked
 /// a model. Every word of a song then leaves the device for the account's AI
-/// service, which is a different bargain from the one the app makes with Google
-/// Translate for everyone.
+/// service — by way of Pulsar, which makes the Persona request with the same
+/// account grant — which is a different bargain from the one the app makes
+/// with Google Translate for everyone.
 ///
 /// The request is stateless on Persona's side (`/v1/chat/completions`), so a
 /// lyric translation never appears in the account's conversation list, never
@@ -12,9 +13,9 @@
 /// through Persona's `raw` agent — a transparent proxy with no system prompt of
 /// its own — so the translator's instructions are the only ones applied.
 ///
-/// The edge prefix is `persona`: the Solar Network gateway maps
-/// `/persona/<path>` onto Persona's `/api/<path>`, which is where the
-/// OpenAI-compatible routes are also mounted.
+/// The app still owns the prompt, the batching and the parsing; Pulsar owns
+/// the network call, so the gateway path and the shared request rules stay in
+/// one place.
 library;
 
 import 'dart:convert';
@@ -39,7 +40,8 @@ abstract class LineTranslator {
   Future<List<String?>> translate(List<String> lines, String targetLanguage);
 }
 
-/// A model Persona lists for this account (`GET /persona/models`).
+/// A model Persona lists for this account, read through Pulsar's
+/// `GET /lyrics/models`.
 class PersonaModel {
   const PersonaModel({
     required this.id,
@@ -78,9 +80,9 @@ class PersonaModel {
 /// instead of the whole song.
 const _kLinesPerRequest = 60;
 
-/// [LineTranslator] over Persona's stateless chat-completions endpoint.
-class PersonaLineTranslator implements LineTranslator {
-  PersonaLineTranslator({
+/// [LineTranslator] over Pulsar's stateless chat-completions proxy.
+class PulsarLineTranslator implements LineTranslator {
+  PulsarLineTranslator({
     required this.baseUrl,
     required this.session,
     required this.model,
@@ -126,7 +128,7 @@ class PersonaLineTranslator implements LineTranslator {
         produced++;
       }
     }
-    if (produced == 0) throw const PersonaTranslationException('empty reply');
+    if (produced == 0) throw const LyricsTranslationException('empty reply');
     return results;
   }
 
@@ -140,7 +142,7 @@ class PersonaLineTranslator implements LineTranslator {
     ].join('\n');
 
     final response = await _dio.post<Map<String, dynamic>>(
-      '$_issuer/persona/v1/chat/completions',
+      '$_issuer/pulsar/lyrics/translate',
       data: {
         // No agent_id: the three-part model addresses Persona's `raw` agent
         // directly, which carries no system prompt and no server tools.
@@ -183,15 +185,15 @@ class PersonaLineTranslator implements LineTranslator {
   }
 }
 
-/// Thrown when Persona answered but with nothing a translation could be read
-/// from. Distinct from a transport failure only so the caller's log says which
-/// half went wrong.
-class PersonaTranslationException implements Exception {
-  const PersonaTranslationException(this.message);
+/// Thrown when the service answered but with nothing a translation could be
+/// read from. Distinct from a transport failure only so the caller's log says
+/// which half went wrong.
+class LyricsTranslationException implements Exception {
+  const LyricsTranslationException(this.message);
   final String message;
 
   @override
-  String toString() => 'PersonaTranslationException: $message';
+  String toString() => 'LyricsTranslationException: $message';
 }
 
 /// Reads `n|text` lines back into index order.
@@ -259,9 +261,7 @@ String _languageName(String code) {
 }
 
 /// The account's model catalogue, empty when signed out or unreachable.
-final personaLyricsModelsProvider = FutureProvider<List<PersonaModel>>((
-  ref,
-) async {
+final lyricsModelsProvider = FutureProvider<List<PersonaModel>>((ref) async {
   final session = await ref.watch(solarpassSessionProvider.future);
   if (session == null) return const [];
   final config = ref.watch(solarpassConfigProvider);
@@ -273,7 +273,7 @@ final personaLyricsModelsProvider = FutureProvider<List<PersonaModel>>((
   );
   try {
     final response = await dio.get<List<dynamic>>(
-      '${config.serverUrl.replaceAll(RegExp(r'/+$'), '')}/persona/models',
+      '${config.serverUrl.replaceAll(RegExp(r'/+$'), '')}/pulsar/lyrics/models',
       options: Options(
         headers: {
           'Accept': 'application/json',
@@ -288,7 +288,7 @@ final personaLyricsModelsProvider = FutureProvider<List<PersonaModel>>((
           PersonaModel.fromJson(Map<String, dynamic>.from(entry)),
     ].where((model) => model.isChat && model.id.isNotEmpty).toList();
   } catch (error) {
-    debugPrint('[Persona] Model catalogue unavailable: $error');
+    debugPrint('[Pulsar] Model catalogue unavailable: $error');
     return const [];
   }
 });
@@ -299,15 +299,13 @@ final personaLyricsModelsProvider = FutureProvider<List<PersonaModel>>((
 ///
 /// Resolved per lookup rather than once: the model may be picked mid-session,
 /// and the session's token is refreshed underneath a long-lived resolver.
-final personaLyricsTranslatorProvider = FutureProvider<LineTranslator?>((
-  ref,
-) async {
+final lyricsLineTranslatorProvider = FutureProvider<LineTranslator?>((ref) async {
   final session = await ref.watch(solarpassSessionProvider.future);
   if (session == null) return null;
   final model = ref.watch(lyricsLlmModelProvider);
   if (model == null || model.isEmpty) return null;
   final config = ref.watch(solarpassConfigProvider);
-  return PersonaLineTranslator(
+  return PulsarLineTranslator(
     baseUrl: config.serverUrl,
     session: session,
     model: model,

@@ -143,9 +143,9 @@ than block you behind a form.
   playhead parked a third of the way down, a tap on a line seeking to it.
   `lib/library/lyrics_resolver.dart` decides where the words come from: the
   library first when it has *timed* lines, otherwise
-  [LRCLIB](https://lrclib.net) (`lib/library/lrclib.dart`, identified client,
-  one request at a time, `Retry-After` honoured), otherwise the library's plain
-  block. Every answer is stored in `lyrics_entries`
+  [LRCLIB](https://lrclib.net) (`lib/library/lrclib.dart`, asked through Pulsar
+  so the fleet keeps one shared request gap and `Retry-After` window), otherwise
+  the library's plain block. Every answer is stored in `lyrics_entries`
   (`lib/library/lyrics_store.dart`) against the canonical track, so the second
   play — and any play offline — never asks the network, and a re-tagged or
   re-linked song keeps its words. A confirmed miss is cached for a day; a
@@ -158,10 +158,11 @@ than block you behind a form.
   translation leaves the words, not a spinner.
   Translation is two engines behind one setting (`lib/library/lyrics_enricher.dart`):
   Google's free web endpoint, or — opt-in, once a model is picked under
-  Settings → Lyrics — the account's own Solar Network AI, through Persona's
-  stateless OpenAI-compatible route (`lib/library/lyrics_translator.dart`,
-  `POST /persona/v1/chat/completions` with the `raw` agent, so the request
-  writes no conversation, run or memory). The model answers numbered lines and
+  Settings → Lyrics — the account's own Solar Network AI, through Pulsar's
+  `/lyrics/translate` and `/lyrics/models` endpoints
+  (`lib/library/lyrics_translator.dart`). Pulsar makes the Persona request with
+  the account's own grant and the `raw` agent, so the request writes no
+  conversation, run or memory. The model answers numbered lines and
   a line it drops stays untranslated rather than shifting the rest. Either way
   the layer is stored with the language *and* the engine that wrote it, so
   turning the opt-in engine on or off re-translates from the cached words

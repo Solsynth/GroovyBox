@@ -1283,7 +1283,7 @@ class _LyricsLlmTile extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final session = ref.watch(solarpassSessionProvider).value;
-    final models = ref.watch(personaLyricsModelsProvider).value ?? const [];
+    final models = ref.watch(lyricsModelsProvider).value ?? const [];
     final current = ref.watch(lyricsLlmModelProvider);
     // A saved model the catalogue no longer lists stays selected: the account
     // may simply have failed to list it this time, and silently switching the
@@ -1386,7 +1386,7 @@ class _LyricsLlmTile extends ConsumerWidget {
   /// finished loading.
   static Future<String?> _firstAvailableModel(WidgetRef ref) async {
     try {
-      final models = await ref.read(personaLyricsModelsProvider.future);
+      final models = await ref.read(lyricsModelsProvider.future);
       return models.isEmpty ? null : models.first.id;
     } catch (_) {
       return null;

@@ -48,7 +48,8 @@ class _Library extends LibrarySource {
 
 /// LRCLIB replaced by a fixed answer, so the test never leaves the machine.
 class _FakeLrclib extends Lrclib {
-  _FakeLrclib(this.lookup);
+  _FakeLrclib(this.lookup)
+    : super(baseUrl: 'https://fleet.example/pulsar/lyrics/lrclib');
 
   final LyricsLookup lookup;
   int calls = 0;

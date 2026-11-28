@@ -2476,16 +2476,19 @@ final class LyricsStoreProvider
 
 String _$lyricsStoreHash() => r'e3ca18d1b54d16998bfade223ae93e351ac4a700';
 
-/// The LRCLIB client, shared so its rate-limit state is too.
+/// The LRCLIB client, pointed at Pulsar's proxy so the fleet keeps the shared
+/// request gap and rate-limit window in one place.
 
 @ProviderFor(lrclib)
 final lrclibProvider = LrclibProvider._();
 
-/// The LRCLIB client, shared so its rate-limit state is too.
+/// The LRCLIB client, pointed at Pulsar's proxy so the fleet keeps the shared
+/// request gap and rate-limit window in one place.
 
 final class LrclibProvider extends $FunctionalProvider<Lrclib, Lrclib, Lrclib>
     with $Provider<Lrclib> {
-  /// The LRCLIB client, shared so its rate-limit state is too.
+  /// The LRCLIB client, pointed at Pulsar's proxy so the fleet keeps the shared
+  /// request gap and rate-limit window in one place.
   LrclibProvider._()
     : super(
         from: null,
@@ -2519,7 +2522,7 @@ final class LrclibProvider extends $FunctionalProvider<Lrclib, Lrclib, Lrclib>
   }
 }
 
-String _$lrclibHash() => r'2be44ac976f498e84546d0f61047ca77fda7de3e';
+String _$lrclibHash() => r'd071ff81bd6cf5f192f9d3215f4b0230e6016ec6';
 
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
@@ -2655,7 +2658,7 @@ final class LyricsResolverProvider
   }
 }
 
-String _$lyricsResolverHash() => r'38edbd2717af832b8df648cb966558d07aa80959';
+String _$lyricsResolverHash() => r'7e83fd993674b198c51f6b0fa37cff74a376d3a2';
 
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.

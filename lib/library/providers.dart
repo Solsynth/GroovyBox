@@ -31,6 +31,7 @@ import 'store.dart';
 import 'track_identity.dart';
 import '../pulsar/lyrics_providers.dart';
 import '../pulsar/providers.dart';
+import '../solarpass/providers.dart';
 import 'snapshot_cache.dart';
 
 part 'providers.g.dart';
@@ -909,9 +910,16 @@ LyricsStore? lyricsStore(Ref ref) {
   );
 }
 
-/// The LRCLIB client, shared so its rate-limit state is too.
+/// The LRCLIB client, pointed at Pulsar's proxy so the fleet keeps the shared
+/// request gap and rate-limit window in one place.
 @Riverpod(keepAlive: true)
-Lrclib lrclib(Ref ref) => Lrclib();
+Lrclib lrclib(Ref ref) {
+  final server = ref
+      .watch(solarpassConfigProvider)
+      .serverUrl
+      .replaceAll(RegExp(r'/+$'), '');
+  return Lrclib(baseUrl: '$server/pulsar/lyrics/lrclib');
+}
 
 /// Every service that can find a song's words by title and artist, in the
 /// order they are asked.
@@ -949,7 +957,7 @@ Future<LyricsResolver> lyricsResolver(Ref ref) async => LyricsResolver(
   // Read per lookup, not watched: picking a model, or signing in, changes
   // which engine the next translation uses without rebuilding the resolver.
   enricherFor: () async => LyricsEnricher(
-    translator: await ref.read(personaLyricsTranslatorProvider.future),
+    translator: await ref.read(lyricsLineTranslatorProvider.future),
   ),
   // Read, not watch: the resolver is long-lived and must see the library list
   // as it is at the moment of a lookup, including one added mid-session.

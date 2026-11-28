@@ -115,7 +115,7 @@ class _FakeModel implements LineTranslator {
     String targetLanguage,
   ) async {
     calls.add(List<String>.from(lines));
-    if (fail) throw const PersonaTranslationException('refused');
+    if (fail) throw const LyricsTranslationException('refused');
     final parsed = parseNumberedLines(answer, lines.length);
     return parsed;
   }
@@ -291,7 +291,7 @@ void main() {
     });
   });
 
-  group('PersonaLineTranslator', () {
+  group('PulsarLineTranslator', () {
     test('sends the raw model and reads the numbered reply back', () async {
       RequestOptions? recorded;
       final dio = Dio();
@@ -312,7 +312,7 @@ void main() {
         );
       });
 
-      final translator = PersonaLineTranslator(
+      final translator = PulsarLineTranslator(
         baseUrl: 'https://api.solian.app/',
         session: const OAuthSession(accessToken: 'token'),
         model: 'openai/gpt-4.1-mini',
@@ -322,7 +322,7 @@ void main() {
       final translated = await translator.translate(['静かに', 'そして'], 'en');
 
       expect(translated, ['quietly', 'and']);
-      expect(recorded!.path, 'https://api.solian.app/persona/v1/chat/completions');
+      expect(recorded!.path, 'https://api.solian.app/pulsar/lyrics/translate');
       expect(
         recorded!.headers['Authorization'],
         'Bearer token',
@@ -360,7 +360,7 @@ void main() {
         );
       });
 
-      final translator = PersonaLineTranslator(
+      final translator = PulsarLineTranslator(
         baseUrl: 'https://api.solian.app',
         session: const OAuthSession(accessToken: 't'),
         model: 'openai/gpt-4.1-mini',
@@ -397,7 +397,7 @@ void main() {
         ),
       );
 
-      final translator = PersonaLineTranslator(
+      final translator = PulsarLineTranslator(
         baseUrl: 'https://api.solian.app',
         session: const OAuthSession(accessToken: 't'),
         model: 'openai/gpt-4.1-mini',
@@ -406,7 +406,7 @@ void main() {
 
       expect(
         () => translator.translate(['静かに'], 'en'),
-        throwsA(isA<PersonaTranslationException>()),
+        throwsA(isA<LyricsTranslationException>()),
       );
     });
   });
