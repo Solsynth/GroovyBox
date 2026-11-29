@@ -300,7 +300,7 @@ class PlayerTuning {
   final List<double> equalizerGains;
 
   const PlayerTuning({
-    this.seamless = false,
+    this.seamless = true,
     this.crossfadeSeconds = 0,
     this.balance = 0,
     this.equalizerPreset = EqualizerPreset.flat,
@@ -343,7 +343,7 @@ class PlayerTuningController extends Notifier<PlayerTuning> {
         : equalizerGainsFor(preset);
 
     return PlayerTuning(
-      seamless: prefs.getBool(_kSeamlessPlaybackKey) ?? false,
+      seamless: prefs.getBool(_kSeamlessPlaybackKey) ?? true,
       crossfadeSeconds: (prefs.getDouble(_kCrossfadeSecondsKey) ?? 0)
           .clamp(0, 12)
           .toDouble(),

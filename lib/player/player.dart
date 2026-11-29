@@ -198,9 +198,14 @@ class _PreloadedTrack {
 /// The transport. Created lazily and kept alive for the whole session.
 @Riverpod(keepAlive: true)
 class Playback extends Notifier<PlaybackState> implements AudioTransport {
-  Playback([Player? player]) : _injectedPlayer = player;
+  Playback([Player? player, Player Function()? playerFactory])
+    : _injectedPlayer = player,
+      _playerFactory = playerFactory;
 
   final Player? _injectedPlayer;
+
+  /// Builds the silent deck in tests, where a real libmpv is not available.
+  final Player Function()? _playerFactory;
   late Player _player;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
 
@@ -286,7 +291,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   @override
   PlaybackState build() {
-    _player = _injectedPlayer ?? Player();
+    _player = _injectedPlayer ?? _playerFactory?.call() ?? Player();
     _catalog = ref.read(libraryCatalogProvider);
     _tracker = PlayTracker(_catalog);
 
@@ -311,6 +316,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         if (spare != null) unawaited(_applyTuningTo(spare));
       }
       if (previous != null && !next.wantsPreload) {
+        // Turning both controls off mid-overlap has to put the old deck back
+        // on its own; discarding only the silent one would leave the fade
+        // timer believing it still owns the hand-over.
+        _abortCrossfade();
         _discardPreload();
       }
     });
@@ -455,7 +464,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Player _backgroundPlayer() {
     final existing = _sparePlayer;
     if (existing != null) return existing;
-    final player = Player();
+    final player = _playerFactory?.call() ?? Player();
     _sparePlayer = player;
     _wirePlayer(player);
     unawaited(_applyTuningTo(player));
@@ -645,6 +654,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       _discardPreload();
       return;
     }
+    // Both calls are awaits: the user may have paused, skipped or turned the
+    // crossfade off while the silent deck was starting.
+    if (!_crossfading || run != _crossfadeRun || _preload != preload) {
+      await player.stop();
+      return;
+    }
 
     void finish() {
       if (!_crossfading || run != _crossfadeRun) return;
@@ -678,12 +693,15 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _swapDeck(preload);
     unawaited(old.stop());
     final position = preload.player.state.position;
+    final reported = preload.player.state.duration;
     state = state.copyWith(
       currentIndex: preload.index,
       playing: true,
       buffering: false,
       position: position > Duration.zero ? position : Duration.zero,
-      duration: preload.duration > Duration.zero
+      duration: reported > Duration.zero
+          ? reported
+          : preload.duration > Duration.zero
           ? preload.duration
           : state.queue[preload.index].duration,
     );
@@ -734,12 +752,15 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // The old deck is the spare now; stopping it removes the previous track's
     // tail without unloading the deck the next preload will reuse.
     unawaited(old.stop());
+    final reported = preload.player.state.duration;
     state = state.copyWith(
       currentIndex: preload.index,
       playing: true,
       buffering: false,
       position: Duration.zero,
-      duration: preload.duration > Duration.zero
+      duration: reported > Duration.zero
+          ? reported
+          : preload.duration > Duration.zero
           ? preload.duration
           : state.queue[preload.index].duration,
     );

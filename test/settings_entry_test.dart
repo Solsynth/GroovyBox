@@ -215,4 +215,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(prefs.getString('app_preferred_playback_source'), kLocalSourceId);
   });
+
+  testWidgets('settings keeps the tone controls beside playback', (
+    tester,
+  ) async {
+    await _pumpShell(tester, const Size(900, 900));
+    await tester.tap(find.byIcon(Symbols.settings));
+    await tester.pumpAndSettle();
+
+    final seamless = find.text('Seamless playback');
+    await tester.scrollUntilVisible(
+      seamless,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+
+    // The three together are one card: a transition switch, the two faders,
+    // and the equalizer behind its own sheet.
+    expect(seamless, findsOneWidget);
+    expect(find.text('Crossfade'), findsOneWidget);
+    expect(find.text('Audio balance'), findsOneWidget);
+    expect(find.text('Equalizer'), findsOneWidget);
+
+    await tester.tap(find.text('Equalizer'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset'), findsOneWidget);
+    expect(find.text('16k'), findsOneWidget);
+    expect(find.text('Bass boost'), findsOneWidget);
+  });
 }

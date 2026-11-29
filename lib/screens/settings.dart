@@ -472,6 +472,9 @@ class _EqualizerSheet extends ConsumerWidget {
     return SafeArea(
       top: false,
       child: Center(
+        // A full-height sheet on a tall window would be mostly empty; sizing
+        // to the content keeps it the strip an equalizer should be.
+        heightFactor: 1,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: SingleChildScrollView(

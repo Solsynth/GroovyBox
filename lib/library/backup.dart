@@ -120,12 +120,15 @@ class BackupService {
 
     final dbData = data['database'];
     if (dbData is Map) {
-      if (dbData['tracks'] is List)
+      if (dbData['tracks'] is List) {
         tracksCount = (dbData['tracks'] as List).length;
-      if (dbData['lyrics'] is List)
+      }
+      if (dbData['lyrics'] is List) {
         lyricsCount = (dbData['lyrics'] as List).length;
-      if (dbData['plays'] is List)
+      }
+      if (dbData['plays'] is List) {
         playsCount = (dbData['plays'] as List).length;
+      }
     } else if (data['tracks'] is List) {
       // Direct database export
       tracksCount = (data['tracks'] as List).length;
