@@ -90,6 +90,15 @@
   "settingsRemoveLibrary": "Remove",
   "settingsNoLibraries": "Not connected to a library.",
   "settingsAddLibrary": "Add library",
+  "settingsLibraryDownload": "Download library",
+  "settingsLibraryDownloadTitle": "Download {}?",
+  "settingsLibraryDownloadMessage": "Every track in this library is added to the download queue and copied to this device. A large library can take a long time and a lot of storage.",
+  "settingsLibraryDownloadStart": "Download all",
+  "settingsLibraryDownloadReading": "Reading the library… {} tracks queued",
+  "settingsLibraryDownloadQueued": {
+    "one": "Queued {} track from {}",
+    "other": "Queued {} tracks from {}"
+  },
   "settingsSectionLibrary": "Library",
   "settingsOnThisDevice": "On this device",
   "settingsOnThisDeviceSubtitleEmpty": "Songs, lyrics and plays are kept locally.",
@@ -698,6 +707,17 @@
   "downloadsRunning": {
     "one": "{} download in progress",
     "other": "{} downloads in progress"
+  },
+  "downloadsQueue": "Download queue",
+  "downloadsQueueCount": "{} of {} saved",
+  "downloadsQueueWaiting": "Waiting",
+  "downloadsQueueReady": "Saved",
+  "downloadsSelectionRemove": "Remove downloads",
+  "downloadsSelectionRemoveTitle": "Remove the selected downloads?",
+  "downloadsSelectionRemoveMessage": "{} downloaded tracks are deleted from this device. They stay in their libraries and can be downloaded again.",
+  "downloadsSelectionRemoved": {
+    "one": "Removed {} download",
+    "other": "Removed {} downloads"
   },
   "downloadsAdded": {
     "one": "Saved {} track",

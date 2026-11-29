@@ -333,6 +333,22 @@ abstract interface class SimilarSource implements LibrarySource {
   Future<List<LibrarySong>> similarSongs(LibrarySong song, {int limit = 30});
 }
 
+/// A server library whose whole catalogue can be enumerated, for the
+/// "download the library" action.
+///
+/// An account-backed store has no such list: what the account holds is one
+/// question, what the store sells is another, and downloading both is not a
+/// thing a person asks for. A Subsonic or Jellyfin server, by contrast, *is*
+/// the shelf, so its albums can be walked and every track queued.
+abstract interface class WholeLibrarySource implements LibrarySource {
+  /// The library's tracks, album by album, in the server's browse order.
+  ///
+  /// A stream because a large library is many requests: the caller queues each
+  /// batch while the next album is read, instead of holding the whole
+  /// catalogue in memory and showing nothing until the last one.
+  Stream<List<LibrarySong>> allSongBatches();
+}
+
 /// A library whose search can reach past what the account holds.
 ///
 /// A server's library and its search are the same set: a Subsonic `search3`

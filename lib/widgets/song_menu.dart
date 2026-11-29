@@ -48,11 +48,18 @@ class SongMenuConfig {
   final String? removeLabel;
   final VoidCallback? onRemove;
 
+  /// Whether the track's own download action is offered.
+  ///
+  /// The downloads page supplies its own "Remove download" item so the removal
+  /// can ask first; without this flag the same command would appear twice.
+  final bool showDownload;
+
   const SongMenuConfig({
     this.queue,
     this.queueIndex,
     this.removeLabel,
     this.onRemove,
+    this.showDownload = true,
   });
 }
 
@@ -208,7 +215,7 @@ List<List<SongMenuItem>> buildSongMenuSections(
       icon: downloaded
           ? Symbols.download_done_rounded
           : Symbols.download_rounded,
-      onSelected: song.isRadio ? null : download,
+      onSelected: song.isRadio || !config.showDownload ? null : download,
     ),
     SongMenuItem(
       label: 'playerShare'.tr(),

@@ -130,7 +130,7 @@ class JellyfinAdapter implements LibraryAdapter {
 /// Jellyfin's item model is one flat `BaseItemDto` for albums, songs, artists
 /// and playlists, so mapping is a single pair of helpers over `/Items`.
 class JellyfinSource extends LibrarySource
-    implements RatedSource, SimilarSource {
+    implements RatedSource, SimilarSource, WholeLibrarySource {
   @override
   final SourceConfig config;
   final Dio _dio;
@@ -411,6 +411,30 @@ class JellyfinSource extends LibrarySource
       'Limit': size,
     });
     return [for (final item in items) _song(item)];
+  }
+
+  /// One paged `/Items` walk over every audio item the server holds.
+  ///
+  /// Unlike Subsonic, Jellyfin can answer the whole catalogue directly, so a
+  /// 500-track page is one request rather than one request per album.
+  @override
+  Stream<List<LibrarySong>> allSongBatches() async* {
+    const pageSize = 500;
+    var offset = 0;
+    while (true) {
+      final items = await _items({
+        'IncludeItemTypes': 'Audio',
+        'Recursive': true,
+        'SortBy': 'SortName',
+        'StartIndex': offset,
+        'Limit': pageSize,
+        'Fields': 'Genres,AlbumArtists,ArtistItems',
+      });
+      if (items.isEmpty) return;
+      yield [for (final item in items) _song(item)];
+      if (items.length < pageSize) return;
+      offset += items.length;
+    }
   }
 
   /// `/Users/{userId}/FavoriteItems/{itemId}`: PUT is a favourite, DELETE

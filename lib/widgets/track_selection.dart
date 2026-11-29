@@ -164,6 +164,11 @@ class SelectionToolbar extends StatelessWidget {
   final VoidCallback? onDownload;
   final VoidCallback? onRemove;
 
+  /// What the destructive action removes. A playlist loses the entry; the
+  /// downloads page loses the copy on this device, which is a different
+  /// promise and needs its own words.
+  final String? removeTooltip;
+
   const SelectionToolbar({
     super.key,
     required this.selection,
@@ -172,6 +177,7 @@ class SelectionToolbar extends StatelessWidget {
     this.onAddToPlaylist,
     this.onDownload,
     this.onRemove,
+    this.removeTooltip,
   });
 
   @override
@@ -251,7 +257,7 @@ class SelectionToolbar extends StatelessWidget {
               ),
             if (onRemove != null)
               _BarAction(
-                tooltip: 'playlistSelectionRemove'.tr(),
+                tooltip: removeTooltip ?? 'playlistSelectionRemove'.tr(),
                 icon: Symbols.delete_rounded,
                 color: scheme.error,
                 onPressed: enabled ? onRemove : null,

@@ -38,6 +38,60 @@ class _Server {
 
   Future<void> _handle(HttpRequest request) async {
     final path = request.uri.path;
+    if (path.endsWith('/rest/getAlbumList2')) {
+      final offset =
+          int.tryParse(request.uri.queryParameters['offset'] ?? '0') ?? 0;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'subsonic-response': {
+            'status': 'ok',
+            'albumList2': {
+              'album': offset == 0
+                  ? [
+                      {
+                        'id': 'a1',
+                        'name': 'Parachutes',
+                        'artist': 'Coldplay',
+                        'songCount': 1,
+                        'duration': 266,
+                      },
+                    ]
+                  : <Object>[],
+            },
+          },
+        }),
+      );
+      await request.response.close();
+      return;
+    }
+    if (path.endsWith('/rest/getAlbum')) {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'subsonic-response': {
+            'status': 'ok',
+            'album': {
+              'id': 'a1',
+              'name': 'Parachutes',
+              'artist': 'Coldplay',
+              'song': [
+                {
+                  'id': 's1',
+                  'title': 'Yellow',
+                  'artist': 'Coldplay',
+                  'album': 'Parachutes',
+                  'albumId': 'a1',
+                  'duration': 266,
+                },
+              ],
+            },
+          },
+        }),
+      );
+      await request.response.close();
+      return;
+    }
     if (path.endsWith('/rest/stream')) {
       request.response.headers.contentType = ContentType('audio', 'mpeg');
       request.response.contentLength = audio.length;
@@ -93,6 +147,73 @@ void main() {
     await server.close();
     await db.close();
     if (await directory.exists()) await directory.delete(recursive: true);
+  });
+
+  test('the queue counts what is ahead and weighs the track in flight', () {
+    const queued = LibrarySong(
+      sourceId: 'home',
+      id: 's2',
+      title: 'Sparks',
+      duration: Duration(minutes: 3),
+    );
+    const running = LibrarySong(
+      sourceId: 'home',
+      id: 's3',
+      title: 'Trouble',
+      duration: Duration(minutes: 3),
+    );
+    const failed = LibrarySong(
+      sourceId: 'home',
+      id: 's4',
+      title: 'Parachutes',
+      duration: Duration(minutes: 3),
+    );
+    final queue = DownloadQueue([
+      DownloadTask(
+        song: _song,
+        progress: const DownloadProgress(DownloadPhase.done),
+      ),
+      DownloadTask(
+        song: running,
+        progress: const DownloadProgress(DownloadPhase.running, fraction: 0.5),
+      ),
+      DownloadTask(
+        song: queued,
+        progress: const DownloadProgress(DownloadPhase.queued),
+      ),
+      DownloadTask(
+        song: failed,
+        progress: const DownloadProgress(
+          DownloadPhase.failed,
+          error: 'No answer',
+        ),
+      ),
+    ]);
+
+    expect(queue.total, 4);
+    expect(queue.done, 1);
+    expect(queue.running, 1);
+    expect(queue.queued, 1);
+    expect(queue.failed, 1);
+    expect(queue.remaining, 2);
+    expect(queue.isActive, isTrue);
+    expect(queue.current?.song.id, 's3');
+    // One finished track plus half of the one arriving, out of four.
+    expect(queue.fraction, closeTo(1.5 / 4, 1e-9));
+    // A finished track is in the downloads list below, not in the queue.
+    expect(queue.unfinished.map((task) => task.song.id), ['s3', 's2', 's4']);
+  });
+
+  test('a server library can be walked album by album', () async {
+    final source = SubsonicSource(server.config);
+
+    expect(source, isA<WholeLibrarySource>());
+    final batches = await (source as WholeLibrarySource)
+        .allSongBatches()
+        .toList();
+    expect(batches, hasLength(1));
+    expect(batches.single.single.title, 'Yellow');
+    expect(batches.single.single.album, 'Parachutes');
   });
 
   test('a downloaded track is the bytes the server served', () async {

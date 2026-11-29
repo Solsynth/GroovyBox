@@ -75,7 +75,7 @@ const _apiVersion = '1.16.1';
 /// [LibraryException] and returns the inner map. That keeps the individual
 /// endpoints readable and means no caller ever sees the envelope.
 class SubsonicSource extends LibrarySource
-    implements RatedSource, SimilarSource {
+    implements RatedSource, SimilarSource, WholeLibrarySource {
   @override
   final SourceConfig config;
   final Dio _dio;
@@ -364,6 +364,32 @@ class SubsonicSource extends LibrarySource
       for (final song in random['song'] as List)
         if (song is Map) _songFromJson(_stringKeyed(song)),
     ];
+  }
+
+  /// Walks the album list and asks each album for its songs.
+  ///
+  /// Subsonic has no "every song" endpoint; `getAlbumList2` is the only
+  /// complete, ordered catalogue it exposes. Albums are page size 500 because
+  /// that is the largest page servers commonly honour; a server that caps it
+  /// lower still advances by what it returned.
+  @override
+  Stream<List<LibrarySong>> allSongBatches() async* {
+    const pageSize = 500;
+    var offset = 0;
+    while (true) {
+      final page = await _albums(
+        limit: pageSize,
+        offset: offset,
+        type: 'alphabeticalByName',
+      );
+      if (page.isEmpty) return;
+      for (final album in page) {
+        final songs = await albumSongs(album.id);
+        if (songs.isNotEmpty) yield songs;
+      }
+      if (page.length < pageSize) return;
+      offset += page.length;
+    }
   }
 
   /// `getSimilarSongs2`: the server's own neighbours for a track.

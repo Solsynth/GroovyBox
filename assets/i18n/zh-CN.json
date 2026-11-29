@@ -89,6 +89,15 @@
   "settingsRemoveLibrary": "移除",
   "settingsNoLibraries": "尚未连接到任何曲库。",
   "settingsAddLibrary": "添加曲库",
+  "settingsLibraryDownload": "下载整个曲库",
+  "settingsLibraryDownloadTitle": "下载 {}？",
+  "settingsLibraryDownloadMessage": "这个曲库中的每首歌曲都会加入下载队列并复制到本设备。大型曲库可能需要很长时间，并占用大量存储空间。",
+  "settingsLibraryDownloadStart": "全部下载",
+  "settingsLibraryDownloadReading": "正在读取曲库… 已加入 {} 首",
+  "settingsLibraryDownloadQueued": {
+    "one": "已从 {} 加入 {} 首歌曲",
+    "other": "已从 {} 加入 {} 首歌曲"
+  },
   "settingsSectionLibrary": "曲库",
   "settingsOnThisDevice": "本设备",
   "settingsOnThisDeviceSubtitleEmpty": "歌曲、歌词与播放记录都保存在本地。",
@@ -697,6 +706,17 @@
   "downloadsRunning": {
     "one": "{} 个下载进行中",
     "other": "{} 个下载进行中"
+  },
+  "downloadsQueue": "下载队列",
+  "downloadsQueueCount": "已保存 {} / {}",
+  "downloadsQueueWaiting": "等待中",
+  "downloadsQueueReady": "已保存",
+  "downloadsSelectionRemove": "移除下载",
+  "downloadsSelectionRemoveTitle": "移除选中的下载？",
+  "downloadsSelectionRemoveMessage": "将从本设备删除 {} 首已下载歌曲。它们仍保留在原音乐库中，可以再次下载。",
+  "downloadsSelectionRemoved": {
+    "one": "已移除 {} 个下载",
+    "other": "已移除 {} 个下载"
   },
   "downloadsAdded": {
     "one": "已保存 {} 首歌曲",

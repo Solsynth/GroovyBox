@@ -579,6 +579,11 @@ class SongTrackRow extends ConsumerWidget {
   /// rows as targets rather than menus.
   final bool showMenu;
 
+  /// Whether that menu includes the track's own download action. A page that
+  /// supplies its own removal (the downloads page) turns it off so the same
+  /// command is not offered twice.
+  final bool showDownload;
+
   const SongTrackRow({
     super.key,
     required this.song,
@@ -595,6 +600,7 @@ class SongTrackRow extends ConsumerWidget {
     this.removeLabel,
     this.onRemove,
     this.showMenu = true,
+    this.showDownload = true,
   });
 
   @override
@@ -610,6 +616,7 @@ class SongTrackRow extends ConsumerWidget {
       queueIndex: queueIndex,
       removeLabel: removeLabel,
       onRemove: onRemove,
+      showDownload: showDownload,
     );
     final row = TrackRow(
       title: title ?? song.playing.title,

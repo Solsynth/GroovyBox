@@ -120,6 +120,95 @@ class DownloadProgress {
   static const idle = DownloadProgress(DownloadPhase.done);
 }
 
+/// One entry in the download queue: the track, and what is happening to it.
+///
+/// The controller's state is the queue itself. It is a map because every row
+/// and menu asks by key, and it is ordered because [DownloadsController.downloadAll]
+/// puts a batch in the order the user asked for it, which is the order a queue
+/// page draws.
+class DownloadTask {
+  final LibrarySong song;
+  final DownloadProgress progress;
+
+  const DownloadTask({required this.song, required this.progress});
+
+  String get key => _downloadKey(song);
+
+  DownloadPhase get phase => progress.phase;
+  double get fraction => progress.fraction;
+  String? get error => progress.error;
+  bool get active => progress.active;
+
+  DownloadTask withProgress(DownloadProgress progress) =>
+      DownloadTask(song: song, progress: progress);
+}
+
+/// The stable key for one track's queue entry.
+///
+/// Strings rather than [LibrarySong] because the model has no value equality:
+/// a map keyed by the song would mint a new entry on every rebuild.
+String _downloadKey(LibrarySong song) => '${song.sourceId}:${song.id}';
+
+/// The download queue as one picture: every entry in run order, plus the
+/// counts and overall fraction a queue header shows.
+///
+/// Built from [DownloadsController]'s state rather than stored beside it, so a
+/// queue page and the per-track controls in a menu can never disagree about
+/// whether a song is arriving.
+class DownloadQueue {
+  /// Every entry this session knows about, in the order it was queued.
+  final List<DownloadTask> entries;
+
+  DownloadQueue(Iterable<DownloadTask> entries)
+    : entries = List.unmodifiable(entries);
+
+  bool get isEmpty => entries.isEmpty;
+  bool get isNotEmpty => entries.isNotEmpty;
+
+  /// Entries waiting, in flight, or failed: what a queue page draws.
+  ///
+  /// A finished entry is left out because the track itself is now in the
+  /// downloads list, where it belongs. Keeping a second tick above it would
+  /// make the page say the same thing twice.
+  List<DownloadTask> get unfinished => [
+    for (final task in entries)
+      if (task.phase != DownloadPhase.done) task,
+  ];
+
+  bool get isActive => entries.any((task) => task.active);
+
+  DownloadTask? get current =>
+      entries.where((task) => task.phase == DownloadPhase.running).firstOrNull;
+
+  int get total => entries.length;
+  int get queued => _count(DownloadPhase.queued);
+  int get running => _count(DownloadPhase.running);
+  int get done => _count(DownloadPhase.done);
+  int get failed => _count(DownloadPhase.failed);
+  int get remaining => queued + running;
+
+  /// How much of the queue is on disk, counting the track in flight by the
+  /// fraction it has arrived.
+  ///
+  /// A failed track contributes nothing until it is retried, so the bar does
+  /// not claim bytes that were never written.
+  double get fraction {
+    if (entries.isEmpty) return 0;
+    var arrived = 0.0;
+    for (final task in entries) {
+      if (task.phase == DownloadPhase.done) {
+        arrived += 1;
+      } else if (task.phase == DownloadPhase.running) {
+        arrived += task.fraction.clamp(0.0, 1.0).toDouble();
+      }
+    }
+    return arrived / entries.length;
+  }
+
+  int _count(DownloadPhase phase) =>
+      entries.where((task) => task.phase == phase).length;
+}
+
 /// Copies a library's stream into the app's own storage and records it.
 ///
 /// The service owns the files; the database owns the rows. Both live behind
@@ -445,54 +534,103 @@ class DownloadService {
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 @Riverpod(keepAlive: true)
-class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
+class DownloadsController extends Notifier<Map<String, DownloadTask>> {
   @override
-  Map<String, DownloadProgress> build() => const {};
+  Map<String, DownloadTask> build() => const {};
 
-  static String keyOf(LibrarySong song) => '${song.sourceId}:${song.id}';
+  /// The last queued run, so a second page asking for downloads joins the
+  /// queue instead of opening its own connections beside it.
+  Future<void> _tail = Future<void>.value();
 
-  /// Downloads [songs] one at a time.
+  static String keyOf(LibrarySong song) => _downloadKey(song);
+
+  /// Adds [songs] to the download queue and completes when their run is done.
   ///
   /// Sequential rather than parallel on purpose: a queue that opens a dozen
   /// connections at once competes with playback for bandwidth, and a library
-  /// server is usually someone's home machine.
+  /// server is usually someone's home machine. Tracks are marked queued as a
+  /// batch before the first request, so the queue page can show what is still
+  /// ahead instead of only the track in flight.
   Future<int> downloadAll(List<LibrarySong> songs) async {
     final service = await ref.read(downloadServiceProvider.future);
     if (service == null) return 0;
+    final queued = await _enqueue(service, songs);
+    return queued.run == null ? 0 : await queued.run!;
+  }
+
+  /// Adds [songs] to the queue and returns how many were new, without waiting
+  /// for their bytes.
+  ///
+  /// This is the shape a whole-library download needs: the caller can keep
+  /// reading album pages and queuing them while the downloader works through
+  /// what it already has.
+  Future<int> enqueue(List<LibrarySong> songs) async {
+    final service = await ref.read(downloadServiceProvider.future);
+    if (service == null) return 0;
+    final queued = await _enqueue(service, songs);
+    queued.run?.ignore();
+    return queued.added;
+  }
+
+  Future<({int added, Future<int>? run})> _enqueue(
+    DownloadService service,
+    List<LibrarySong> songs,
+  ) async {
+    final pending = <LibrarySong>[];
+    for (final song in songs) {
+      final key = keyOf(song);
+      if (state[key]?.active ?? false) continue;
+      if (await service.isDownloaded(song)) continue;
+      pending.add(song);
+    }
+    if (pending.isEmpty) return (added: 0, run: null);
+
     if (!ref.read(networkStatusProvider)) {
-      for (final song in songs) {
-        if (await service.isDownloaded(song)) continue;
+      for (final song in pending) {
         _update(
-          keyOf(song),
+          song,
           DownloadProgress(
             DownloadPhase.failed,
             error: 'downloadsOffline'.tr(),
           ),
         );
       }
-      return 0;
+      return (added: 0, run: null);
     }
+
+    for (final song in pending) {
+      _update(song, const DownloadProgress(DownloadPhase.queued));
+    }
+
+    final run = _tail.then((_) => _run(service, pending));
+    // The tail only orders runs: a failure must not stop the next batch from
+    // starting, and every per-track failure is already caught inside [_run].
+    _tail = run.then<void>((_) {}, onError: (_) {});
+    return (added: pending.length, run: run);
+  }
+
+  Future<int> _run(DownloadService service, List<LibrarySong> songs) async {
     var done = 0;
     for (final song in songs) {
       final key = keyOf(song);
-      if (state[key]?.active ?? false) continue;
-      if (await service.isDownloaded(song)) continue;
-      _update(key, const DownloadProgress(DownloadPhase.queued));
+      // The entry can leave the queue while it waits: removed by the user, or
+      // saved by a run that was already in flight.
+      if (state[key]?.phase != DownloadPhase.queued) continue;
+      _update(song, const DownloadProgress(DownloadPhase.running));
       try {
-        _update(key, const DownloadProgress(DownloadPhase.running));
         await service.download(
           song,
           onProgress: (fraction) => _update(
-            key,
+            song,
             DownloadProgress(DownloadPhase.running, fraction: fraction),
           ),
         );
-        _update(key, const DownloadProgress(DownloadPhase.done));
+        _update(song, const DownloadProgress(DownloadPhase.done));
         done++;
       } catch (error) {
         debugPrint('[Downloads] ${song.title}: $error');
         _update(
-          key,
+          song,
           DownloadProgress(
             DownloadPhase.failed,
             error: describeDownloadError(error),
@@ -503,7 +641,16 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
 
     // A page that was already open — the downloads list, the offline album
     // grid — learns about the new files once, after the queue, not per track.
-    if (done > 0) _refreshReads();
+    if (done > 0) {
+      _refreshReads();
+      // Success has moved to the downloads list below. Leaving it in the
+      // queue would make the next batch's header count it as part of that
+      // batch, while a failed entry stays until it is retried or dismissed.
+      state = {
+        for (final entry in state.entries)
+          if (entry.value.phase != DownloadPhase.done) entry.key: entry.value,
+      };
+    }
     return done;
   }
 
@@ -519,6 +666,23 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
     _refreshReads();
   }
 
+  /// Removes several tracks' bytes and rows in one pass, refreshing once.
+  Future<void> removeMany(Iterable<LibrarySong> songs) async {
+    final service = await ref.read(downloadServiceProvider.future);
+    if (service == null) return;
+    final keys = <String>{};
+    for (final song in songs) {
+      await service.remove(song);
+      keys.add(keyOf(song));
+    }
+    if (keys.isEmpty) return;
+    state = {
+      for (final entry in state.entries)
+        if (!keys.contains(entry.key)) entry.key: entry.value,
+    };
+    _refreshReads();
+  }
+
   /// Empties the device of downloads.
   Future<void> removeAll() async {
     final service = await ref.read(downloadServiceProvider.future);
@@ -526,6 +690,13 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
     await service.removeAll();
     state = const {};
     _refreshReads();
+  }
+
+  /// Puts a failed entry back in the queue, in the place it already held.
+  Future<int> retry(String key) async {
+    final task = state[key];
+    if (task == null || task.active) return 0;
+    return downloadAll([task.song]);
   }
 
   /// Drops finished entries, so a page does not keep a stale tick forever.
@@ -538,8 +709,21 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
     };
   }
 
-  void _update(String key, DownloadProgress progress) =>
-      state = {...state, key: progress};
+  /// Drops every finished entry in one go, leaving whatever is still moving.
+  void dismissFinished() {
+    if (!state.values.any((task) => !task.active)) return;
+    state = {
+      for (final entry in state.entries)
+        if (entry.value.active) entry.key: entry.value,
+    };
+  }
+
+  void _update(LibrarySong song, DownloadProgress progress) {
+    state = {
+      ...state,
+      keyOf(song): DownloadTask(song: song, progress: progress),
+    };
+  }
 
   void _refreshReads() {
     ref.invalidate(downloadedTracksProvider);
@@ -552,6 +736,12 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
     ref.invalidate(isDownloadedProvider);
   }
 }
+
+/// The queue as a page draws it: entries in the order they will run, plus the
+/// totals a header shows.
+@riverpod
+DownloadQueue downloadQueue(Ref ref) =>
+    DownloadQueue(ref.watch(downloadsControllerProvider).values);
 
 /// A readable failure for one download: the server's own words when it gave
 /// any, resolved through its message key, and a generic line otherwise.

@@ -242,6 +242,24 @@ void main() {
     expect(albums.single.artId, 'al1');
   });
 
+  test('walks the whole catalogue for a library download', () async {
+    final config = await JellyfinAdapter().connect(
+      baseUrl: server.baseUrl,
+      username: 'me',
+      password: 'secret',
+    );
+    final source = JellyfinAdapter().sourceFor(config);
+
+    expect(source, isA<WholeLibrarySource>());
+    final batches = await (source as WholeLibrarySource)
+        .allSongBatches()
+        .toList();
+    expect(batches, hasLength(1));
+    expect(batches.single, hasLength(1));
+    expect(batches.single.single.id, 's1');
+    expect(batches.single.single.title, 'A Song');
+  });
+
   test('maps timed lyrics in ticks and treats 404 as no lyrics', () async {
     final config = await JellyfinAdapter().connect(
       baseUrl: server.baseUrl,

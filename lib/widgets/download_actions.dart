@@ -149,6 +149,38 @@ class CollectionDownloadButton extends ConsumerWidget {
   }
 }
 
+/// Asks before deleting several downloads from this device.
+///
+/// One download removes with a confirm that names the track. A batch cannot
+/// name them all, so it says how many bytes the user is choosing to give up.
+Future<bool> confirmDownloadRemoval(
+  BuildContext context, {
+  required int count,
+}) async {
+  final agreed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('downloadsSelectionRemoveTitle'.tr()),
+      content: Text('downloadsSelectionRemoveMessage'.tr(args: ['$count'])),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text('commonCancel'.tr()),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text('commonRemove'.tr()),
+        ),
+      ],
+    ),
+  );
+  return agreed == true;
+}
+
 /// The size a downloaded track takes, for the downloads page.
 String downloadSizeLine(DownloadedTrack track) =>
     formatBytes(track.row.sizeBytes);

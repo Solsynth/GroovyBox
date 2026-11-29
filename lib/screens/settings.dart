@@ -648,11 +648,22 @@ String _equalizerPresetLabel(EqualizerPreset preset) => switch (preset) {
 };
 
 /// The connected libraries: the only place one is renamed or removed.
-class _LibrariesSection extends ConsumerWidget {
+class _LibrariesSection extends ConsumerStatefulWidget {
   const _LibrariesSection();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LibrariesSection> createState() => _LibrariesSectionState();
+}
+
+class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
+  /// The library whose catalogue is being read for a whole-library download.
+  String? _busySourceId;
+
+  /// Tracks queued by the current read, for the settings row's status line.
+  int _queued = 0;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final sources = ref.watch(librarySourcesProvider);
     final failures = ref.watch(sourceFailuresProvider);
@@ -700,13 +711,43 @@ class _LibrariesSection extends ConsumerWidget {
                         ),
                       ),
                     ],
+                    if (_busySourceId == source.id) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'settingsLibraryDownloadReading'.tr(args: ['$_queued']),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 isThreeLine:
-                    failures[source.id] != null || digests[source.id] != null,
+                    failures[source.id] != null ||
+                    digests[source.id] != null ||
+                    _busySourceId == source.id,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (source is WholeLibrarySource)
+                      IconButton(
+                        tooltip: _busySourceId == source.id
+                            ? 'settingsLibraryDownloadReading'.tr(
+                                args: ['$_queued'],
+                              )
+                            : 'settingsLibraryDownload'.tr(),
+                        onPressed: _busySourceId == null
+                            ? () => _downloadLibrary(source)
+                            : null,
+                        icon: _busySourceId == source.id
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Symbols.download_rounded),
+                      ),
                     IconButton(
                       tooltip: 'settingsRenameLibrary'.tr(),
                       onPressed: () => _renameSource(context, ref, source),
@@ -816,6 +857,65 @@ class _LibrariesSection extends ConsumerWidget {
     // its links go; its songs, lyrics and plays stay, so re-adding the server
     // or adding another with the same tracks finds them again
     await ref.read(lyricsMaintenanceProvider.notifier).forgetSource(sourceId);
+  }
+
+  /// Reads a server's albums and queues every track as each page arrives.
+  ///
+  /// The download itself is not awaited: a library can be hours of bytes, and
+  /// the queue already reports that work. This method ends when the catalogue
+  /// has been read, which is what the row's spinner means.
+  Future<void> _downloadLibrary(LibrarySource source) async {
+    final whole = source as WholeLibrarySource;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!ref.read(networkStatusProvider)) {
+      messenger?.showSnackBar(SnackBar(content: Text('downloadsOffline'.tr())));
+      return;
+    }
+    final agreed = await _confirmAction(
+      context,
+      title: 'settingsLibraryDownloadTitle'.tr(args: [source.displayName]),
+      message: 'settingsLibraryDownloadMessage'.tr(),
+      confirmLabel: 'settingsLibraryDownloadStart'.tr(),
+    );
+    if (!agreed || !mounted) return;
+
+    setState(() {
+      _busySourceId = source.id;
+      _queued = 0;
+    });
+    try {
+      var queued = 0;
+      await for (final batch in whole.allSongBatches()) {
+        queued += await ref
+            .read(downloadsControllerProvider.notifier)
+            .enqueue(batch);
+        if (!mounted) return;
+        setState(() => _queued = queued);
+      }
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            queued == 0
+                ? 'downloadsNothingNew'.tr()
+                : 'settingsLibraryDownloadQueued'.plural(
+                    queued,
+                    args: [source.displayName],
+                  ),
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text(describeServerError(error))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busySourceId = null;
+          _queued = 0;
+        });
+      }
+    }
   }
 }
 

@@ -15,8 +15,7 @@ final downloadsControllerProvider = DownloadsControllerProvider._();
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 final class DownloadsControllerProvider
-    extends
-        $NotifierProvider<DownloadsController, Map<String, DownloadProgress>> {
+    extends $NotifierProvider<DownloadsController, Map<String, DownloadTask>> {
   /// What every download is doing right now, keyed `'sourceId:externalId'`.
   DownloadsControllerProvider._()
     : super(
@@ -37,47 +36,87 @@ final class DownloadsControllerProvider
   DownloadsController create() => DownloadsController();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(Map<String, DownloadProgress> value) {
+  Override overrideWithValue(Map<String, DownloadTask> value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<Map<String, DownloadProgress>>(
-        value,
-      ),
+      providerOverride: $SyncValueProvider<Map<String, DownloadTask>>(value),
     );
   }
 }
 
 String _$downloadsControllerHash() =>
-    r'255022647c1bb4e276289cde3caefa7e5ff80d73';
+    r'ed2f680b81b4c35268168a7ecb871fb5617f9c0f';
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 
 abstract class _$DownloadsController
-    extends $Notifier<Map<String, DownloadProgress>> {
-  Map<String, DownloadProgress> build();
+    extends $Notifier<Map<String, DownloadTask>> {
+  Map<String, DownloadTask> build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
     final ref =
-        this.ref
-            as $Ref<
-              Map<String, DownloadProgress>,
-              Map<String, DownloadProgress>
-            >;
+        this.ref as $Ref<Map<String, DownloadTask>, Map<String, DownloadTask>>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<
-                Map<String, DownloadProgress>,
-                Map<String, DownloadProgress>
-              >,
-              Map<String, DownloadProgress>,
+              AnyNotifier<Map<String, DownloadTask>, Map<String, DownloadTask>>,
+              Map<String, DownloadTask>,
               Object?,
               Object?
             >;
     return element.handleCreate(ref, build);
   }
 }
+
+/// The queue as a page draws it: entries in the order they will run, plus the
+/// totals a header shows.
+
+@ProviderFor(downloadQueue)
+final downloadQueueProvider = DownloadQueueProvider._();
+
+/// The queue as a page draws it: entries in the order they will run, plus the
+/// totals a header shows.
+
+final class DownloadQueueProvider
+    extends $FunctionalProvider<DownloadQueue, DownloadQueue, DownloadQueue>
+    with $Provider<DownloadQueue> {
+  /// The queue as a page draws it: entries in the order they will run, plus the
+  /// totals a header shows.
+  DownloadQueueProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'downloadQueueProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$downloadQueueHash();
+
+  @$internal
+  @override
+  $ProviderElement<DownloadQueue> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  DownloadQueue create(Ref ref) {
+    return downloadQueue(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(DownloadQueue value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<DownloadQueue>(value),
+    );
+  }
+}
+
+String _$downloadQueueHash() => r'df2013b62ba0b52a750905df7ac3513bdabf2bb9';
 
 /// Whether one library item is on this device.
 ///
