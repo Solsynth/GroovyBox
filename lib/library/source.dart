@@ -472,8 +472,8 @@ abstract interface class LibraryAdapter {
 
   /// Whether this platform can run the adapter at all.
   ///
-  /// Apple Music is iOS/macOS only, so the setup picker hides it elsewhere
-  /// rather than offering a connection that can only fail.
+  /// A provider whose backend is missing from this platform is hidden from
+  /// the setup picker rather than offered as a connection that can only fail.
   bool get isAvailable => true;
 
   /// Whether this adapter's form takes an address, a username and a password.

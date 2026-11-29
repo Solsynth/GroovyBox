@@ -140,7 +140,8 @@ class AppleMusicAdapter implements LibraryAdapter {
   @override
   bool get needsCredentials => false;
 
-  /// Only iOS and macOS 14+ can play what this adapter reads.
+  /// Every shipped platform has a MusicKit backend now (native on Apple
+  /// platforms and Android, MusicKit JS on Web, Windows and Linux).
   @override
   bool get isAvailable => AppleMusicSource.isSupported;
 
@@ -215,19 +216,14 @@ class AppleMusicSource extends LibrarySource
     }
   }
 
-  /// Compile-time switch (`--dart-define=APPLE_MUSIC_ALL_PLATFORMS=true`) to
-  /// enable Apple Music on non-Apple platforms (Android native SDK, Web,
-  /// Windows WebView2, Linux WebKitGTK). Automatically enabled when
-  /// `--dart-define=APPLE_MUSIC_DEVELOPER_TOKEN=...` is provided.
+  /// Compile-time escape hatch (`--dart-define=APPLE_MUSIC_ALL_PLATFORMS=false`)
+  /// for builds that do not want Apple Music on non-Apple platforms. It is on
+  /// by default: the MusicKit JS bridge ships with the app and covers Web,
+  /// Windows and Linux, while the native SDK covers Android.
   static const bool kAllPlatformsFlag = bool.fromEnvironment(
     'APPLE_MUSIC_ALL_PLATFORMS',
-    defaultValue: false,
+    defaultValue: true,
   );
-
-  /// Optional runtime switch for cross-platform Apple Music support on
-  /// non-Apple targets (Android, Windows, Linux, Web).
-  static bool crossPlatformEnabled =
-      kAllPlatformsFlag || kAppleMusicDeveloperToken.isNotEmpty;
 
   /// Optional switch to allow Apple Music web-player TTML lyrics retrieval
   /// (`amp-api.music.apple.com` `/syllable-lyrics` and `/lyrics`).
@@ -236,11 +232,16 @@ class AppleMusicSource extends LibrarySource
   static bool webLyricsEnabled =
       bool.fromEnvironment('APPLE_MUSIC_WEB_LYRICS', defaultValue: false);
 
-  /// Native MusicKit is always supported on iOS 15+ and macOS 14+.
-  /// Android (native MusicKit SDK), Windows (WebView2), Linux (WebKitGTK),
-  /// and Web (MusicKit JS) are supported when [crossPlatformEnabled] is on.
+  /// Every platform the app ships on has a MusicKit backend: native MusicKit
+  /// on iOS and macOS 14+, the native SDK on Android, and the MusicKit JS
+  /// bridge on Web, Windows and Linux. Reads are plain REST either way, so a
+  /// developer token is a credential the connect flow supplies, never a
+  /// reason to hide the provider from the picker.
+  ///
+  /// macOS 12/13 keep the old gate because that build has no player (the
+  /// native `ApplicationMusicPlayer` starts at macOS 14).
   static bool get isSupported {
-    if (kIsWeb) return crossPlatformEnabled;
+    if (kIsWeb) return kAllPlatformsFlag;
     if (Platform.isIOS) return true;
     if (Platform.isMacOS) {
       final match = RegExp(r'Version (\d+)')
@@ -249,7 +250,7 @@ class AppleMusicSource extends LibrarySource
       return major >= 14;
     }
     if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) {
-      return crossPlatformEnabled;
+      return kAllPlatformsFlag;
     }
     return false;
   }

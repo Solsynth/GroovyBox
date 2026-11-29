@@ -66,7 +66,6 @@ Future<OAuthSession?> pulsarSession(Ref ref) async {
         ref.read(pulsarClientProvider).fetchAppleMusicDeveloperToken(resolved);
     // Signing into SolarPass enables cloud-backed Apple Music developer tokens,
     // so non-Apple platforms can connect without bundling a local JWT.
-    AppleMusicSource.crossPlatformEnabled = true;
   } else {
     AppleMusicAdapter.cloudDeveloperTokenProvider = null;
   }
