@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/widgets/brand_mark.dart';
@@ -24,6 +25,20 @@ const _repositoryUrl = 'https://src.solsynth.dev/Solsynth/GroovyBox';
 
 /// The network GroovyBox signs in to for presence, sync and translation.
 const _solarNetworkUrl = 'https://solsynth.dev/products/solar-network';
+
+/// The studio that builds GroovyBox and runs Solar Network.
+const _solsynthUrl = 'https://solsynth.dev';
+
+/// Open release metadata, used to match the same recording across libraries.
+const _musicBrainzUrl = 'https://musicbrainz.org';
+
+/// The community lyric database behind the resolver's timed-lyrics fallback.
+const _lrclibUrl = 'https://lrclib.net';
+
+/// The self-hosted API bridge a connected NetEase Cloud Music account points
+/// its address at.
+const _neteaseApiUrl =
+    'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced';
 
 /// About: what this build is, where its source lives, and what it is built
 /// from.
@@ -74,22 +89,70 @@ class AboutScreen extends ConsumerWidget {
                 ],
               ),
             ),
-            SectionLabel('aboutOtherWorks'.tr()),
+            SectionLabel('aboutSolarNetworkEcosystem'.tr()),
             _Card(
               padding: _listCardPadding,
-              child: ListTile(
-                contentPadding: _rowPadding,
-                leading: Icon(
-                  Symbols.diversity_3_rounded,
-                  color: scheme.primary,
-                ),
-                title: Text('aboutSolarNetworkName'.tr()),
-                subtitle: Text('aboutSolarNetworkDescription'.tr()),
-                // An icon rather than a text button: a "See more" in the
-                // trailing slot squeezes the description into a column three
-                // words wide. The whole row is the target.
-                trailing: const Icon(Symbols.open_in_new_rounded),
-                onTap: () => _open(_solarNetworkUrl),
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: _rowPadding,
+                    leading: const _BrandLogo(
+                      asset: 'assets/images/solar-network.webp',
+                    ),
+                    title: Text('aboutSolarNetworkName'.tr()),
+                    subtitle: Text('aboutSolarNetworkDescription'.tr()),
+                    // An icon rather than a text button: a "See more" in the
+                    // trailing slot squeezes the description into a column
+                    // three words wide. The whole row is the target.
+                    trailing: const Icon(Symbols.open_in_new_rounded),
+                    onTap: () => _open(_solarNetworkUrl),
+                  ),
+                  ListTile(
+                    contentPadding: _rowPadding,
+                    leading: const _BrandLogo(
+                      asset: 'assets/images/solsynth.svg',
+                    ),
+                    title: Text('aboutSolsynthName'.tr()),
+                    subtitle: Text('aboutSolsynthDescription'.tr()),
+                    trailing: const Icon(Symbols.open_in_new_rounded),
+                    onTap: () => _open(_solsynthUrl),
+                  ),
+                ],
+              ),
+            ),
+            SectionLabel('aboutCredits'.tr()),
+            _Card(
+              padding: _listCardPadding,
+              child: Column(
+                children: [
+                  ListTile(
+                    contentPadding: _rowPadding,
+                    leading: Icon(Symbols.album_rounded, color: scheme.primary),
+                    title: Text('aboutMusicBrainzName'.tr()),
+                    subtitle: Text('aboutMusicBrainzDescription'.tr()),
+                    trailing: const Icon(Symbols.open_in_new_rounded),
+                    onTap: () => _open(_musicBrainzUrl),
+                  ),
+                  ListTile(
+                    contentPadding: _rowPadding,
+                    leading: Icon(
+                      Symbols.lyrics_rounded,
+                      color: scheme.primary,
+                    ),
+                    title: Text('aboutLrclibName'.tr()),
+                    subtitle: Text('aboutLrclibDescription'.tr()),
+                    trailing: const Icon(Symbols.open_in_new_rounded),
+                    onTap: () => _open(_lrclibUrl),
+                  ),
+                  ListTile(
+                    contentPadding: _rowPadding,
+                    leading: Icon(Symbols.api_rounded, color: scheme.primary),
+                    title: Text('aboutNeteaseApiName'.tr()),
+                    subtitle: Text('aboutNeteaseApiDescription'.tr()),
+                    trailing: const Icon(Symbols.open_in_new_rounded),
+                    onTap: () => _open(_neteaseApiUrl),
+                  ),
+                ],
               ),
             ),
             SectionLabel('aboutLegal'.tr()),
@@ -244,6 +307,47 @@ class _Hero extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A partner's app-icon tile, shown at [ListTile]'s leading size.
+///
+/// Solian ships a square bitmap tile, so it is rounded to match the app's icon
+/// treatment. Solsynth ships a transparent SVG whose dark arc is
+/// `currentColor`; there the theme supplies the foreground and the orange arc
+/// stays the studio's own.
+class _BrandLogo extends StatelessWidget {
+  final String asset;
+
+  const _BrandLogo({required this.asset});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final Widget logo;
+    if (asset.endsWith('.svg')) {
+      logo = SvgPicture.asset(
+        asset,
+        width: 40,
+        height: 40,
+        theme: SvgTheme(currentColor: theme.colorScheme.onSurface),
+      );
+    } else {
+      // The row's title already names the brand; the tile is the visual
+      // repeat, not a second label for assistive technology.
+      logo = Image.asset(
+        asset,
+        width: 40,
+        height: 40,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(SolRadius.sm),
+      child: logo,
     );
   }
 }

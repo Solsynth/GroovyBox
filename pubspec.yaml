@@ -18,6 +18,9 @@ dependencies:
   material_ui: ^1.11.1
   material_color_utilities: ^0.13.0
   material_symbols_icons: ^4.2960.0
+  # Solsynth's mark ships as SVG: its dark arc has to follow the theme, and a
+  # bitmap tile would either be black-on-black or carry a background square.
+  flutter_svg: ^2.5.0
   auto_route: ^11.2.0
   hooks_riverpod: ^3.5.0
   # JS plugin runtime (git, not a path copy): the same package Island uses.

@@ -50,3 +50,6 @@ app.*.map.json
 # Local secrets (e.g. APPLE_MUSIC_DEVELOPER_TOKEN)
 .env
 .env.local
+
+# Remotion trailer project
+trailer/
