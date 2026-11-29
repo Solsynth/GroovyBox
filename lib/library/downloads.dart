@@ -40,6 +40,15 @@ const kDownloadDirectory = 'downloads';
 /// for a playable one and a crash leaves no audio outside the sweep.
 const kDownloadStagingDirectory = 'staging';
 
+/// Marks the cover written beside a download when it travels as a song's art
+/// handle.
+///
+/// The rest of the handle is the row's path, relative to the download
+/// directory. A file URI would be simpler but is not stable: the support
+/// directory can move between launches (iOS changes the app's container on
+/// update), and a queued track must still find its cover on the other side.
+const kDownloadArtPrefix = 'groovybox-download:';
+
 /// One track kept on this device, as the downloads page lists it.
 class DownloadedTrack {
   final DownloadRow row;
@@ -162,6 +171,12 @@ class DownloadService {
   }
 
   /// The song a row describes, for the downloads page.
+  ///
+  /// The cover is the copy written beside the audio, named by a
+  /// [kDownloadArtPrefix] handle rather than by the library's art handle. A
+  /// downloaded song is played precisely when its library may be unreachable,
+  /// and the art handle it was downloaded under then names nothing this device
+  /// can ask for; the file beside the track is the cover that survived.
   LibrarySong songOf(DownloadRow row) => LibrarySong(
     sourceId: row.sourceId,
     id: row.externalId,
@@ -172,7 +187,7 @@ class DownloadService {
     duration: Duration(milliseconds: row.durationMs),
     track: row.trackNumber,
     discNumber: row.discNumber,
-    artId: row.artPath,
+    artId: row.artPath == null ? null : '$kDownloadArtPrefix${row.artPath}',
   );
 
   /// Whether [song] is already on this device.

@@ -56,6 +56,19 @@ class ArtworkCache {
   /// for one cover share one download.
   final Map<String, Future<File?>> _running = {};
 
+  /// Sizes this cache has already looked for one handle, so a page that asks
+  /// for the same cover at a second size does not scan the folder again.
+  final Map<String, Future<Set<int>>> _sizesByHandle = {};
+
+  /// Names currently in [directory], read once and kept in step with the
+  /// downloads this cache writes.
+  Set<String>? _fileNames;
+
+  /// The range a cover can have been requested at: every caller clamps its
+  /// pixel request before it reaches this cache.
+  static const int _minPixels = 64;
+  static const int _maxPixels = 1600;
+
   /// Bumped whenever [clear] deletes the folder.
   ///
   /// Callers that remember what they have already warmed use this as part of
@@ -68,6 +81,76 @@ class ArtworkCache {
     if (artId == null || artId.isEmpty) return null;
     final file = File(p.join(directory, _name(sourceId, artId, size)));
     return await file.exists() ? file : null;
+  }
+
+  /// A copy of one handle this device kept at any size.
+  ///
+  /// Online, a size that is not cached is fetched. Offline it cannot be, and a
+  /// cover kept for the dashboard or the dock is still this device's copy of
+  /// the picture: painting it beats showing a placeholder under the track the
+  /// user is looking at. The closest stored size to [preferredSize] wins,
+  /// preferring the larger on a tie so a request scales down rather than up.
+  Future<File?> existingAnySize(
+    String sourceId,
+    String? artId, {
+    required int preferredSize,
+  }) async {
+    if (artId == null || artId.isEmpty) return null;
+    final sizes = await _sizesOf(sourceId, artId);
+    if (sizes.isEmpty) return null;
+    final size = _closestSize(sizes, preferredSize);
+    final file = File(p.join(directory, _name(sourceId, artId, size)));
+    return await file.exists() ? file : null;
+  }
+
+  /// Every size this folder holds for one handle.
+  ///
+  /// The size is part of the name, not a folder, so the answer is a probe of
+  /// the range a cover is requested at against the folder's own listing. It is
+  /// kept per handle and per process: the player asks for one picture at two
+  /// sizes (the cover and its blurred field) and its dock asks again.
+  Future<Set<int>> _sizesOf(String sourceId, String artId) {
+    final key = '$sourceId\u0000$artId';
+    return _sizesByHandle.putIfAbsent(key, () async {
+      final names = await _names();
+      final sizes = <int>{};
+      for (var size = _minPixels; size <= _maxPixels; size++) {
+        if (names.contains(_name(sourceId, artId, size))) sizes.add(size);
+      }
+      return sizes;
+    });
+  }
+
+  Future<Set<String>> _names() async {
+    final known = _fileNames;
+    if (known != null) return known;
+    final names = <String>{};
+    try {
+      final handle = Directory(directory);
+      if (await handle.exists()) {
+        await for (final entry in handle.list()) {
+          if (entry is File) names.add(p.basename(entry.path));
+        }
+      }
+    } catch (error) {
+      // A folder the platform refuses is not a reason to fail the picture on
+      // top of it; the caller keeps its placeholder.
+      debugPrint('[Artwork] Could not read the cover folder: $error');
+    }
+    return _fileNames = names;
+  }
+
+  static int _closestSize(Set<int> sizes, int preferred) {
+    var best = sizes.first;
+    for (final size in sizes) {
+      final distance = (size - preferred).abs();
+      final bestDistance = (best - preferred).abs();
+      if (distance < bestDistance ||
+          (distance == bestDistance && size > best)) {
+        best = size;
+      }
+    }
+    return best;
   }
 
   /// The cover's file: from disk when present, otherwise downloaded once.
@@ -87,7 +170,15 @@ class ArtworkCache {
     final url = uri();
     if (url == null) return null;
     final name = _name(sourceId, artId, size);
-    return _running.putIfAbsent(name, () => _download(name, url, label: artId));
+    return _running
+        .putIfAbsent(name, () => _download(name, url, label: artId))
+        .then((file) {
+          // A new size just landed for this handle: an answer cached by
+          // [existingAnySize] before it did would still say only the old
+          // sizes exist.
+          if (file != null) _sizesByHandle.remove('$sourceId\u0000$artId');
+          return file;
+        });
   }
 
   /// The file for a remote image URL, if it is already on disk.
@@ -170,6 +261,7 @@ class ArtworkCache {
       final partial = File('${file.path}.part');
       await partial.writeAsBytes(bytes, flush: true);
       await partial.rename(file.path);
+      _fileNames?.add(name);
       return file;
     } catch (error) {
       debugPrint('[Artwork] Could not read image for $label: $error');
@@ -191,6 +283,8 @@ class ArtworkCache {
   /// Deletes every cached cover, for Settings.
   Future<void> clear() async {
     generation++;
+    _fileNames = <String>{};
+    _sizesByHandle.clear();
     final handle = Directory(directory);
     if (!await handle.exists()) return;
     await for (final entry in handle.list()) {

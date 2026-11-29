@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
+import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 /// Where a cover's pixels are: a file on disk, or a URL to paint.
 ///
@@ -79,6 +81,20 @@ final artworkPixelsProvider = FutureProvider.autoDispose
     .family<ArtworkPixels?, ArtworkHandle>((ref, handle) async {
       final artId = handle.artId;
       if (artId == null || artId.isEmpty) return null;
+      // A downloaded track names its cover by [kDownloadArtPrefix] and the
+      // path written beside the audio, not by the library's opaque art handle.
+      // It has to be answered before the source is consulted, because the
+      // whole point of a download is that the source may be gone — and even
+      // when it is still connected, its own handle for the picture is not this
+      // file.
+      if (artId.startsWith(kDownloadArtPrefix)) {
+        final directory = ref.watch(downloadDirectoryProvider);
+        if (directory == null) return null;
+        final file = File(
+          p.join(directory, artId.substring(kDownloadArtPrefix.length)),
+        );
+        return await file.exists() ? ArtworkFile(file) : null;
+      }
       final source = ref.watch(librarySourceByIdProvider)[handle.sourceId];
       if (source == null) return null;
       final direct = source.artworkUri(artId, size: handle.size);
@@ -92,8 +108,22 @@ final artworkPixelsProvider = FutureProvider.autoDispose
       // not a fallback here: painting it would put the network back on the
       // first frame of every cached page.
       if (!ref.watch(networkStatusProvider)) {
-        final file = await cache?.existing(handle.sourceId, artId, handle.size);
-        return file == null ? null : ArtworkFile(file);
+        final exact = await cache?.existing(
+          handle.sourceId,
+          artId,
+          handle.size,
+        );
+        if (exact != null) return ArtworkFile(exact);
+        // Another surface may have kept this cover at a size of its own — the
+        // dashboard's card, the dock's sleeve — and the player asks for a
+        // larger one. Offline there is nothing to fetch the missing size
+        // from, so the copy that exists is the picture.
+        final any = await cache?.existingAnySize(
+          handle.sourceId,
+          artId,
+          preferredSize: handle.size,
+        );
+        return any == null ? null : ArtworkFile(any);
       }
       // A platform that keeps no files (the web, a test) still paints a remote
       // cover the old way: the disk cache is an improvement where it exists,

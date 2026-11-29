@@ -108,6 +108,59 @@ void main() {
     expect(adapter.requests, hasLength(2));
   });
 
+  test('a cover kept at another size answers an offline request', () async {
+    final first = await cache.resolve(
+      'home',
+      'cover-1',
+      size: 396,
+      uri: () => Uri.parse('https://covers.example/cover.png'),
+    );
+    expect(first, isNotNull);
+
+    // The size the player paints was never fetched; offline it cannot be.
+    expect(await cache.existing('home', 'cover-1', 1024), isNull);
+
+    final any = await cache.existingAnySize(
+      'home',
+      'cover-1',
+      preferredSize: 1024,
+    );
+    expect(any?.path, first!.path);
+  });
+
+  test('the closest kept size wins when a handle has more than one', () async {
+    for (final size in [132, 396, 640]) {
+      await cache.resolve(
+        'home',
+        'cover-2',
+        size: size,
+        uri: () => Uri.parse('https://covers.example/$size.png'),
+      );
+    }
+
+    Future<String?> pick(int preferred) async {
+      final file = await cache.existingAnySize(
+        'home',
+        'cover-2',
+        preferredSize: preferred,
+      );
+      return file?.path;
+    }
+
+    expect(
+      await pick(400),
+      (await cache.existing('home', 'cover-2', 396))!.path,
+    );
+    expect(
+      await pick(100),
+      (await cache.existing('home', 'cover-2', 132))!.path,
+    );
+    expect(
+      await pick(1200),
+      (await cache.existing('home', 'cover-2', 640))!.path,
+    );
+  });
+
   test('clear removes covers and URL images alike', () async {
     final cover = await cache.resolveUrl(Uri.parse('https://a/cover.png'));
     final url = await cache.resolveUrl(Uri.parse('https://a/avatar.png'));
