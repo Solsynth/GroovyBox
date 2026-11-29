@@ -93,6 +93,19 @@ double solBottomChromeInset(BuildContext context) {
   return MediaQuery.viewPaddingOf(context).bottom + SolSpace.xl;
 }
 
+/// The device's own bottom safe-area inset, read from the view rather than
+/// from an ancestor that may have spent it.
+///
+/// Pages under the shell zero their own bottom padding so their last row does
+/// not reserve the home indicator twice (see `PageListView`). A sheet opens
+/// over that page and still has to clear the indicator, so it asks the view
+/// itself instead of trusting the `MediaQuery` it inherits.
+double solDeviceBottomInset(BuildContext context) {
+  final view = View.maybeOf(context);
+  if (view == null) return MediaQuery.viewPaddingOf(context).bottom;
+  return MediaQueryData.fromView(view).viewPadding.bottom;
+}
+
 /// Height of the floating now-playing capsule's content box.
 const double kNowPlayingDockHeight = 56.0;
 

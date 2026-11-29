@@ -468,9 +468,13 @@ class _EqualizerSheet extends ConsumerWidget {
     final gains = tuning.equalizerGains.length == kEqualizerBandCount
         ? tuning.equalizerGains
         : kFlatEqualizerGains;
+    // The sheet opens over a page whose own bottom padding was zeroed by the
+    // shell, so the inherited MediaQuery cannot answer this.
+    final safeBottom = solDeviceBottomInset(context);
 
     return SafeArea(
       top: false,
+      bottom: false,
       child: Center(
         // A full-height sheet on a tall window would be mostly empty; sizing
         // to the content keeps it the strip an equalizer should be.
@@ -478,11 +482,11 @@ class _EqualizerSheet extends ConsumerWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               SolSpace.xl,
               0,
               SolSpace.xl,
-              SolSpace.xl,
+              SolSpace.xl + safeBottom,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

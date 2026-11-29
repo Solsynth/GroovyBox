@@ -3,6 +3,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/responsive.dart';
 import '../core/theme.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/common.dart';
@@ -340,45 +341,52 @@ class _SolarpassConfigSheetState extends ConsumerState<_SolarpassConfigSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    // The settings page zeroes its own bottom padding for the shell's floating
+    // chrome, so the sheet reads the device inset from the view.
+    final safeBottom = solDeviceBottomInset(context);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        SolSpace.xl,
-        SolSpace.xl,
-        SolSpace.xl,
-        SolSpace.xl + bottomInset,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'solarpassConfigSheetTitle'.tr(),
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          SolSpace.xl,
+          SolSpace.xl,
+          SolSpace.xl,
+          SolSpace.xl + bottomInset + safeBottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'solarpassConfigSheetTitle'.tr(),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
-          const SizedBox(height: SolSpace.md),
-          TextField(
-            controller: _serverUrlController,
-            decoration: InputDecoration(
-              labelText: 'solarpassConfigServerUrl'.tr(),
-              hintText: SolarpassConfig.defaultServerUrl,
-              prefixIcon: const Icon(Symbols.dns_rounded),
+            const SizedBox(height: SolSpace.md),
+            TextField(
+              controller: _serverUrlController,
+              decoration: InputDecoration(
+                labelText: 'solarpassConfigServerUrl'.tr(),
+                hintText: SolarpassConfig.defaultServerUrl,
+                prefixIcon: const Icon(Symbols.dns_rounded),
+              ),
             ),
-          ),
-          const SizedBox(height: SolSpace.md),
-          TextField(
-            controller: _clientIdController,
-            decoration: InputDecoration(
-              labelText: 'solarpassConfigClientId'.tr(),
-              hintText: SolarpassConfig.defaultClientId,
-              prefixIcon: const Icon(Symbols.badge_rounded),
+            const SizedBox(height: SolSpace.md),
+            TextField(
+              controller: _clientIdController,
+              decoration: InputDecoration(
+                labelText: 'solarpassConfigClientId'.tr(),
+                hintText: SolarpassConfig.defaultClientId,
+                prefixIcon: const Icon(Symbols.badge_rounded),
+              ),
             ),
-          ),
-          const SizedBox(height: SolSpace.lg),
-          FilledButton(onPressed: _save, child: Text('commonSave'.tr())),
-        ],
+            const SizedBox(height: SolSpace.lg),
+            FilledButton(onPressed: _save, child: Text('commonSave'.tr())),
+          ],
+        ),
       ),
     );
   }
