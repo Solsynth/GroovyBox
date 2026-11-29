@@ -219,7 +219,9 @@ void main() {
   testWidgets('settings keeps the tone controls beside playback', (
     tester,
   ) async {
-    await _pumpShell(tester, const Size(900, 900));
+    // Compact, because that is the layout with a floating tab capsule under
+    // the sheet; the wide rail leaves the bottom to the dock alone.
+    await _pumpShell(tester, const Size(430, 900));
     await tester.tap(find.byIcon(Symbols.settings));
     await tester.pumpAndSettle();
 
@@ -243,5 +245,14 @@ void main() {
     expect(find.text('Reset'), findsOneWidget);
     expect(find.text('16k'), findsOneWidget);
     expect(find.text('Bass boost'), findsOneWidget);
+
+    // The sheet is pushed under the shell's floating chrome, so its last band
+    // keeps clear of the dock and the tab capsule as well as the home
+    // indicator.
+    final sheet = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView).last,
+    );
+    final padding = sheet.padding! as EdgeInsets;
+    expect(padding.bottom, greaterThan(SolSpace.xl));
   });
 }

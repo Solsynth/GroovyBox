@@ -66,7 +66,7 @@ EdgeInsets solContentPadding(
   BuildContext context, {
   required bool dockVisible,
 }) {
-  final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+  final safeBottom = solDeviceBottomInset(context);
   final dock = dockVisible ? kNowPlayingDockHeight + SolSpace.sm : 0.0;
   final nav = isWideScreen(context) ? 0.0 : kBottomNavHeight + SolSpace.md;
   return (
@@ -90,7 +90,7 @@ EdgeInsets solContentPadding(
 double solBottomChromeInset(BuildContext context) {
   final published = SolChromeInset.maybeOf(context);
   if (published != null) return published.inset;
-  return MediaQuery.viewPaddingOf(context).bottom + SolSpace.xl;
+  return solDeviceBottomInset(context) + SolSpace.xl;
 }
 
 /// The device's own bottom safe-area inset, read from the view rather than

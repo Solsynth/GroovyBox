@@ -16,6 +16,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/player/audio_tuning.dart';
+import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/solarpass/solarpass_section.dart';
@@ -468,9 +469,16 @@ class _EqualizerSheet extends ConsumerWidget {
     final gains = tuning.equalizerGains.length == kEqualizerBandCount
         ? tuning.equalizerGains
         : kFlatEqualizerGains;
-    // The sheet opens over a page whose own bottom padding was zeroed by the
-    // shell, so the inherited MediaQuery cannot answer this.
-    final safeBottom = solDeviceBottomInset(context);
+    // A sheet pushed by a tab's navigator lands under the shell's floating
+    // chrome, so its content has to clear the dock and the tab capsule as
+    // well as the home indicator.
+    final dockVisible = ref.watch(
+      playbackProvider.select((state) => state.current != null),
+    );
+    final bottomClearance = solChromeGeometry(
+      context,
+      dockVisible: dockVisible,
+    ).inset;
 
     return SafeArea(
       top: false,
@@ -486,7 +494,7 @@ class _EqualizerSheet extends ConsumerWidget {
               SolSpace.xl,
               0,
               SolSpace.xl,
-              SolSpace.xl + safeBottom,
+              bottomClearance,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
