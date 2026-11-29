@@ -339,6 +339,9 @@ those.
 
 ```sh
 flutter pub get
+# Android builds only: fix Gradle 9 / AGP 9 incompatibilities in the cargokit
+# copy that irondash_engine_context and super_native_extensions ship.
+dart tool/patch_cargokit.dart
 dart run build_runner build   # routes + riverpod providers
 flutter analyze
 flutter test

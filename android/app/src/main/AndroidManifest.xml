@@ -72,7 +72,7 @@
         </receiver>
         <!-- Apple MusicKit for Android Developer Token (ES256 JWT).
              Populated automatically from root `.env` (APPLE_MUSIC_DEVELOPER_TOKEN)
-             or overridden via --dart-define=APPLE_MUSIC_DEVELOPER_TOKEN=... -->
+             or overridden with a `dart-define` of the same name. -->
         <meta-data
             android:name="com.apple.android.music.DEVELOPER_TOKEN"
             android:value="${appleMusicDeveloperToken}" />

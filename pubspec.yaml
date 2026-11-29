@@ -60,7 +60,9 @@ dependencies:
   permission_handler: ^13.0.2
   file_picker: ^13.4.0
   share_plus: ^13.3.1
-  flutter_web_auth_2: ^5.1.0
+  # 6.x pulls desktop_webview_window 0.4, which builds against WebKitGTK 4.1 /
+  # libsoup3 instead of the 4.0 / libsoup2 pair current Ubuntu no longer ships.
+  flutter_web_auth_2: ^6.1.0
   url_launcher: ^6.3.3
   audio_metadata_reader: ^1.8.1
   # Vendored (packages/music_kit) so the darwin player exposes seek, guards
