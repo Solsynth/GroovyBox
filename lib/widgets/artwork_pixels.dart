@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -87,6 +88,13 @@ final artworkPixelsProvider = FutureProvider.autoDispose
       }
 
       final cache = ref.watch(artworkCacheProvider);
+      // Offline, a cover is whatever this device already kept. A remote URL is
+      // not a fallback here: painting it would put the network back on the
+      // first frame of every cached page.
+      if (!ref.watch(networkStatusProvider)) {
+        final file = await cache?.existing(handle.sourceId, artId, handle.size);
+        return file == null ? null : ArtworkFile(file);
+      }
       // A platform that keeps no files (the web, a test) still paints a remote
       // cover the old way: the disk cache is an improvement where it exists,
       // not a new requirement.

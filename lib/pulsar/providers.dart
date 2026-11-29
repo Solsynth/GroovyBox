@@ -13,6 +13,7 @@ import '../solarpass/models.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/activity.dart';
+import '../core/connectivity.dart';
 import '../library/aggregate.dart';
 import '../library/apple_adapter.dart';
 import '../library/apple_catalog_metadata.dart';
@@ -316,6 +317,9 @@ Future<Map<String, String>> pulsarPlaylistCovers(Ref ref) async {
     }
   }
   if (missing.isEmpty) return covers;
+  // A playlist's first-track cover is a network read; offline the list keeps
+  // whatever covers the records themselves carried.
+  if (!ref.watch(networkStatusProvider)) return covers;
 
   // A handful of playlists, one request each, in parallel: the page can draw
   // every row the moment this answers, and a row without a cover falls back
@@ -501,6 +505,7 @@ DateTime _monthsBefore(DateTime now, int months) {
 /// still shows the local listening story when the account is signed out.
 @riverpod
 Future<PulsarMediaStats?> pulsarTaste(Ref ref, TasteWindow window) async {
+  if (!ref.watch(networkStatusProvider)) return null;
   final session = ref.watch(pulsarSessionProvider).value;
   if (session == null) return null;
   final now = DateTime.now().toUtc();
@@ -515,6 +520,7 @@ Future<PulsarMediaStats?> pulsarTaste(Ref ref, TasteWindow window) async {
 class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
   @override
   Future<List<PlaylistItem>> build() async {
+    if (!ref.watch(networkStatusProvider)) return const [];
     final session = ref.watch(pulsarSessionProvider).value;
     if (session == null) return const [];
     return ref.watch(pulsarClientProvider).favourites(session);
@@ -523,6 +529,7 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
   /// Pushes one decision to the account. Best effort by design: the device's
   /// database is the record, and a fleet that is down must not undo a tap.
   Future<void> set(LibrarySong song, {required bool value}) async {
+    if (!ref.read(networkStatusProvider)) return;
     final session = await _validSession();
     if (session == null) return;
     final sources = ref.read(librarySourceByIdProvider);
@@ -1108,6 +1115,7 @@ Future<PulsarEntityMetadata?> pulsarArtistProfile(
 }) async {
   final trimmed = name.trim();
   if (trimmed.isEmpty) return null;
+  if (!ref.watch(networkStatusProvider)) return null;
   final appleClient = ref.watch(appleCatalogMetadataProvider);
   final pulsarClient = ref.watch(pulsarClientProvider);
   final session = ref.read(pulsarSessionProvider).value;
@@ -1145,6 +1153,7 @@ Future<PulsarEntityMetadata?> pulsarAlbumProfile(
 }) async {
   final trimmed = title.trim();
   if (trimmed.isEmpty) return null;
+  if (!ref.watch(networkStatusProvider)) return null;
   final appleClient = ref.watch(appleCatalogMetadataProvider);
   final pulsarClient = ref.watch(pulsarClientProvider);
   final session = ref.read(pulsarSessionProvider).value;
@@ -1213,6 +1222,7 @@ Future<String?> trackFallbackArtwork(
 }) async {
   final trimmed = title.trim();
   if (trimmed.isEmpty) return null;
+  if (!ref.watch(networkStatusProvider)) return null;
   try {
     return await ref
         .watch(appleCatalogMetadataProvider)

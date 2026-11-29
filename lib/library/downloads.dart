@@ -24,6 +24,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/connectivity.dart';
 import '../core/identity.dart';
 import '../data/local/library_database.dart';
 import 'models.dart';
@@ -60,6 +61,37 @@ class DownloadedTrack {
     required this.filePath,
     this.artPath,
   });
+}
+
+/// The downloads of one record, as the offline page lists them.
+///
+/// A download keeps only the tags the source gave it, so the grouping is the
+/// album name and artist the library wrote at download time. A track with no
+/// album is its own group rather than a pile called "Unknown album": a single
+/// kept song is still something the user chose to keep.
+class DownloadedAlbum {
+  final String key;
+  final String name;
+  final String? artist;
+  final String? artPath;
+  final List<DownloadedTrack> tracks;
+
+  const DownloadedAlbum({
+    required this.key,
+    required this.name,
+    required this.artist,
+    required this.artPath,
+    required this.tracks,
+  });
+
+  Duration get duration =>
+      tracks.fold(Duration.zero, (sum, track) => sum + track.song.duration);
+
+  int get sizeBytes =>
+      tracks.fold(0, (sum, track) => sum + track.row.sizeBytes);
+
+  /// Whether this group is one record rather than a kept single.
+  bool get isAlbum => tracks.first.song.album?.trim().isNotEmpty ?? false;
 }
 
 /// One track's download state, in the words a row shows.
@@ -124,9 +156,7 @@ class DownloadService {
           row: row,
           song: songOf(row),
           filePath: fileOf(row).path,
-          artPath: row.artPath == null
-              ? null
-              : p.join(directory, row.artPath!),
+          artPath: row.artPath == null ? null : p.join(directory, row.artPath!),
         ),
     ];
   }
@@ -137,8 +167,11 @@ class DownloadService {
     id: row.externalId,
     title: row.title,
     artist: row.artist,
+    albumArtist: row.albumArtist,
     album: row.album,
     duration: Duration(milliseconds: row.durationMs),
+    track: row.trackNumber,
+    discNumber: row.discNumber,
     artId: row.artPath,
   );
 
@@ -196,10 +229,7 @@ class DownloadService {
         uri.toString(),
         options: Options(
           responseType: ResponseType.stream,
-          headers: {
-            HttpHeaders.userAgentHeader: appUserAgent,
-            ...headers,
-          },
+          headers: {HttpHeaders.userAgentHeader: appUserAgent, ...headers},
           // A server that refuses is an answer: the status is checked below
           // so its own code reaches the caller instead of a bare exception.
           validateStatus: (_) => true,
@@ -224,7 +254,8 @@ class DownloadService {
     }
 
     final extension = _extensionOf(response, uri);
-    final name = '${_slug('${song.artist ?? ''} ${song.title}')}-'
+    final name =
+        '${_slug('${song.artist ?? ''} ${song.title}')}-'
         '${_hash('${song.sourceId}:${song.id}')}$extension';
     final target = File(p.join(directory, name));
     await partial.rename(target.path);
@@ -241,7 +272,10 @@ class DownloadService {
         durationMs: Value(song.duration.inMilliseconds),
         downloadedAt: DateTime.now(),
         artist: Value.absentIfNull(song.artist),
+        albumArtist: Value.absentIfNull(song.albumArtist),
         album: Value.absentIfNull(song.album),
+        trackNumber: Value.absentIfNull(song.track),
+        discNumber: Value.absentIfNull(song.discNumber),
         artPath: Value.absentIfNull(artPath),
       ),
     );
@@ -317,7 +351,10 @@ class DownloadService {
   ///
   /// Best effort: a library with no cover, or a cover that fails, still leaves
   /// a playable download.
-  Future<String?> _downloadArtwork(LibrarySource source, LibrarySong song) async {
+  Future<String?> _downloadArtwork(
+    LibrarySource source,
+    LibrarySong song,
+  ) async {
     final uri = source.artworkUri(song.artId, size: 600);
     if (uri == null) return null;
     final extension = switch (uri.path.toLowerCase()) {
@@ -407,6 +444,19 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
   Future<int> downloadAll(List<LibrarySong> songs) async {
     final service = await ref.read(downloadServiceProvider.future);
     if (service == null) return 0;
+    if (!ref.read(networkStatusProvider)) {
+      for (final song in songs) {
+        if (await service.isDownloaded(song)) continue;
+        _update(
+          keyOf(song),
+          DownloadProgress(
+            DownloadPhase.failed,
+            error: 'downloadsOffline'.tr(),
+          ),
+        );
+      }
+      return 0;
+    }
     var done = 0;
     for (final song in songs) {
       final key = keyOf(song);
@@ -436,6 +486,9 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
       }
     }
 
+    // A page that was already open — the downloads list, the offline album
+    // grid — learns about the new files once, after the queue, not per track.
+    if (done > 0) _refreshReads();
     return done;
   }
 
@@ -475,6 +528,7 @@ class DownloadsController extends Notifier<Map<String, DownloadProgress>> {
 
   void _refreshReads() {
     ref.invalidate(downloadedTracksProvider);
+    ref.invalidate(downloadedAlbumsProvider);
     ref.invalidate(downloadTotalsProvider);
     ref.invalidate(libraryStatsProvider);
     // Whether one track is on the device is a family: dropping the whole
@@ -535,6 +589,56 @@ class DownloadedTracks extends AsyncNotifier<List<DownloadedTrack>> {
     if (service == null) return const [];
     return service.all();
   }
+}
+
+/// The downloads grouped into the records they came from.
+///
+/// This is the offline library: every record the user kept, newest first, plus
+/// any single track that belongs to no record. The tracks inside one record
+/// follow the disc and track numbers the library tagged, so playing an album
+/// offline plays it in the order it was recorded.
+@Riverpod(keepAlive: true)
+Future<List<DownloadedAlbum>> downloadedAlbums(Ref ref) async {
+  final tracks = await ref.watch(downloadedTracksProvider.future);
+  final groups = <String, List<DownloadedTrack>>{};
+  for (final track in tracks) {
+    final album = track.song.album?.trim();
+    final credit = (track.song.albumArtist ?? track.song.artist ?? '').trim();
+    final key = album == null || album.isEmpty
+        ? 'track:${track.row.sourceId}:${track.row.externalId}'
+        : 'album:${album.toLowerCase()}\u0000${credit.toLowerCase()}';
+    groups.putIfAbsent(key, () => []).add(track);
+  }
+
+  final albums = <DownloadedAlbum>[];
+  for (final entry in groups.entries) {
+    final members = [...entry.value]..sort(_downloadOrder);
+    final first = members.first;
+    albums.add(
+      DownloadedAlbum(
+        key: entry.key,
+        name: first.song.album?.trim().isNotEmpty == true
+            ? first.song.album!.trim()
+            : first.song.title,
+        artist: first.song.albumArtist ?? first.song.artist,
+        artPath: members
+            .map((track) => track.artPath)
+            .whereType<String>()
+            .firstOrNull,
+        tracks: members,
+      ),
+    );
+  }
+  return albums;
+}
+
+/// The record's own order, and a stable one for tracks the tags did not place.
+int _downloadOrder(DownloadedTrack a, DownloadedTrack b) {
+  final disc = (a.song.discNumber ?? 1).compareTo(b.song.discNumber ?? 1);
+  if (disc != 0) return disc;
+  final track = (a.song.track ?? 1 << 30).compareTo(b.song.track ?? 1 << 30);
+  if (track != 0) return track;
+  return a.song.title.toLowerCase().compareTo(b.song.title.toLowerCase());
 }
 
 /// How many tracks are kept and how much room they take, for Settings.

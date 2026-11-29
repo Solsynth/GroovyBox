@@ -48,7 +48,7 @@ final class DownloadsControllerProvider
 }
 
 String _$downloadsControllerHash() =>
-    r'fbbde6bc7dae7806bb276ea78d2af52a3bd12393';
+    r'255022647c1bb4e276289cde3caefa7e5ff80d73';
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 
@@ -335,6 +335,67 @@ abstract class _$DownloadedTracks
     return element.handleCreate(ref, build);
   }
 }
+
+/// The downloads grouped into the records they came from.
+///
+/// This is the offline library: every record the user kept, newest first, plus
+/// any single track that belongs to no record. The tracks inside one record
+/// follow the disc and track numbers the library tagged, so playing an album
+/// offline plays it in the order it was recorded.
+
+@ProviderFor(downloadedAlbums)
+final downloadedAlbumsProvider = DownloadedAlbumsProvider._();
+
+/// The downloads grouped into the records they came from.
+///
+/// This is the offline library: every record the user kept, newest first, plus
+/// any single track that belongs to no record. The tracks inside one record
+/// follow the disc and track numbers the library tagged, so playing an album
+/// offline plays it in the order it was recorded.
+
+final class DownloadedAlbumsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<DownloadedAlbum>>,
+          List<DownloadedAlbum>,
+          FutureOr<List<DownloadedAlbum>>
+        >
+    with
+        $FutureModifier<List<DownloadedAlbum>>,
+        $FutureProvider<List<DownloadedAlbum>> {
+  /// The downloads grouped into the records they came from.
+  ///
+  /// This is the offline library: every record the user kept, newest first, plus
+  /// any single track that belongs to no record. The tracks inside one record
+  /// follow the disc and track numbers the library tagged, so playing an album
+  /// offline plays it in the order it was recorded.
+  DownloadedAlbumsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'downloadedAlbumsProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$downloadedAlbumsHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<List<DownloadedAlbum>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<DownloadedAlbum>> create(Ref ref) {
+    return downloadedAlbums(ref);
+  }
+}
+
+String _$downloadedAlbumsHash() => r'37f5f660257105cb040c808fccab577e893a211e';
 
 /// How many tracks are kept and how much room they take, for Settings.
 

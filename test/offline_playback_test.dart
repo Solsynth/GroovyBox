@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
@@ -83,12 +84,43 @@ class _Source extends LibrarySource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+/// A library this device owns: its file answers with no network at all.
+class _LocalSource extends LibrarySource {
+  _LocalSource(this.path);
+
+  final String path;
+
+  @override
+  SourceConfig get config => const SourceConfig(
+    id: 'local',
+    kind: LibraryKind.local,
+    baseUrl: '',
+    displayName: 'Local',
+  );
+
+  @override
+  Uri streamUri(LibrarySong song) => Uri.file(path);
+
+  @override
+  Uri? artworkUri(String? artId, {int size = 600}) => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 const _song = LibrarySong(
   sourceId: 'home',
   id: 's1',
   title: 'Yellow',
   artist: 'Coldplay',
   duration: Duration(seconds: 266),
+);
+
+const _localSong = LibrarySong(
+  sourceId: 'local',
+  id: 'imported.mp3',
+  title: 'Imported',
+  duration: Duration(seconds: 200),
 );
 
 void main() {
@@ -169,5 +201,54 @@ void main() {
     await container.read(playbackProvider.notifier).playQueue([_song]);
 
     expect(jsonEncode(player.opened), contains('yellow.mp3'));
+  });
+
+  test('a track that was never downloaded stays silent offline', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    player = _FakePlayer();
+    final remote = _Source();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        librarySourceByIdProvider.overrideWithValue({remote.id: remote}),
+        librarySourcesProvider.overrideWithValue([remote]),
+        networkStatusProvider.overrideWith(
+          () => NetworkStatus(initial: false, checkOnBuild: false),
+        ),
+        playbackProvider.overrideWith(() => Playback(player)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(playbackProvider.notifier).playQueue([_song]);
+
+    expect(player.opened, isEmpty);
+    expect(remote.streamed, 0);
+    expect(container.read(playbackProvider).playing, isFalse);
+  });
+
+  test('an imported file plays with no network', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    player = _FakePlayer();
+    final local = _LocalSource('${directory.path}/imported.mp3');
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        librarySourceByIdProvider.overrideWithValue({local.id: local}),
+        librarySourcesProvider.overrideWithValue([local]),
+        networkStatusProvider.overrideWith(
+          () => NetworkStatus(initial: false, checkOnBuild: false),
+        ),
+        playbackProvider.overrideWith(() => Playback(player)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(playbackProvider.notifier).playQueue([_localSong]);
+
+    expect(player.opened, hasLength(1));
+    expect(player.opened.single, contains('imported.mp3'));
   });
 }

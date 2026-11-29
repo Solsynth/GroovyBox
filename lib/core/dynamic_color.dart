@@ -20,6 +20,7 @@ import '../library/models.dart';
 import '../library/providers.dart';
 import '../library/source.dart';
 import '../player/player.dart';
+import 'connectivity.dart';
 import 'identity.dart';
 import 'theme.dart';
 
@@ -38,6 +39,13 @@ Future<Color?> coverSeed(Ref ref) async {
 
   final source = ref.watch(librarySourceByIdProvider)[song.sourceId];
   if (source == null) return null;
+
+  // A cover on this device can still colour the window offline; a remote one
+  // is not worth a request that cannot answer.
+  if (!ref.watch(networkStatusProvider)) {
+    final direct = source.artworkUri(song.artId, size: _analysisWidth);
+    if (direct == null || !direct.isScheme('file')) return null;
+  }
 
   final uri = await _coverUri(source, song);
   if (uri == null) return null;
@@ -80,8 +88,7 @@ Future<Uint8List?> _readBytes(Uri uri) async {
     if (uri.isScheme('file')) {
       return await File(uri.toFilePath()).readAsBytes();
     }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request = await client.getUrl(uri);
       request.headers.set(HttpHeaders.userAgentHeader, appUserAgent);
@@ -110,7 +117,10 @@ Future<Uint8List?> _readBytes(Uri uri) async {
 /// chroma, and a 128 px cover answers both without paying for a full-size
 /// bitmap or an animation's frames.
 Future<Color?> seedColorOfImage(Uint8List bytes) async {
-  final codec = await ui.instantiateImageCodec(bytes, targetWidth: _analysisWidth);
+  final codec = await ui.instantiateImageCodec(
+    bytes,
+    targetWidth: _analysisWidth,
+  );
   try {
     final frame = await codec.getNextFrame();
     final image = frame.image;
@@ -143,10 +153,7 @@ Future<Color?> seedColorOfRgba(Uint8List rgba) async {
   for (var i = 0; i + 3 < rgba.length; i += 4) {
     final a = rgba[i + 3];
     if (a < 0x80) continue;
-    final argb = (a << 24) |
-        (rgba[i] << 16) |
-        (rgba[i + 1] << 8) |
-        rgba[i + 2];
+    final argb = (a << 24) | (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
     population[argb] = (population[argb] ?? 0) + 1;
   }
   if (population.isEmpty) return null;

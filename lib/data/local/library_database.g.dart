@@ -5413,6 +5413,17 @@ class $DownloadsTable extends Downloads
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _albumArtistMeta = const VerificationMeta(
+    'albumArtist',
+  );
+  @override
+  late final GeneratedColumn<String> albumArtist = GeneratedColumn<String>(
+    'album_artist',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _albumMeta = const VerificationMeta('album');
   @override
   late final GeneratedColumn<String> album = GeneratedColumn<String>(
@@ -5433,6 +5444,28 @@ class $DownloadsTable extends Downloads
     type: DriftSqlType.int,
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _trackNumberMeta = const VerificationMeta(
+    'trackNumber',
+  );
+  @override
+  late final GeneratedColumn<int> trackNumber = GeneratedColumn<int>(
+    'track_number',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _discNumberMeta = const VerificationMeta(
+    'discNumber',
+  );
+  @override
+  late final GeneratedColumn<int> discNumber = GeneratedColumn<int>(
+    'disc_number',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _artPathMeta = const VerificationMeta(
     'artPath',
@@ -5465,8 +5498,11 @@ class $DownloadsTable extends Downloads
     sizeBytes,
     title,
     artist,
+    albumArtist,
     album,
     durationMs,
+    trackNumber,
+    discNumber,
     artPath,
     downloadedAt,
   ];
@@ -5531,6 +5567,15 @@ class $DownloadsTable extends Downloads
         artist.isAcceptableOrUnknown(data['artist']!, _artistMeta),
       );
     }
+    if (data.containsKey('album_artist')) {
+      context.handle(
+        _albumArtistMeta,
+        albumArtist.isAcceptableOrUnknown(
+          data['album_artist']!,
+          _albumArtistMeta,
+        ),
+      );
+    }
     if (data.containsKey('album')) {
       context.handle(
         _albumMeta,
@@ -5541,6 +5586,21 @@ class $DownloadsTable extends Downloads
       context.handle(
         _durationMsMeta,
         durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    }
+    if (data.containsKey('track_number')) {
+      context.handle(
+        _trackNumberMeta,
+        trackNumber.isAcceptableOrUnknown(
+          data['track_number']!,
+          _trackNumberMeta,
+        ),
+      );
+    }
+    if (data.containsKey('disc_number')) {
+      context.handle(
+        _discNumberMeta,
+        discNumber.isAcceptableOrUnknown(data['disc_number']!, _discNumberMeta),
       );
     }
     if (data.containsKey('art_path')) {
@@ -5601,6 +5661,10 @@ class $DownloadsTable extends Downloads
         DriftSqlType.string,
         data['${effectivePrefix}artist'],
       ),
+      albumArtist: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}album_artist'],
+      ),
       album: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}album'],
@@ -5609,6 +5673,14 @@ class $DownloadsTable extends Downloads
         DriftSqlType.int,
         data['${effectivePrefix}duration_ms'],
       )!,
+      trackNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}track_number'],
+      ),
+      discNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}disc_number'],
+      ),
       artPath: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}art_path'],
@@ -5641,8 +5713,14 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
   /// downloads page can name a track whose library is not connected.
   final String title;
   final String? artist;
+  final String? albumArtist;
   final String? album;
   final int durationMs;
+
+  /// The position the record gave the track, so an album played from disk
+  /// keeps the order it was recorded in rather than the order it was copied.
+  final int? trackNumber;
+  final int? discNumber;
 
   /// Cover written beside the download, or null when the library had none.
   final String? artPath;
@@ -5655,8 +5733,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
     required this.sizeBytes,
     required this.title,
     this.artist,
+    this.albumArtist,
     this.album,
     required this.durationMs,
+    this.trackNumber,
+    this.discNumber,
     this.artPath,
     required this.downloadedAt,
   });
@@ -5672,10 +5753,19 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
     if (!nullToAbsent || artist != null) {
       map['artist'] = Variable<String>(artist);
     }
+    if (!nullToAbsent || albumArtist != null) {
+      map['album_artist'] = Variable<String>(albumArtist);
+    }
     if (!nullToAbsent || album != null) {
       map['album'] = Variable<String>(album);
     }
     map['duration_ms'] = Variable<int>(durationMs);
+    if (!nullToAbsent || trackNumber != null) {
+      map['track_number'] = Variable<int>(trackNumber);
+    }
+    if (!nullToAbsent || discNumber != null) {
+      map['disc_number'] = Variable<int>(discNumber);
+    }
     if (!nullToAbsent || artPath != null) {
       map['art_path'] = Variable<String>(artPath);
     }
@@ -5694,10 +5784,19 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
       artist: artist == null && nullToAbsent
           ? const Value.absent()
           : Value(artist),
+      albumArtist: albumArtist == null && nullToAbsent
+          ? const Value.absent()
+          : Value(albumArtist),
       album: album == null && nullToAbsent
           ? const Value.absent()
           : Value(album),
       durationMs: Value(durationMs),
+      trackNumber: trackNumber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(trackNumber),
+      discNumber: discNumber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(discNumber),
       artPath: artPath == null && nullToAbsent
           ? const Value.absent()
           : Value(artPath),
@@ -5718,8 +5817,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
       sizeBytes: serializer.fromJson<int>(json['sizeBytes']),
       title: serializer.fromJson<String>(json['title']),
       artist: serializer.fromJson<String?>(json['artist']),
+      albumArtist: serializer.fromJson<String?>(json['albumArtist']),
       album: serializer.fromJson<String?>(json['album']),
       durationMs: serializer.fromJson<int>(json['durationMs']),
+      trackNumber: serializer.fromJson<int?>(json['trackNumber']),
+      discNumber: serializer.fromJson<int?>(json['discNumber']),
       artPath: serializer.fromJson<String?>(json['artPath']),
       downloadedAt: serializer.fromJson<DateTime>(json['downloadedAt']),
     );
@@ -5735,8 +5837,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
       'sizeBytes': serializer.toJson<int>(sizeBytes),
       'title': serializer.toJson<String>(title),
       'artist': serializer.toJson<String?>(artist),
+      'albumArtist': serializer.toJson<String?>(albumArtist),
       'album': serializer.toJson<String?>(album),
       'durationMs': serializer.toJson<int>(durationMs),
+      'trackNumber': serializer.toJson<int?>(trackNumber),
+      'discNumber': serializer.toJson<int?>(discNumber),
       'artPath': serializer.toJson<String?>(artPath),
       'downloadedAt': serializer.toJson<DateTime>(downloadedAt),
     };
@@ -5750,8 +5855,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
     int? sizeBytes,
     String? title,
     Value<String?> artist = const Value.absent(),
+    Value<String?> albumArtist = const Value.absent(),
     Value<String?> album = const Value.absent(),
     int? durationMs,
+    Value<int?> trackNumber = const Value.absent(),
+    Value<int?> discNumber = const Value.absent(),
     Value<String?> artPath = const Value.absent(),
     DateTime? downloadedAt,
   }) => DownloadRow(
@@ -5762,8 +5870,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
     sizeBytes: sizeBytes ?? this.sizeBytes,
     title: title ?? this.title,
     artist: artist.present ? artist.value : this.artist,
+    albumArtist: albumArtist.present ? albumArtist.value : this.albumArtist,
     album: album.present ? album.value : this.album,
     durationMs: durationMs ?? this.durationMs,
+    trackNumber: trackNumber.present ? trackNumber.value : this.trackNumber,
+    discNumber: discNumber.present ? discNumber.value : this.discNumber,
     artPath: artPath.present ? artPath.value : this.artPath,
     downloadedAt: downloadedAt ?? this.downloadedAt,
   );
@@ -5778,10 +5889,19 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
       sizeBytes: data.sizeBytes.present ? data.sizeBytes.value : this.sizeBytes,
       title: data.title.present ? data.title.value : this.title,
       artist: data.artist.present ? data.artist.value : this.artist,
+      albumArtist: data.albumArtist.present
+          ? data.albumArtist.value
+          : this.albumArtist,
       album: data.album.present ? data.album.value : this.album,
       durationMs: data.durationMs.present
           ? data.durationMs.value
           : this.durationMs,
+      trackNumber: data.trackNumber.present
+          ? data.trackNumber.value
+          : this.trackNumber,
+      discNumber: data.discNumber.present
+          ? data.discNumber.value
+          : this.discNumber,
       artPath: data.artPath.present ? data.artPath.value : this.artPath,
       downloadedAt: data.downloadedAt.present
           ? data.downloadedAt.value
@@ -5799,8 +5919,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
           ..write('sizeBytes: $sizeBytes, ')
           ..write('title: $title, ')
           ..write('artist: $artist, ')
+          ..write('albumArtist: $albumArtist, ')
           ..write('album: $album, ')
           ..write('durationMs: $durationMs, ')
+          ..write('trackNumber: $trackNumber, ')
+          ..write('discNumber: $discNumber, ')
           ..write('artPath: $artPath, ')
           ..write('downloadedAt: $downloadedAt')
           ..write(')'))
@@ -5816,8 +5939,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
     sizeBytes,
     title,
     artist,
+    albumArtist,
     album,
     durationMs,
+    trackNumber,
+    discNumber,
     artPath,
     downloadedAt,
   );
@@ -5832,8 +5958,11 @@ class DownloadRow extends DataClass implements Insertable<DownloadRow> {
           other.sizeBytes == this.sizeBytes &&
           other.title == this.title &&
           other.artist == this.artist &&
+          other.albumArtist == this.albumArtist &&
           other.album == this.album &&
           other.durationMs == this.durationMs &&
+          other.trackNumber == this.trackNumber &&
+          other.discNumber == this.discNumber &&
           other.artPath == this.artPath &&
           other.downloadedAt == this.downloadedAt);
 }
@@ -5846,8 +5975,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
   final Value<int> sizeBytes;
   final Value<String> title;
   final Value<String?> artist;
+  final Value<String?> albumArtist;
   final Value<String?> album;
   final Value<int> durationMs;
+  final Value<int?> trackNumber;
+  final Value<int?> discNumber;
   final Value<String?> artPath;
   final Value<DateTime> downloadedAt;
   const DownloadsCompanion({
@@ -5858,8 +5990,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
     this.sizeBytes = const Value.absent(),
     this.title = const Value.absent(),
     this.artist = const Value.absent(),
+    this.albumArtist = const Value.absent(),
     this.album = const Value.absent(),
     this.durationMs = const Value.absent(),
+    this.trackNumber = const Value.absent(),
+    this.discNumber = const Value.absent(),
     this.artPath = const Value.absent(),
     this.downloadedAt = const Value.absent(),
   });
@@ -5871,8 +6006,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
     required int sizeBytes,
     required String title,
     this.artist = const Value.absent(),
+    this.albumArtist = const Value.absent(),
     this.album = const Value.absent(),
     this.durationMs = const Value.absent(),
+    this.trackNumber = const Value.absent(),
+    this.discNumber = const Value.absent(),
     this.artPath = const Value.absent(),
     required DateTime downloadedAt,
   }) : sourceId = Value(sourceId),
@@ -5889,8 +6027,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
     Expression<int>? sizeBytes,
     Expression<String>? title,
     Expression<String>? artist,
+    Expression<String>? albumArtist,
     Expression<String>? album,
     Expression<int>? durationMs,
+    Expression<int>? trackNumber,
+    Expression<int>? discNumber,
     Expression<String>? artPath,
     Expression<DateTime>? downloadedAt,
   }) {
@@ -5902,8 +6043,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
       if (sizeBytes != null) 'size_bytes': sizeBytes,
       if (title != null) 'title': title,
       if (artist != null) 'artist': artist,
+      if (albumArtist != null) 'album_artist': albumArtist,
       if (album != null) 'album': album,
       if (durationMs != null) 'duration_ms': durationMs,
+      if (trackNumber != null) 'track_number': trackNumber,
+      if (discNumber != null) 'disc_number': discNumber,
       if (artPath != null) 'art_path': artPath,
       if (downloadedAt != null) 'downloaded_at': downloadedAt,
     });
@@ -5917,8 +6061,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
     Value<int>? sizeBytes,
     Value<String>? title,
     Value<String?>? artist,
+    Value<String?>? albumArtist,
     Value<String?>? album,
     Value<int>? durationMs,
+    Value<int?>? trackNumber,
+    Value<int?>? discNumber,
     Value<String?>? artPath,
     Value<DateTime>? downloadedAt,
   }) {
@@ -5930,8 +6077,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
       sizeBytes: sizeBytes ?? this.sizeBytes,
       title: title ?? this.title,
       artist: artist ?? this.artist,
+      albumArtist: albumArtist ?? this.albumArtist,
       album: album ?? this.album,
       durationMs: durationMs ?? this.durationMs,
+      trackNumber: trackNumber ?? this.trackNumber,
+      discNumber: discNumber ?? this.discNumber,
       artPath: artPath ?? this.artPath,
       downloadedAt: downloadedAt ?? this.downloadedAt,
     );
@@ -5961,11 +6111,20 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
     if (artist.present) {
       map['artist'] = Variable<String>(artist.value);
     }
+    if (albumArtist.present) {
+      map['album_artist'] = Variable<String>(albumArtist.value);
+    }
     if (album.present) {
       map['album'] = Variable<String>(album.value);
     }
     if (durationMs.present) {
       map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (trackNumber.present) {
+      map['track_number'] = Variable<int>(trackNumber.value);
+    }
+    if (discNumber.present) {
+      map['disc_number'] = Variable<int>(discNumber.value);
     }
     if (artPath.present) {
       map['art_path'] = Variable<String>(artPath.value);
@@ -5986,8 +6145,11 @@ class DownloadsCompanion extends UpdateCompanion<DownloadRow> {
           ..write('sizeBytes: $sizeBytes, ')
           ..write('title: $title, ')
           ..write('artist: $artist, ')
+          ..write('albumArtist: $albumArtist, ')
           ..write('album: $album, ')
           ..write('durationMs: $durationMs, ')
+          ..write('trackNumber: $trackNumber, ')
+          ..write('discNumber: $discNumber, ')
           ..write('artPath: $artPath, ')
           ..write('downloadedAt: $downloadedAt')
           ..write(')'))
@@ -10761,8 +10923,11 @@ typedef $$DownloadsTableCreateCompanionBuilder = DownloadsCompanion Function({
   required int sizeBytes,
   required String title,
   Value<String?> artist,
+  Value<String?> albumArtist,
   Value<String?> album,
   Value<int> durationMs,
+  Value<int?> trackNumber,
+  Value<int?> discNumber,
   Value<String?> artPath,
   required DateTime downloadedAt,
 });
@@ -10774,8 +10939,11 @@ typedef $$DownloadsTableUpdateCompanionBuilder = DownloadsCompanion Function({
   Value<int> sizeBytes,
   Value<String> title,
   Value<String?> artist,
+  Value<String?> albumArtist,
   Value<String?> album,
   Value<int> durationMs,
+  Value<int?> trackNumber,
+  Value<int?> discNumber,
   Value<String?> artPath,
   Value<DateTime> downloadedAt,
 });
@@ -10824,6 +10992,11 @@ class $$DownloadsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get albumArtist => $composableBuilder(
+    column: $table.albumArtist,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get album => $composableBuilder(
     column: $table.album,
     builder: (column) => ColumnFilters(column),
@@ -10831,6 +11004,16 @@ class $$DownloadsTableFilterComposer
 
   ColumnFilters<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get trackNumber => $composableBuilder(
+    column: $table.trackNumber,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get discNumber => $composableBuilder(
+    column: $table.discNumber,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10889,6 +11072,11 @@ class $$DownloadsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get albumArtist => $composableBuilder(
+    column: $table.albumArtist,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get album => $composableBuilder(
     column: $table.album,
     builder: (column) => ColumnOrderings(column),
@@ -10896,6 +11084,16 @@ class $$DownloadsTableOrderingComposer
 
   ColumnOrderings<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get trackNumber => $composableBuilder(
+    column: $table.trackNumber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get discNumber => $composableBuilder(
+    column: $table.discNumber,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -10942,11 +11140,26 @@ class $$DownloadsTableAnnotationComposer
   GeneratedColumn<String> get artist =>
       $composableBuilder(column: $table.artist, builder: (column) => column);
 
+  GeneratedColumn<String> get albumArtist => $composableBuilder(
+    column: $table.albumArtist,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get album =>
       $composableBuilder(column: $table.album, builder: (column) => column);
 
   GeneratedColumn<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get trackNumber => $composableBuilder(
+    column: $table.trackNumber,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get discNumber => $composableBuilder(
+    column: $table.discNumber,
     builder: (column) => column,
   );
 
@@ -10997,8 +11210,11 @@ class $$DownloadsTableTableManager
                 Value<int> sizeBytes = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String?> artist = const Value.absent(),
+                Value<String?> albumArtist = const Value.absent(),
                 Value<String?> album = const Value.absent(),
                 Value<int> durationMs = const Value.absent(),
+                Value<int?> trackNumber = const Value.absent(),
+                Value<int?> discNumber = const Value.absent(),
                 Value<String?> artPath = const Value.absent(),
                 Value<DateTime> downloadedAt = const Value.absent(),
               }) => DownloadsCompanion(
@@ -11009,8 +11225,11 @@ class $$DownloadsTableTableManager
                 sizeBytes: sizeBytes,
                 title: title,
                 artist: artist,
+                albumArtist: albumArtist,
                 album: album,
                 durationMs: durationMs,
+                trackNumber: trackNumber,
+                discNumber: discNumber,
                 artPath: artPath,
                 downloadedAt: downloadedAt,
               ),
@@ -11023,8 +11242,11 @@ class $$DownloadsTableTableManager
                 required int sizeBytes,
                 required String title,
                 Value<String?> artist = const Value.absent(),
+                Value<String?> albumArtist = const Value.absent(),
                 Value<String?> album = const Value.absent(),
                 Value<int> durationMs = const Value.absent(),
+                Value<int?> trackNumber = const Value.absent(),
+                Value<int?> discNumber = const Value.absent(),
                 Value<String?> artPath = const Value.absent(),
                 required DateTime downloadedAt,
               }) => DownloadsCompanion.insert(
@@ -11035,8 +11257,11 @@ class $$DownloadsTableTableManager
                 sizeBytes: sizeBytes,
                 title: title,
                 artist: artist,
+                albumArtist: albumArtist,
                 album: album,
                 durationMs: durationMs,
+                trackNumber: trackNumber,
+                discNumber: discNumber,
                 artPath: artPath,
                 downloadedAt: downloadedAt,
               ),

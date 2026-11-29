@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -23,6 +24,9 @@ class _Source extends LibrarySource {
   /// Flipped to make the next read fail, which is the offline case.
   bool failing = false;
 
+  /// How many times the source was actually asked.
+  int reads = 0;
+
   @override
   final String id = 'home';
 
@@ -36,6 +40,7 @@ class _Source extends LibrarySource {
 
   @override
   Future<List<LibraryAlbum>> recentlyAdded({int limit = 50}) async {
+    reads++;
     if (delay > Duration.zero) await Future<void>.delayed(delay);
     if (failing) throw const LibraryException('server is down');
     return [
@@ -93,10 +98,7 @@ void main() {
 
     // The refresh lands afterwards and replaces the page with the new answer.
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(
-      second.read(recentAlbumsProvider).value!.single.name,
-      'Today',
-    );
+    expect(second.read(recentAlbumsProvider).value!.single.name, 'Today');
     // And the stored copy follows, so the next launch draws the new page.
     expect(
       (await second.read(snapshotCacheProvider)!.totals()).count,
@@ -104,9 +106,10 @@ void main() {
       reason: 'one shelf is one row, replaced rather than appended',
     );
     expect(
-      (await second.read(snapshotCacheProvider)!.read(
-        SnapshotKeys.recentAlbums,
-      ))!.contains('Today'),
+      (await second
+              .read(snapshotCacheProvider)!
+              .read(SnapshotKeys.recentAlbums))!
+          .contains('Today'),
       isTrue,
     );
     await second.read(recentAlbumsProvider.future);
@@ -121,10 +124,7 @@ void main() {
 
     // A launch where the library is gone: the page must not turn into an
     // error screen over music the user can still browse.
-    final offline = await _container(
-      _Source('Today')..failing = true,
-      db,
-    );
+    final offline = await _container(_Source('Today')..failing = true, db);
     final drawn = await offline.read(recentAlbumsProvider.future);
     expect(drawn.single.name, 'Yesterday');
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -135,20 +135,50 @@ void main() {
     expect(offline.read(sourceFailuresProvider).keys, ['home']);
   });
 
-  test('an explicit refresh asks the network instead of the snapshot', () async {
+  test('offline draws the stored answer without asking the source', () async {
     final db = LibraryDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
     final first = await _container(_Source('Yesterday'), db);
     await first.read(recentAlbumsProvider.future);
 
-    final second = await _container(_Source('Today'), db);
-    // Read once to load the snapshot, then refresh: the refresh is the user
-    // asking for the answer, and it must not be answered from disk.
-    await second.read(recentAlbumsProvider.future);
-    await second.read(recentAlbumsProvider.notifier).refresh();
-    expect(second.read(recentAlbumsProvider).value!.single.name, 'Today');
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final source = _Source('Today');
+    final offline = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(db),
+        librarySourcesProvider.overrideWithValue([source]),
+        networkStatusProvider.overrideWith(
+          () => NetworkStatus(initial: false, checkOnBuild: false),
+        ),
+      ],
+    );
+    addTearDown(offline.dispose);
+
+    final drawn = await offline.read(recentAlbumsProvider.future);
+    expect(drawn.single.name, 'Yesterday');
+    expect(source.reads, 0, reason: 'offline is a disk read, not a request');
   });
+
+  test(
+    'an explicit refresh asks the network instead of the snapshot',
+    () async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final first = await _container(_Source('Yesterday'), db);
+      await first.read(recentAlbumsProvider.future);
+
+      final second = await _container(_Source('Today'), db);
+      // Read once to load the snapshot, then refresh: the refresh is the user
+      // asking for the answer, and it must not be answered from disk.
+      await second.read(recentAlbumsProvider.future);
+      await second.read(recentAlbumsProvider.notifier).refresh();
+      expect(second.read(recentAlbumsProvider).value!.single.name, 'Today');
+    },
+  );
 
   test('a tracklist survives as a snapshot and is restored in order', () async {
     final db = LibraryDatabase(NativeDatabase.memory());
@@ -173,9 +203,8 @@ void main() {
     ];
 
     await cache.storeSongs(key, songs);
-    final restored = await SnapshotCache(
-      db,
-    ).restoreList(key, LibrarySong.fromJson);
+    final restored = await SnapshotCache(db)
+        .restoreList(key, LibrarySong.fromJson);
 
     expect([for (final song in restored!) song.id], ['one', 'two']);
     expect(restored.first.artist, 'An artist');
@@ -195,9 +224,12 @@ void main() {
         storedAt: DateTime.now(),
       ),
     );
-    expect(await SnapshotCache(db).restoreList('recentAlbums', (json) {
-      throw const FormatException('older shape');
-    }), isNull);
+    expect(
+      await SnapshotCache(db).restoreList('recentAlbums', (json) {
+        throw const FormatException('older shape');
+      }),
+      isNull,
+    );
   });
 
   test('pruning forgets only what was last written too long ago', () async {
@@ -208,16 +240,15 @@ void main() {
       LibrarySnapshotRow(key: 'stale', body: '[]', storedAt: old),
     );
     await db.putLibrarySnapshot(
-      LibrarySnapshotRow(
-        key: 'fresh',
-        body: '[]',
-        storedAt: DateTime.now(),
-      ),
+      LibrarySnapshotRow(key: 'fresh', body: '[]', storedAt: DateTime.now()),
     );
 
-    expect(await db.pruneLibrarySnapshots(DateTime.now().subtract(
-      const Duration(days: 30),
-    )), 1);
+    expect(
+      await db.pruneLibrarySnapshots(
+        DateTime.now().subtract(const Duration(days: 30)),
+      ),
+      1,
+    );
     expect(await db.librarySnapshot('stale'), isNull);
     expect(await db.librarySnapshot('fresh'), isNotNull);
   });

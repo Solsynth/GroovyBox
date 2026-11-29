@@ -10,8 +10,10 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/activity.dart';
 import '../core/app.dart';
+import '../core/connectivity.dart';
 import '../library/providers.dart';
 import '../library/store.dart';
+import '../player/audio_tuning.dart';
 import '../player/player.dart';
 import '../solarpass/providers.dart';
 import 'client.dart';
@@ -107,6 +109,9 @@ class LibrarySyncStatusView extends Notifier<LibrarySyncStatusViewState> {
     final raw = prefs.getString(_kLastRunKey);
     final lastRun = raw == null ? null : SyncRunResult.fromJson(_decode(raw));
     state = LibrarySyncStatusViewState(lastRun: lastRun, status: state.status);
+    // The account summary is a network read; offline the last local run is
+    // still worth showing, and the summary fills in when the network returns.
+    if (!ref.read(networkStatusProvider)) return;
 
     final session = await ref
         .read(solarpassSessionProvider.notifier)
@@ -125,6 +130,13 @@ class LibrarySyncStatusView extends Notifier<LibrarySyncStatusViewState> {
 
   /// Runs one sync and records its outcome.
   Future<SyncRunResult?> run() async {
+    if (!ref.read(networkStatusProvider)) {
+      state = LibrarySyncStatusViewState(
+        lastRun: SyncRunResult(at: DateTime.now(), error: 'offline'),
+        status: state.status,
+      );
+      return null;
+    }
     final engine = ref.read(librarySyncEngineProvider);
     final session = await ref
         .read(solarpassSessionProvider.notifier)
@@ -223,7 +235,7 @@ class LibrarySyncAuto {
 
   /// Runs a sync unless one just ran or the user turned it off.
   Future<void> _run(String reason) async {
-    if (_disposed) return;
+    if (_disposed || !_ref.read(networkStatusProvider)) return;
     final syncState = _ref.read(librarySyncStateProvider);
     if (!syncState.enabled) return;
     final lastPush = DateTime.tryParse(syncState.lastPushAt ?? '');
@@ -245,10 +257,10 @@ class LibrarySyncAuto {
   }
 }
 
-/// The seven settings this app keeps, read straight from prefs and the
-/// notifiers.
+/// The settings this app keeps, read straight from prefs and the notifiers.
 Map<String, dynamic> _readSettings(Ref ref) {
   final prefs = ref.read(sharedPreferencesProvider);
+  final tuning = ref.read(playerTuningControllerProvider);
   return {
     'themeMode': ref.read(themeModeProvider).name,
     'volume': prefs.getDouble(_kVolumeKey) ?? 65,
@@ -258,6 +270,11 @@ Map<String, dynamic> _readSettings(Ref ref) {
     'lyricsTranslation': ref.read(lyricsTranslationEnabledProvider),
     'lyricsLlmModel': ref.read(lyricsLlmModelProvider),
     'infinitePlayback': ref.read(infinitePlaybackEnabledProvider),
+    'seamlessPlayback': tuning.seamless,
+    'crossfadeSeconds': tuning.crossfadeSeconds,
+    'audioBalance': tuning.balance,
+    'equalizerPreset': tuning.equalizerPreset.name,
+    'equalizerGains': tuning.equalizerGains,
   };
 }
 
@@ -301,6 +318,34 @@ Future<void> _applySettings(Ref ref, Map<String, dynamic> values) async {
   final infinite = values['infinitePlayback'];
   if (infinite is bool) {
     await ref.read(infinitePlaybackEnabledProvider.notifier).set(infinite);
+  }
+  final tuning = ref.read(playerTuningControllerProvider.notifier);
+  final seamless = values['seamlessPlayback'];
+  if (seamless is bool) await tuning.setSeamless(seamless);
+  final crossfade = values['crossfadeSeconds'];
+  if (crossfade is num) await tuning.setCrossfade(crossfade.toDouble());
+  final balance = values['audioBalance'];
+  if (balance is num) await tuning.setBalance(balance.toDouble());
+  EqualizerPreset? preset;
+  if (values['equalizerPreset'] is String) {
+    final name = values['equalizerPreset'] as String;
+    for (final value in EqualizerPreset.values) {
+      if (value.name != name) continue;
+      preset = value;
+      break;
+    }
+  }
+  final rawGains = values['equalizerGains'];
+  final gains = rawGains is List
+      ? [
+          for (final value in rawGains)
+            if (value is num) value.toDouble(),
+        ]
+      : null;
+  if (preset != null && gains != null && gains.isNotEmpty) {
+    await tuning.setEqualizerCurve(gains, preset: preset);
+  } else if (preset != null) {
+    await tuning.setEqualizerPreset(preset);
   }
 }
 

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -64,6 +66,30 @@ class CachedNetworkImage extends ConsumerWidget {
 
     final cache = ref.watch(artworkCacheProvider);
     final uri = Uri.tryParse(raw);
+    // Offline, an avatar or cloud cover is only the copy already on disk. The
+    // widget stays a placeholder rather than starting a request that cannot
+    // answer.
+    if (!ref.watch(networkStatusProvider) && uri != null && uri.hasScheme) {
+      return _boxed(
+        FutureBuilder<File?>(
+          future: cache?.existingUrl(uri),
+          builder: (context, snapshot) {
+            final file = snapshot.data;
+            if (file == null) return placeholder ?? const SizedBox.shrink();
+            final image = Image.file(
+              file,
+              fit: fit,
+              alignment: alignment,
+              gaplessPlayback: true,
+              errorBuilder: errorBuilder,
+            );
+            return placeholder == null
+                ? image
+                : Stack(fit: StackFit.expand, children: [placeholder!, image]);
+          },
+        ),
+      );
+    }
     if (cache == null || uri == null || !uri.hasScheme) {
       final network = Image.network(
         raw,
@@ -196,6 +222,7 @@ final Set<String> _warmedUrls = {};
 /// [limit] caps the speculative traffic of one list; failures are the widget's
 /// to handle when it is actually painted.
 void warmCachedImages(WidgetRef ref, Iterable<String?> urls, {int limit = 48}) {
+  if (!ref.read(networkStatusProvider)) return;
   final cache = ref.read(artworkCacheProvider);
   if (cache == null) return;
 

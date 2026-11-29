@@ -95,6 +95,9 @@ dependencies:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
       ref: 8f5cf5314564e77488490aafc8e2c723fc9dee23
+  # The app's one answer to "is there a network path": offline mode, the
+  # dashboard swap and the scrobble queue all read the same provider.
+  connectivity_plus: ^7.3.2
 
 dev_dependencies:
   flutter_test:

@@ -1,6 +1,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -14,6 +15,7 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
+import 'package:groovy_box/player/audio_tuning.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/solarpass/solarpass_section.dart';
@@ -73,6 +75,7 @@ class SettingsScreen extends ConsumerWidget {
             const _AppearanceSection(),
             const _DashboardSection(),
             const _PlaybackSection(),
+            const _AudioTuningSection(),
             // Plugins first: one is what makes certain libraries available at
             // all, so the section that installs them comes before the list
             // that connects them.
@@ -310,6 +313,324 @@ class _PlaybackSection extends ConsumerWidget {
     );
   }
 }
+
+/// The player's tone and transition controls.
+///
+/// These belong beside the playback rules rather than in the player page: they
+/// are decisions about how the app listens, made once and kept, not faders a
+/// listener reaches for mid-track.
+class _AudioTuningSection extends ConsumerWidget {
+  const _AudioTuningSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tuning = ref.watch(playerTuningControllerProvider);
+    final notifier = ref.read(playerTuningControllerProvider.notifier);
+
+    return _SettingsSection(
+      title: 'settingsSectionAudioTuning'.tr(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: tuning.seamless,
+            onChanged: (value) => notifier.setSeamless(value),
+            secondary: const Icon(Symbols.queue_music_rounded),
+            title: Text('settingsSeamlessPlayback'.tr()),
+            subtitle: Text('settingsSeamlessPlaybackSubtitle'.tr()),
+          ),
+          _AudioSliderTile(
+            icon: Symbols.swap_horiz_rounded,
+            title: 'settingsCrossfade'.tr(),
+            subtitle: 'settingsCrossfadeSubtitle'.tr(),
+            valueLabel: _crossfadeLabel(tuning.crossfadeSeconds),
+            value: tuning.crossfadeSeconds,
+            min: 0,
+            max: 12,
+            divisions: 24,
+            onChanged: (value) => notifier.setCrossfade(value),
+          ),
+          _AudioSliderTile(
+            icon: Symbols.balance_rounded,
+            title: 'settingsAudioBalance'.tr(),
+            subtitle: 'settingsAudioBalanceSubtitle'.tr(),
+            valueLabel: _balanceLabel(tuning.balance),
+            value: tuning.balance,
+            min: -1,
+            max: 1,
+            divisions: 20,
+            onChanged: (value) => notifier.setBalance(value),
+          ),
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.graphic_eq_rounded),
+            title: Text('settingsEqualizer'.tr()),
+            subtitle: Text(
+              'settingsEqualizerSummary'.tr(
+                args: [_equalizerPresetLabel(tuning.equalizerPreset)],
+              ),
+            ),
+            trailing: const Icon(Symbols.chevron_right_rounded),
+            onTap: () => _showEqualizer(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEqualizer(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => const _EqualizerSheet(),
+    );
+  }
+}
+
+/// A settings row with its slider underneath. The label on the right is the
+/// value in the user's units, not a raw number, so a crossfade reads as "3 s"
+/// and a balance as "20% left".
+class _AudioSliderTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String valueLabel;
+  final double value;
+  final double min;
+  final double max;
+  final int divisions;
+  final ValueChanged<double> onChanged;
+
+  const _AudioSliderTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.valueLabel,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          contentPadding: _rowPadding,
+          leading: Icon(icon),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          trailing: Text(
+            valueLabel,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SolSpace.lg,
+            0,
+            SolSpace.lg,
+            SolSpace.sm,
+          ),
+          child: Slider(
+            value: value,
+            min: min,
+            max: max,
+            divisions: divisions,
+            label: valueLabel,
+            onChanged: onChanged,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The ten-band equalizer: presets for the common curves, and one vertical
+/// slider per band for the curve the user actually wants.
+class _EqualizerSheet extends ConsumerWidget {
+  const _EqualizerSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final tuning = ref.watch(playerTuningControllerProvider);
+    final notifier = ref.read(playerTuningControllerProvider.notifier);
+    final gains = tuning.equalizerGains.length == kEqualizerBandCount
+        ? tuning.equalizerGains
+        : kFlatEqualizerGains;
+
+    return SafeArea(
+      top: false,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.xl,
+              0,
+              SolSpace.xl,
+              SolSpace.xl,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'settingsEqualizer'.tr(),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: notifier.resetEqualizer,
+                      child: Text('settingsEqualizerReset'.tr()),
+                    ),
+                  ],
+                ),
+                Text(
+                  'settingsEqualizerHint'.tr(),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.lg),
+                Wrap(
+                  spacing: SolSpace.sm,
+                  runSpacing: SolSpace.sm,
+                  children: [
+                    for (final preset in EqualizerPreset.values)
+                      if (preset != EqualizerPreset.custom)
+                        ChoiceChip(
+                          label: Text(_equalizerPresetLabel(preset)),
+                          selected: tuning.equalizerPreset == preset,
+                          onSelected: (_) =>
+                              notifier.setEqualizerPreset(preset),
+                        ),
+                  ],
+                ),
+                const SizedBox(height: SolSpace.lg),
+                SizedBox(
+                  height: 230,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var index = 0; index < kEqualizerBandCount; index++)
+                        Expanded(
+                          child: _EqualizerBand(
+                            gain: gains[index],
+                            label: kEqualizerBandLabels[index],
+                            onChanged: (value) =>
+                                notifier.setEqualizerGain(index, value),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                Text(
+                  'settingsEqualizerStreamedOnly'.tr(),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One band: its gain above, a vertical slider, and the frequency below. Up is
+/// louder, which is what the rotated slider's direction becomes.
+class _EqualizerBand extends StatelessWidget {
+  final double gain;
+  final String label;
+  final ValueChanged<double> onChanged;
+
+  const _EqualizerBand({
+    required this.gain,
+    required this.label,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final value = gain.clamp(-12, 12).toDouble();
+    return Column(
+      children: [
+        Text(
+          '${value > 0 ? '+' : ''}${value.toStringAsFixed(0)}',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: value == 0
+                ? theme.colorScheme.onSurfaceVariant
+                : theme.colorScheme.primary,
+          ),
+        ),
+        Expanded(
+          child: RotatedBox(
+            quarterTurns: 3,
+            child: Slider(
+              value: value,
+              min: -12,
+              max: 12,
+              divisions: 24,
+              label: '${value > 0 ? '+' : ''}${value.toStringAsFixed(0)} dB',
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+        Text(label, style: theme.textTheme.labelSmall),
+      ],
+    );
+  }
+}
+
+String _crossfadeLabel(double seconds) {
+  if (seconds <= 0) return 'settingsCrossfadeOff'.tr();
+  final value = seconds == seconds.roundToDouble()
+      ? seconds.toStringAsFixed(0)
+      : seconds.toStringAsFixed(1);
+  return 'settingsCrossfadeSeconds'.tr(args: [value]);
+}
+
+String _balanceLabel(double balance) {
+  if (balance.abs() < 0.02) return 'settingsAudioBalanceCenter'.tr();
+  final percent = (balance.abs() * 100).round();
+  return balance < 0
+      ? 'settingsAudioBalanceLeft'.tr(args: ['$percent'])
+      : 'settingsAudioBalanceRight'.tr(args: ['$percent']);
+}
+
+/// The preset's own name for the tile and the chips, with the user's custom
+/// curve named as such rather than left blank.
+String _equalizerPresetLabel(EqualizerPreset preset) => switch (preset) {
+  EqualizerPreset.flat => 'settingsEqualizerPresetFlat'.tr(),
+  EqualizerPreset.bassBoost => 'settingsEqualizerPresetBassBoost'.tr(),
+  EqualizerPreset.vocal => 'settingsEqualizerPresetVocal'.tr(),
+  EqualizerPreset.rock => 'settingsEqualizerPresetRock'.tr(),
+  EqualizerPreset.jazz => 'settingsEqualizerPresetJazz'.tr(),
+  EqualizerPreset.classical => 'settingsEqualizerPresetClassical'.tr(),
+  EqualizerPreset.electronic => 'settingsEqualizerPresetElectronic'.tr(),
+  EqualizerPreset.custom => 'settingsEqualizerPresetCustom'.tr(),
+};
 
 /// The connected libraries: the only place one is renamed or removed.
 class _LibrariesSection extends ConsumerWidget {
@@ -881,6 +1202,12 @@ class _UpdatesSectionState extends ConsumerState<_UpdatesSection> {
   /// refetch would look like a failed tap.
   Future<void> _checkNow(String channel) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!ref.read(networkStatusProvider)) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('settingsUpdatesCheckFailed'.tr())),
+      );
+      return;
+    }
     final target = await ref.read(appTargetProvider.future);
     if (!mounted) return;
     if (target == null) {

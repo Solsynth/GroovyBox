@@ -298,7 +298,76 @@ final class PluginProvidersProvider
 
 String _$pluginProvidersHash() => r'ae79a02386c22effcf9ea9efa5fa2dd52da2dd92';
 
-/// Everything that can serve music: the local library first, then the servers.
+/// The servers that can be reached right now.
+///
+/// Offline, a server is still *connected* — its credentials, its identity and
+/// its rows stay exactly as they were — but it cannot answer a read. Removing
+/// it from the fan-out is what keeps every list page from spending its first
+/// seconds on requests that can only fail.
+
+@ProviderFor(reachableLibrarySources)
+final reachableLibrarySourcesProvider = ReachableLibrarySourcesProvider._();
+
+/// The servers that can be reached right now.
+///
+/// Offline, a server is still *connected* — its credentials, its identity and
+/// its rows stay exactly as they were — but it cannot answer a read. Removing
+/// it from the fan-out is what keeps every list page from spending its first
+/// seconds on requests that can only fail.
+
+final class ReachableLibrarySourcesProvider
+    extends
+        $FunctionalProvider<
+          List<LibrarySource>,
+          List<LibrarySource>,
+          List<LibrarySource>
+        >
+    with $Provider<List<LibrarySource>> {
+  /// The servers that can be reached right now.
+  ///
+  /// Offline, a server is still *connected* — its credentials, its identity and
+  /// its rows stay exactly as they were — but it cannot answer a read. Removing
+  /// it from the fan-out is what keeps every list page from spending its first
+  /// seconds on requests that can only fail.
+  ReachableLibrarySourcesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'reachableLibrarySourcesProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$reachableLibrarySourcesHash();
+
+  @$internal
+  @override
+  $ProviderElement<List<LibrarySource>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  List<LibrarySource> create(Ref ref) {
+    return reachableLibrarySources(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<LibrarySource> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<LibrarySource>>(value),
+    );
+  }
+}
+
+String _$reachableLibrarySourcesHash() =>
+    r'9282a3d39caf0d0c0993bb2036263dbd330f2632';
+
+/// Everything that can serve music right now: the local library first, then
+/// the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
@@ -306,7 +375,8 @@ String _$pluginProvidersHash() => r'ae79a02386c22effcf9ea9efa5fa2dd52da2dd92';
 @ProviderFor(librarySourcesWithLocal)
 final librarySourcesWithLocalProvider = LibrarySourcesWithLocalProvider._();
 
-/// Everything that can serve music: the local library first, then the servers.
+/// Everything that can serve music right now: the local library first, then
+/// the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
@@ -319,7 +389,8 @@ final class LibrarySourcesWithLocalProvider
           List<LibrarySource>
         >
     with $Provider<List<LibrarySource>> {
-  /// Everything that can serve music: the local library first, then the servers.
+  /// Everything that can serve music right now: the local library first, then
+  /// the reachable servers.
   ///
   /// Local files come first because they are the ones guaranteed to answer; a
   /// dead server must not push a device's own music down a merged list.
@@ -358,16 +429,24 @@ final class LibrarySourcesWithLocalProvider
 }
 
 String _$librarySourcesWithLocalHash() =>
-    r'5dc4eb9ac9b8b9de06d27d8f9e16a2df08261f6a';
+    r'f98b73e42688120e7a2144f30ce19319f6e03efa';
 
-/// The same sources keyed by id, for resolving a stream or art URL from an
-/// item that only carries `sourceId`.
+/// Every connected source keyed by id, reachable or not.
+///
+/// This is the map for *identifying* things: a pending scrobble's stable track
+/// key, a stored row's cover URL, the library a session queue came from. Those
+/// answers must not change when the network drops, or an offline play would be
+/// recorded under a different identity than the same play online.
 
 @ProviderFor(librarySourceById)
 final librarySourceByIdProvider = LibrarySourceByIdProvider._();
 
-/// The same sources keyed by id, for resolving a stream or art URL from an
-/// item that only carries `sourceId`.
+/// Every connected source keyed by id, reachable or not.
+///
+/// This is the map for *identifying* things: a pending scrobble's stable track
+/// key, a stored row's cover URL, the library a session queue came from. Those
+/// answers must not change when the network drops, or an offline play would be
+/// recorded under a different identity than the same play online.
 
 final class LibrarySourceByIdProvider
     extends
@@ -377,8 +456,12 @@ final class LibrarySourceByIdProvider
           Map<String, LibrarySource>
         >
     with $Provider<Map<String, LibrarySource>> {
-  /// The same sources keyed by id, for resolving a stream or art URL from an
-  /// item that only carries `sourceId`.
+  /// Every connected source keyed by id, reachable or not.
+  ///
+  /// This is the map for *identifying* things: a pending scrobble's stable track
+  /// key, a stored row's cover URL, the library a session queue came from. Those
+  /// answers must not change when the network drops, or an offline play would be
+  /// recorded under a different identity than the same play online.
   LibrarySourceByIdProvider._()
     : super(
         from: null,
@@ -413,7 +496,7 @@ final class LibrarySourceByIdProvider
   }
 }
 
-String _$librarySourceByIdHash() => r'a683ac40f05cc3393529e7f24838d993cb8465d5';
+String _$librarySourceByIdHash() => r'5f943021e1e378b6a6c34e8118558c63ce47cf59';
 
 /// The device's copy of every library's answers: what makes a screen show
 /// what it last showed when the network is gone.
@@ -1276,7 +1359,7 @@ final class SongCopiesProvider
   }
 }
 
-String _$songCopiesHash() => r'31a63623129412f8f05e7e154c708cda2032a621';
+String _$songCopiesHash() => r'c034a606ed6de8ecc77c692b051ab79e95d4f7f1';
 
 /// Every connected library's copy of one song, for the "other versions" sheet.
 ///
@@ -1514,7 +1597,7 @@ final class AlbumInfoProvider
   }
 }
 
-String _$albumInfoHash() => r'52262c96ab246636ec20c0b29031476e05ab2477';
+String _$albumInfoHash() => r'3bf4c98385caf6f16c3fd8cef9620cdab1cf8336';
 
 /// One album as its own source describes it, independent of its tracks.
 ///
@@ -1934,7 +2017,7 @@ final class ArtistAlbumsProvider
   }
 }
 
-String _$artistAlbumsHash() => r'7e9a00ecdb285d7fbca9cdd34f96d46805441b46';
+String _$artistAlbumsHash() => r'26a62599c36f889062da26bfc45923335c113c60';
 
 /// The albums one source says an artist recorded.
 ///
@@ -2021,7 +2104,7 @@ final class DiscoveredAlbumProvider
   }
 }
 
-String _$discoveredAlbumHash() => r'c3caf5db41ba3dc20848c55ecc8e217c434005eb';
+String _$discoveredAlbumHash() => r'428597833663bf991f2bac92d4ae92a6e9c87204';
 
 final class DiscoveredAlbumFamily extends $Family
     with
@@ -2573,42 +2656,36 @@ final class NeteaseLyricsProvider
 
 String _$neteaseLyricsHash() => r'c76235d653feb52c4f21df28dc5cb63d9a56cf82';
 
-/// Every service that can find a song's words by title and artist, in the
-/// order they are asked.
+/// Every service that can find a song's words by title and artist.
 ///
-/// A signed-in NetEase account goes first: its catalogue carries the CJK
-/// releases — the ones with romanization beside the words and a translation
-/// layer already written — that LRCLIB's volunteer submissions often lack, and
-/// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. When no signed-in NetEase library is connected, the
-/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
-/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
-/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
-/// or a release NetEase has never carried. The fleet's listener contributions
-/// come last, and win only by being timed where the services above returned a
-/// plain block — they exist for the recordings no service carries at all.
-/// Adding a service here is what puts it in the chain; the resolver never names
-/// one.
+/// The list is the chain's tie-break order, not its ranking: the resolver asks
+/// by `LyricsWeights` first (NetEase, then LRCLIB/Apple Music, then the fleet)
+/// and compares `weight * accuracy`, so a signed-in NetEase account's CJK
+/// release wins over an equally accurate LRCLIB block, while an accurate
+/// LRCLIB answer still beats an inaccurate NetEase one. When no signed-in
+/// NetEase library is connected, the direct unauthenticated [NeteaseLyrics]
+/// client takes that slot as a best-effort lookup. LRCLIB answers for everything
+/// NetEase cannot — a rate limit, an expired session, a release NetEase has
+/// never carried — and the fleet's listener contributions exist for the
+/// recordings no service carries at all. Adding a service here is what puts it
+/// in the chain; the resolver never names one.
 
 @ProviderFor(lyricsQuerySources)
 final lyricsQuerySourcesProvider = LyricsQuerySourcesProvider._();
 
-/// Every service that can find a song's words by title and artist, in the
-/// order they are asked.
+/// Every service that can find a song's words by title and artist.
 ///
-/// A signed-in NetEase account goes first: its catalogue carries the CJK
-/// releases — the ones with romanization beside the words and a translation
-/// layer already written — that LRCLIB's volunteer submissions often lack, and
-/// asking it first is what keeps a Japanese or Chinese track from landing on a
-/// plain LRCLIB block. When no signed-in NetEase library is connected, the
-/// direct unauthenticated [NeteaseLyrics] client takes that slot as a
-/// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
-/// NetEase cannot: rate-limited or region-blocked requests, an expired session,
-/// or a release NetEase has never carried. The fleet's listener contributions
-/// come last, and win only by being timed where the services above returned a
-/// plain block — they exist for the recordings no service carries at all.
-/// Adding a service here is what puts it in the chain; the resolver never names
-/// one.
+/// The list is the chain's tie-break order, not its ranking: the resolver asks
+/// by `LyricsWeights` first (NetEase, then LRCLIB/Apple Music, then the fleet)
+/// and compares `weight * accuracy`, so a signed-in NetEase account's CJK
+/// release wins over an equally accurate LRCLIB block, while an accurate
+/// LRCLIB answer still beats an inaccurate NetEase one. When no signed-in
+/// NetEase library is connected, the direct unauthenticated [NeteaseLyrics]
+/// client takes that slot as a best-effort lookup. LRCLIB answers for everything
+/// NetEase cannot — a rate limit, an expired session, a release NetEase has
+/// never carried — and the fleet's listener contributions exist for the
+/// recordings no service carries at all. Adding a service here is what puts it
+/// in the chain; the resolver never names one.
 
 final class LyricsQuerySourcesProvider
     extends
@@ -2618,22 +2695,19 @@ final class LyricsQuerySourcesProvider
           List<LyricsQuerySource>
         >
     with $Provider<List<LyricsQuerySource>> {
-  /// Every service that can find a song's words by title and artist, in the
-  /// order they are asked.
+  /// Every service that can find a song's words by title and artist.
   ///
-  /// A signed-in NetEase account goes first: its catalogue carries the CJK
-  /// releases — the ones with romanization beside the words and a translation
-  /// layer already written — that LRCLIB's volunteer submissions often lack, and
-  /// asking it first is what keeps a Japanese or Chinese track from landing on a
-  /// plain LRCLIB block. When no signed-in NetEase library is connected, the
-  /// direct unauthenticated [NeteaseLyrics] client takes that slot as a
-  /// best-effort lookup before LRCLIB. LRCLIB follows, and answers for everything
-  /// NetEase cannot: rate-limited or region-blocked requests, an expired session,
-  /// or a release NetEase has never carried. The fleet's listener contributions
-  /// come last, and win only by being timed where the services above returned a
-  /// plain block — they exist for the recordings no service carries at all.
-  /// Adding a service here is what puts it in the chain; the resolver never names
-  /// one.
+  /// The list is the chain's tie-break order, not its ranking: the resolver asks
+  /// by `LyricsWeights` first (NetEase, then LRCLIB/Apple Music, then the fleet)
+  /// and compares `weight * accuracy`, so a signed-in NetEase account's CJK
+  /// release wins over an equally accurate LRCLIB block, while an accurate
+  /// LRCLIB answer still beats an inaccurate NetEase one. When no signed-in
+  /// NetEase library is connected, the direct unauthenticated [NeteaseLyrics]
+  /// client takes that slot as a best-effort lookup. LRCLIB answers for everything
+  /// NetEase cannot — a rate limit, an expired session, a release NetEase has
+  /// never carried — and the fleet's listener contributions exist for the
+  /// recordings no service carries at all. Adding a service here is what puts it
+  /// in the chain; the resolver never names one.
   LyricsQuerySourcesProvider._()
     : super(
         from: null,
@@ -2669,7 +2743,7 @@ final class LyricsQuerySourcesProvider
 }
 
 String _$lyricsQuerySourcesHash() =>
-    r'fbfd47d275ea04f6847153c31c7649c8162dc804';
+    r'5f2938e873d346a20906707eed8d914886775c1d';
 
 /// Resolves lyrics: stored answer first, then the library, then the query
 /// sources ordered for the playing library.
@@ -2826,7 +2900,7 @@ final class SongLyricsFamily extends $Family
 /// Auto-disposed: the pane watching it is the only thing that wants it, and a
 /// finished translation is already in the stored row, so the next read is a
 /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-/// — a model completing a page of lyrics takes seconds, and the words must not
+/// — a server completing a page of lyrics takes seconds, and the words must not
 /// wait behind that.
 ///
 /// [languageCode] is the app's current language: a language change gives the
@@ -2841,7 +2915,7 @@ final songLyricsTranslationProvider = SongLyricsTranslationFamily._();
 /// Auto-disposed: the pane watching it is the only thing that wants it, and a
 /// finished translation is already in the stored row, so the next read is a
 /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-/// — a model completing a page of lyrics takes seconds, and the words must not
+/// — a server completing a page of lyrics takes seconds, and the words must not
 /// wait behind that.
 ///
 /// [languageCode] is the app's current language: a language change gives the
@@ -2856,7 +2930,7 @@ final class SongLyricsTranslationProvider
   /// Auto-disposed: the pane watching it is the only thing that wants it, and a
   /// finished translation is already in the stored row, so the next read is a
   /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-  /// — a model completing a page of lyrics takes seconds, and the words must not
+  /// — a server completing a page of lyrics takes seconds, and the words must not
   /// wait behind that.
   ///
   /// [languageCode] is the app's current language: a language change gives the
@@ -2917,7 +2991,7 @@ String _$songLyricsTranslationHash() =>
 /// Auto-disposed: the pane watching it is the only thing that wants it, and a
 /// finished translation is already in the stored row, so the next read is a
 /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-/// — a model completing a page of lyrics takes seconds, and the words must not
+/// — a server completing a page of lyrics takes seconds, and the words must not
 /// wait behind that.
 ///
 /// [languageCode] is the app's current language: a language change gives the
@@ -2944,7 +3018,7 @@ final class SongLyricsTranslationFamily extends $Family
   /// Auto-disposed: the pane watching it is the only thing that wants it, and a
   /// finished translation is already in the stored row, so the next read is a
   /// cache hit rather than a second request. Kept out of [songLyrics] on purpose
-  /// — a model completing a page of lyrics takes seconds, and the words must not
+  /// — a server completing a page of lyrics takes seconds, and the words must not
   /// wait behind that.
   ///
   /// [languageCode] is the app's current language: a language change gives the

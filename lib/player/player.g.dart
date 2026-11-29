@@ -77,7 +77,7 @@ final class PlaybackProvider
   }
 }
 
-String _$playbackHash() => r'4ad7ceb0324a2454e9341b04df19df1e06904dcd';
+String _$playbackHash() => r'f84750ae1fce09932982fd66e0d827486d54a7d1';
 
 /// Owns the one [Player] for the app's lifetime and translates its streams
 /// into [PlaybackState].

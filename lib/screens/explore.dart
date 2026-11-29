@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/dashboard_layout.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/tab_navigation.dart';
@@ -8,6 +9,7 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/albums.dart';
+import 'package:groovy_box/screens/offline.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/friends_listening.dart';
@@ -41,6 +43,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Offline the landing page is the kept collection, not a dashboard of
+    // shelves that all lead back to a dead network. Watched here so the page
+    // swaps back by itself when the path returns.
+    if (!ref.watch(networkStatusProvider)) return const OfflineScreen();
+
     final layout = ref.watch(dashboardLayoutProvider);
 
     // The catalog is shared with the customize sheet: it names each section

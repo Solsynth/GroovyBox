@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -179,6 +180,9 @@ void warmArtwork(
   required int size,
   int limit = 48,
 }) {
+  // Warming is speculative network work; offline it can only fill the cache
+  // with failures.
+  if (!ref.read(networkStatusProvider)) return;
   final cache = ref.read(artworkCacheProvider);
   if (cache == null) return;
   final sources = ref.read(librarySourceByIdProvider);

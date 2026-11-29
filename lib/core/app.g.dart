@@ -657,6 +657,65 @@ abstract class _$InfinitePlaybackEnabled extends $Notifier<bool> {
   }
 }
 
+/// Reads and writes [PlayerTuning].
+
+@ProviderFor(PlayerTuningController)
+final playerTuningControllerProvider = PlayerTuningControllerProvider._();
+
+/// Reads and writes [PlayerTuning].
+final class PlayerTuningControllerProvider
+    extends $NotifierProvider<PlayerTuningController, PlayerTuning> {
+  /// Reads and writes [PlayerTuning].
+  PlayerTuningControllerProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'playerTuningControllerProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$playerTuningControllerHash();
+
+  @$internal
+  @override
+  PlayerTuningController create() => PlayerTuningController();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(PlayerTuning value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<PlayerTuning>(value),
+    );
+  }
+}
+
+String _$playerTuningControllerHash() =>
+    r'7e265645715a2e980baea27802905ab22323ff3b';
+
+/// Reads and writes [PlayerTuning].
+
+abstract class _$PlayerTuningController extends $Notifier<PlayerTuning> {
+  PlayerTuning build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<PlayerTuning, PlayerTuning>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<PlayerTuning, PlayerTuning>,
+              PlayerTuning,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// Whether the playing track's cover colours the window.
 ///
 /// On by default: it is what makes the player feel like it belongs to the

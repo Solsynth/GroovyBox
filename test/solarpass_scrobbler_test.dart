@@ -1,13 +1,19 @@
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/solarpass/client.dart';
 import 'package:groovy_box/solarpass/models.dart';
+import 'package:groovy_box/solarpass/pending_scrobbles.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:hooks_riverpod/misc.dart' show Override;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A transport whose state a test moves by hand: nothing is loaded, decoded
@@ -73,6 +79,19 @@ class _RecordingClient extends SolarpassClient {
   }
 }
 
+/// A connectivity watcher a test can move by hand.
+class _FakeConnectivity extends Fake implements Connectivity {
+  final changes = StreamController<List<ConnectivityResult>>.broadcast();
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => changes.stream;
+
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async => const [
+    ConnectivityResult.wifi,
+  ];
+}
+
 LibrarySong _song(String id, {int seconds = 200}) => LibrarySong(
   sourceId: 'a',
   id: id,
@@ -97,7 +116,7 @@ void main() {
 
   /// Reads the scrobbler inside [async]'s timeline and hands back the
   /// container, so its timers elapse with the fake clock.
-  ProviderContainer start() {
+  ProviderContainer start({List<Override> overrides = const []}) {
     container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
@@ -105,6 +124,7 @@ void main() {
         playbackProvider.overrideWith(() => playback),
         solarpassSessionProvider.overrideWith(_FakeSession.new),
         solarpassClientProvider.overrideWithValue(client),
+        ...overrides,
       ],
     );
     addTearDown(container.dispose);
@@ -257,4 +277,37 @@ void main() {
       });
     },
   );
+
+  test('an offline listen is queued and uploaded when the network returns', () {
+    fakeAsync((async) {
+      final connectivity = _FakeConnectivity();
+      start(
+        overrides: [
+          connectivityProvider.overrideWithValue(connectivity),
+          networkStatusProvider.overrideWith(
+            () => NetworkStatus(initial: false, checkOnBuild: false),
+          ),
+        ],
+      );
+
+      playback.startTrack(_song('1'));
+      async.elapse(const Duration(seconds: 60));
+      playback.startTrack(_song('2'));
+      async.elapse(const Duration(seconds: 1));
+
+      // The listen happened, but the account could not hear it yet.
+      expect(client.scrobbles, isEmpty);
+      final queued = PendingScrobbleStore(prefs).load();
+      expect(queued, hasLength(1));
+      expect(queued.single.title, 'Song 1');
+
+      // The path returns: the queue drains without the user asking.
+      connectivity.changes.add(const [ConnectivityResult.wifi]);
+      async.elapse(const Duration(seconds: 1));
+
+      expect(client.scrobbles, hasLength(1));
+      expect(client.scrobbles.single.title, 'Song 1');
+      expect(PendingScrobbleStore(prefs).load(), isEmpty);
+    });
+  });
 }

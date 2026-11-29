@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../player/audio_tuning.dart';
 import 'dynamic_color.dart';
 import 'theme.dart';
 
@@ -87,6 +88,11 @@ const _kLyricsLlmModelKey = 'app_lyrics_llm_model';
 const _kInfinitePlaybackKey = 'app_infinite_playback';
 const _kDynamicColorKey = 'app_dynamic_color';
 const _kPreferredPlaybackSourceKey = 'app_preferred_playback_source';
+const _kSeamlessPlaybackKey = 'app_seamless_playback';
+const _kCrossfadeSecondsKey = 'app_crossfade_seconds';
+const _kAudioBalanceKey = 'app_audio_balance';
+const _kEqualizerPresetKey = 'app_equalizer_preset';
+const _kEqualizerGainsKey = 'app_equalizer_gains';
 
 /// Which sections the user has folded away, per page.
 ///
@@ -268,6 +274,176 @@ class InfinitePlaybackEnabled extends Notifier<bool> {
     await ref
         .read(sharedPreferencesProvider)
         .setBool(_kInfinitePlaybackKey, enabled);
+  }
+}
+
+/// The player's tone and transition controls, kept as one document.
+///
+/// Seamless playback and crossfade are transport behaviour; balance and the
+/// equalizer are audio filters. They are saved together because they are read
+/// together — the player asks once when it opens a deck, and the settings page
+/// draws one card.
+class PlayerTuning {
+  /// Preload the next track so the queue runs into it without a network wait.
+  final bool seamless;
+
+  /// How long the next track overlaps the current one, in seconds. Zero keeps
+  /// the tracks apart and lets [seamless] do the hand-over at the end.
+  final double crossfadeSeconds;
+
+  /// Left/right balance, from -1 (left only) through 0 (centre) to 1 (right).
+  final double balance;
+
+  final EqualizerPreset equalizerPreset;
+
+  /// Ten gains in decibels, one per [kEqualizerBandFrequencies] entry.
+  final List<double> equalizerGains;
+
+  const PlayerTuning({
+    this.seamless = false,
+    this.crossfadeSeconds = 0,
+    this.balance = 0,
+    this.equalizerPreset = EqualizerPreset.flat,
+    this.equalizerGains = kFlatEqualizerGains,
+  });
+
+  PlayerTuning copyWith({
+    bool? seamless,
+    double? crossfadeSeconds,
+    double? balance,
+    EqualizerPreset? equalizerPreset,
+    List<double>? equalizerGains,
+  }) => PlayerTuning(
+    seamless: seamless ?? this.seamless,
+    crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
+    balance: balance ?? this.balance,
+    equalizerPreset: equalizerPreset ?? this.equalizerPreset,
+    equalizerGains: equalizerGains ?? this.equalizerGains,
+  );
+
+  /// Whether a second deck should be prepared for the next track at all.
+  bool get wantsPreload => seamless || crossfadeSeconds > 0;
+}
+
+/// Reads and writes [PlayerTuning].
+@Riverpod(keepAlive: true)
+class PlayerTuningController extends Notifier<PlayerTuning> {
+  @override
+  PlayerTuning build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    final preset = EqualizerPreset.values.firstWhere(
+      (value) => value.name == prefs.getString(_kEqualizerPresetKey),
+      orElse: () => EqualizerPreset.flat,
+    );
+    final savedGains = _savedGains(prefs.getStringList(_kEqualizerGainsKey));
+    // Only a hand-tuned curve is read back; a named preset is its own table,
+    // so a gain list left behind by an earlier version cannot shadow it.
+    final gains = preset == EqualizerPreset.custom && savedGains != null
+        ? savedGains
+        : equalizerGainsFor(preset);
+
+    return PlayerTuning(
+      seamless: prefs.getBool(_kSeamlessPlaybackKey) ?? false,
+      crossfadeSeconds: (prefs.getDouble(_kCrossfadeSecondsKey) ?? 0)
+          .clamp(0, 12)
+          .toDouble(),
+      balance: (prefs.getDouble(_kAudioBalanceKey) ?? 0)
+          .clamp(-1, 1)
+          .toDouble(),
+      equalizerPreset: preset,
+      equalizerGains: List.unmodifiable(gains),
+    );
+  }
+
+  Future<void> setSeamless(bool enabled) async {
+    state = state.copyWith(seamless: enabled);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_kSeamlessPlaybackKey, enabled);
+  }
+
+  /// Half-second steps, because a crossfade is chosen by ear and a slider that
+  /// can land on 3.27 s is only pretending to be precise.
+  Future<void> setCrossfade(double seconds) async {
+    final clean = ((seconds.clamp(0, 12) * 2).round() / 2).toDouble();
+    state = state.copyWith(crossfadeSeconds: clean);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setDouble(_kCrossfadeSecondsKey, clean);
+  }
+
+  Future<void> setBalance(double balance) async {
+    final clean = balance.clamp(-1, 1).toDouble();
+    state = state.copyWith(balance: clean);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setDouble(_kAudioBalanceKey, clean);
+  }
+
+  Future<void> setEqualizerPreset(EqualizerPreset preset) async {
+    if (preset == EqualizerPreset.custom) return;
+    final gains = List<double>.of(equalizerGainsFor(preset));
+    state = state.copyWith(equalizerPreset: preset, equalizerGains: gains);
+    await _saveEqualizer(preset, gains);
+  }
+
+  /// Moves one band and marks the curve custom, since it no longer matches any
+  /// named preset.
+  Future<void> setEqualizerGain(int index, double gain) async {
+    if (index < 0 || index >= kEqualizerBandCount) return;
+    final gains = List<double>.of(state.equalizerGains);
+    if (gains.length < kEqualizerBandCount) {
+      gains
+        ..clear()
+        ..addAll(kFlatEqualizerGains);
+    }
+    gains[index] = clampEqualizerGain(gain);
+    state = state.copyWith(
+      equalizerPreset: EqualizerPreset.custom,
+      equalizerGains: List.unmodifiable(gains),
+    );
+    await _saveEqualizer(EqualizerPreset.custom, gains);
+  }
+
+  Future<void> resetEqualizer() => setEqualizerPreset(EqualizerPreset.flat);
+
+  /// Restores a whole curve, used when a backup or another device supplies
+  /// one. The preset is stored beside it so a named curve comes back named.
+  Future<void> setEqualizerCurve(
+    List<double> gains, {
+    EqualizerPreset preset = EqualizerPreset.custom,
+  }) async {
+    final clean = List<double>.generate(
+      kEqualizerBandCount,
+      (index) => clampEqualizerGain(index < gains.length ? gains[index] : 0),
+    );
+    state = state.copyWith(
+      equalizerPreset: preset,
+      equalizerGains: List.unmodifiable(clean),
+    );
+    await _saveEqualizer(preset, clean);
+  }
+
+  Future<void> _saveEqualizer(
+    EqualizerPreset preset,
+    List<double> gains,
+  ) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setString(_kEqualizerPresetKey, preset.name);
+    await prefs.setStringList(_kEqualizerGainsKey, [
+      for (final gain in gains) gain.toString(),
+    ]);
+  }
+
+  static List<double>? _savedGains(List<String>? saved) {
+    if (saved == null || saved.length != kEqualizerBandCount) return null;
+    final gains = <double>[];
+    for (final value in saved) {
+      final gain = double.tryParse(value);
+      if (gain == null) return null;
+      gains.add(clampEqualizerGain(gain));
+    }
+    return gains;
   }
 }
 

@@ -64,4 +64,4 @@ final class CoverSeedProvider
   }
 }
 
-String _$coverSeedHash() => r'25214c534198965617ce22b6882ee4fa25a34ef6';
+String _$coverSeedHash() => r'62791adb02604887c983426d6717f81968522153';

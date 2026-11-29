@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/desktop/mini_player/link.dart';
 import 'package:groovy_box/desktop/mini_player/mini_actions.dart';
 import 'package:groovy_box/desktop/mini_player/mini_artwork.dart';
@@ -76,6 +78,25 @@ Future<void> main() async {
       // Not a secondary engine — continue with normal startup. Any platform
       // without the plugin lands here too; the mini player is desktop-only.
     }
+  }
+
+  // Read once before the first frame: an offline launch must open in offline
+  // mode, not paint the online dashboard for a frame and then replace it.
+  // The provider keeps listening from here, so this is only the starting
+  // answer; a platform without the channel stays optimistically online.
+  final connectivity = Connectivity();
+  var initiallyOnline = true;
+  try {
+    // A platform whose radio takes a while to answer must not hold the first
+    // frame: the stream corrects the guess as soon as it reports.
+    final results = await connectivity.checkConnectivity().timeout(
+      const Duration(milliseconds: 500),
+    );
+    initiallyOnline = results.any(
+      (result) => result != ConnectivityResult.none,
+    );
+  } catch (error) {
+    debugPrint('[Network] Initial connectivity unavailable: $error');
   }
 
   // Reads the saved locale and the device locale from prefs before the first
@@ -197,6 +218,10 @@ Future<void> main() async {
   final container = ProviderContainer(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      connectivityProvider.overrideWithValue(connectivity),
+      networkStatusProvider.overrideWith(
+        () => NetworkStatus(initial: initiallyOnline, checkOnBuild: false),
+      ),
       audioHandlerProvider.overrideWithValue(audioHandler),
       libraryDatabaseProvider.overrideWithValue(library),
       localLibraryPathProvider.overrideWithValue(localLibraryPath),
@@ -222,13 +247,16 @@ Future<void> main() async {
   );
 
   // After `runApp` so the first frame is not waiting on the network, and
-  // unawaited so a feed that never answers cannot hold a launch open.
-  unawaited(
-    runLaunchUpdateCheck(
-      container,
-      resolveContext: () => appNavigatorContext(container),
-    ),
-  );
+  // unawaited so a feed that never answers cannot hold a launch open. An
+  // offline launch has no feed to read, and asking would only add a timeout.
+  if (initiallyOnline) {
+    unawaited(
+      runLaunchUpdateCheck(
+        container,
+        resolveContext: () => appNavigatorContext(container),
+      ),
+    );
+  }
 }
 
 /// Boots the secondary engine that renders the mini player window.

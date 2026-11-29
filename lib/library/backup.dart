@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/app.dart';
 import '../data/local/library_database.dart';
+import '../player/audio_tuning.dart';
 import 'providers.dart';
 import 'source.dart';
 import 'store.dart';
@@ -79,6 +80,18 @@ class BackupService {
       'lyricsTranslation': _ref.read(lyricsTranslationEnabledProvider),
       'lyricsLlmModel': _ref.read(lyricsLlmModelProvider),
       'infinitePlayback': _ref.read(infinitePlaybackEnabledProvider),
+      'seamlessPlayback': _ref.read(playerTuningControllerProvider).seamless,
+      'crossfadeSeconds': _ref
+          .read(playerTuningControllerProvider)
+          .crossfadeSeconds,
+      'audioBalance': _ref.read(playerTuningControllerProvider).balance,
+      'equalizerPreset': _ref
+          .read(playerTuningControllerProvider)
+          .equalizerPreset
+          .name,
+      'equalizerGains': _ref
+          .read(playerTuningControllerProvider)
+          .equalizerGains,
     };
 
     final db = _ref.read(libraryDatabaseProvider);
@@ -107,9 +120,12 @@ class BackupService {
 
     final dbData = data['database'];
     if (dbData is Map) {
-      if (dbData['tracks'] is List) tracksCount = (dbData['tracks'] as List).length;
-      if (dbData['lyrics'] is List) lyricsCount = (dbData['lyrics'] as List).length;
-      if (dbData['plays'] is List) playsCount = (dbData['plays'] as List).length;
+      if (dbData['tracks'] is List)
+        tracksCount = (dbData['tracks'] as List).length;
+      if (dbData['lyrics'] is List)
+        lyricsCount = (dbData['lyrics'] as List).length;
+      if (dbData['plays'] is List)
+        playsCount = (dbData['plays'] as List).length;
     } else if (data['tracks'] is List) {
       // Direct database export
       tracksCount = (data['tracks'] as List).length;
@@ -179,6 +195,40 @@ class BackupService {
         await _ref
             .read(infinitePlaybackEnabledProvider.notifier)
             .set(settings['infinitePlayback'] as bool);
+      }
+
+      final tuning = _ref.read(playerTuningControllerProvider.notifier);
+      if (settings['seamlessPlayback'] is bool) {
+        await tuning.setSeamless(settings['seamlessPlayback'] as bool);
+      }
+      if (settings['crossfadeSeconds'] is num) {
+        await tuning.setCrossfade(
+          (settings['crossfadeSeconds'] as num).toDouble(),
+        );
+      }
+      if (settings['audioBalance'] is num) {
+        await tuning.setBalance((settings['audioBalance'] as num).toDouble());
+      }
+      EqualizerPreset? preset;
+      if (settings['equalizerPreset'] is String) {
+        final name = settings['equalizerPreset'] as String;
+        for (final value in EqualizerPreset.values) {
+          if (value.name != name) continue;
+          preset = value;
+          break;
+        }
+      }
+      final rawGains = settings['equalizerGains'];
+      final gains = rawGains is List
+          ? [
+              for (final value in rawGains)
+                if (value is num) value.toDouble(),
+            ]
+          : null;
+      if (preset != null && gains != null && gains.isNotEmpty) {
+        await tuning.setEqualizerCurve(gains, preset: preset);
+      } else if (preset != null) {
+        await tuning.setEqualizerPreset(preset);
       }
     }
 
@@ -251,9 +301,9 @@ class BackupService {
         if (savedUri == null) return null;
 
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('settingsExportSuccess'.tr())),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('settingsExportSuccess'.tr())));
         }
         return savedUri.toString();
       } else {
@@ -263,24 +313,28 @@ class BackupService {
 
         await SharePlus.instance.share(
           ShareParams(
-            files: [XFile(tempFile.path, mimeType: 'application/json', name: fileName)],
+            files: [
+              XFile(
+                tempFile.path,
+                mimeType: 'application/json',
+                name: fileName,
+              ),
+            ],
             subject: 'GroovyBox Backup',
           ),
         );
 
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('settingsExportSuccess'.tr())),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('settingsExportSuccess'.tr())));
         }
         return tempFile.path;
       }
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('settingsExportFailed'.tr(args: ['$error'])),
-          ),
+          SnackBar(content: Text('settingsExportFailed'.tr(args: ['$error']))),
         );
       }
       return null;
@@ -389,9 +443,7 @@ class BackupService {
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('settingsImportFailed'.tr(args: ['$error'])),
-          ),
+          SnackBar(content: Text('settingsImportFailed'.tr(args: ['$error']))),
         );
       }
     }
@@ -421,9 +473,9 @@ class BackupService {
         );
         if (savedUri == null) return;
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('settingsExportSuccess'.tr())),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('settingsExportSuccess'.tr())));
         }
       } else {
         await SharePlus.instance.share(
@@ -433,17 +485,15 @@ class BackupService {
           ),
         );
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('settingsExportSuccess'.tr())),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('settingsExportSuccess'.tr())));
         }
       }
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('settingsExportFailed'.tr(args: ['$error'])),
-          ),
+          SnackBar(content: Text('settingsExportFailed'.tr(args: ['$error']))),
         );
       }
     }

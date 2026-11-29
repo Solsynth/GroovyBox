@@ -6,6 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/lookup.dart';
@@ -15,6 +16,7 @@ import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/library/apple_kit.dart';
 import 'package:groovy_box/player/apple_player.dart';
+import 'package:groovy_box/player/audio_tuning.dart';
 import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/player/play_tracker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -172,14 +174,54 @@ bool canAdvance(PlaybackState state, {required bool infinite}) =>
 ///
 /// Streams are remote URLs, so a track is opened with its own library's signed
 /// stream URL rather than a local path. Nothing is downloaded first.
+/// A track loaded into the silent deck and waiting for its turn.
+///
+/// [row] is what the queue said when the load began and [song] is the copy that
+/// actually answered, which may be another library's. The row is compared again
+/// before the hand-over so an edited queue cannot promote the wrong track.
+class _PreloadedTrack {
+  const _PreloadedTrack({
+    required this.index,
+    required this.row,
+    required this.song,
+    required this.player,
+    required this.duration,
+  });
+
+  final int index;
+  final LibrarySong row;
+  final LibrarySong song;
+  final Player player;
+  final Duration duration;
+}
+
 /// The transport. Created lazily and kept alive for the whole session.
 @Riverpod(keepAlive: true)
 class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Playback([Player? player]) : _injectedPlayer = player;
 
   final Player? _injectedPlayer;
-  late final Player _player;
+  late Player _player;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+
+  /// The second media-kit deck, used only by seamless playback and crossfade.
+  ///
+  /// The active transport is always [_player]; this one is silent while it
+  /// loads the next track and becomes active when the hand-over happens. The
+  /// two swap places then, so every method still names the sounding deck.
+  Player? _sparePlayer;
+
+  /// The next track loaded into [_sparePlayer], and the queue row it belongs
+  /// to. Kept together because an index alone says nothing after an edit.
+  _PreloadedTrack? _preload;
+  bool _preparingPreload = false;
+  int _preloadEpoch = 0;
+
+  /// True while the two decks overlap. Position ticks still belong to the old
+  /// track; the timer below owns the hand-over until it finishes.
+  bool _crossfading = false;
+  Timer? _crossfadeTimer;
+  int _crossfadeRun = 0;
 
   /// The media session this transport reports to. The handler is built in
   /// `main`, before this container, so it is looked up here instead of being
@@ -253,47 +295,31 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _session = ref.read(audioHandlerProvider);
     _session?.transport = this;
 
-    _subscriptions.addAll([
-      // The platform player owns the transport while it is playing, so
-      // media-kit's streams are only meaningful when it is the one playing.
-      _player.stream.playing.listen((playing) {
-        if (_appleMode) return;
-        state = state.copyWith(playing: playing);
-        _publish();
-      }),
-      _player.stream.buffering.listen((buffering) {
-        if (_appleMode) return;
-        state = state.copyWith(buffering: buffering);
-        _publish();
-      }),
-      _player.stream.position.listen((position) {
-        if (_appleMode) return;
-        _onPosition(position);
-      }),
-      _player.stream.duration.listen((duration) {
-        if (_appleMode) return;
-        state = state.copyWith(duration: duration);
-        _publish();
-      }),
-      _player.stream.completed.listen((completed) {
-        if (_appleMode) return;
-        if (completed) _onTrackCompleted();
-      }),
-      _player.stream.error.listen((error) {
-        // media-kit reports a stream that never became audible here, not from
-        // `open()`: without this the failure would be a silent track.
-        debugPrint('[Playback] media error: $error');
-      }),
-      _player.stream.volume.listen((volume) {
-        if (_appleMode) return;
-        state = state.copyWith(volume: volume);
-      }),
-    ]);
+    _wirePlayer(_player);
+    unawaited(_applyTuningTo(_player));
+
+    // Filter changes are heard immediately, including on the silent deck so
+    // the next track starts with the same curve as the one it replaces.
+    ref.listen(playerTuningControllerProvider, (previous, next) {
+      final filtersChanged =
+          previous == null ||
+          previous.balance != next.balance ||
+          !listEquals(previous.equalizerGains, next.equalizerGains);
+      if (filtersChanged) {
+        unawaited(_applyTuningTo(_player));
+        final spare = _sparePlayer;
+        if (spare != null) unawaited(_applyTuningTo(spare));
+      }
+      if (previous != null && !next.wantsPreload) {
+        _discardPreload();
+      }
+    });
 
     _initAudioSession();
 
     ref.onDispose(() {
       _disposed = true;
+      _crossfadeTimer?.cancel();
       for (final subscription in _subscriptions) {
         subscription.cancel();
       }
@@ -306,6 +332,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       _tracker.flush();
       if (identical(_session?.transport, this)) _session!.transport = null;
       _player.dispose();
+      final spare = _sparePlayer;
+      if (spare != null && !identical(spare, _player)) spare.dispose();
     });
 
     _restoreSession();
@@ -324,6 +352,420 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     final index = state.currentIndex;
     if (index == null) return false;
     return index + 1 < apple.base + apple.length;
+  }
+
+  /// Subscribes one deck, active or silent.
+  ///
+  /// Both decks are wired the same way; every handler asks whether its deck is
+  /// the sounding one, so a preloaded track's position and buffering cannot
+  /// overwrite the state of the track still on the air.
+  void _wirePlayer(Player player) {
+    bool isActive() => identical(player, _player) && !_appleMode;
+
+    _subscriptions.addAll([
+      // The platform player owns the transport while it is playing, so
+      // media-kit's streams are only meaningful when it is the one playing.
+      player.stream.playing.listen((playing) {
+        if (!isActive()) return;
+        state = state.copyWith(playing: playing);
+        _publish();
+      }),
+      player.stream.buffering.listen((buffering) {
+        if (!isActive()) return;
+        state = state.copyWith(buffering: buffering);
+        _publish();
+      }),
+      player.stream.position.listen((position) {
+        if (!isActive()) return;
+        _onPosition(position);
+      }),
+      player.stream.duration.listen((duration) {
+        if (!isActive()) return;
+        state = state.copyWith(duration: duration);
+        _publish();
+      }),
+      player.stream.completed.listen((completed) {
+        if (!isActive()) return;
+        if (completed) _onTrackCompleted();
+      }),
+      player.stream.error.listen((error) {
+        // media-kit reports a stream that never became audible here, not from
+        // `open()`: without this the failure would be a silent track.
+        debugPrint('[Playback] media error: $error');
+      }),
+      player.stream.volume.listen((volume) {
+        if (!isActive()) return;
+        // A crossfade moves this deck's level on purpose; adopting the ramp as
+        // the user's chosen volume would leave the next track quiet.
+        if (_crossfading) return;
+        state = state.copyWith(volume: volume);
+      }),
+    ]);
+  }
+
+  /// Installs the equalizer and balance on a deck, best effort.
+  ///
+  /// libmpv is only reachable through [NativePlayer]; the web player has no
+  /// filter chain, and the platform player has its own audio path entirely, so
+  /// both simply keep the default sound.
+  Future<void> _applyTuningTo(Player player) async {
+    // A fake deck (a widget test's transport) has no platform implementation,
+    // and the web player has no libmpv filters. Both simply keep the default
+    // sound rather than failing the transport's build.
+    final Object? platform;
+    try {
+      platform = player.platform;
+    } catch (_) {
+      return;
+    }
+    if (platform is! NativePlayer) return;
+    final tuning = ref.read(playerTuningControllerProvider);
+    try {
+      await platform.setProperty(
+        'af',
+        equalizerFilterChain(tuning.equalizerGains) ?? '',
+      );
+      await platform.setProperty('balance', tuning.balance.toStringAsFixed(3));
+    } catch (error) {
+      debugPrint('[Playback] could not apply audio tuning: $error');
+    }
+  }
+
+  /// The next index a hand-over would go to, or null when there is nothing to
+  /// preload: a single-track repeat, a station's own run, or the end of a queue
+  /// that the infinite setting has yet to extend.
+  int? _preloadIndex() {
+    if (_appleMode || _crossfading) return null;
+    if (state.repeatMode == PlaybackRepeatMode.single) return null;
+    if (state.queueRow?.isRadio ?? false) return null;
+    final index = state.currentIndex;
+    if (index == null || index < 0 || index >= state.queue.length) return null;
+    if (index + 1 < state.queue.length) return index + 1;
+    if (state.repeatMode == PlaybackRepeatMode.all && state.queue.isNotEmpty) {
+      return 0;
+    }
+    return null;
+  }
+
+  bool _sameRow(LibrarySong a, LibrarySong b) =>
+      a.sourceId == b.sourceId && a.id == b.id;
+
+  /// The deck the silent track is loaded into. Built on first use, so a device
+  /// that never enables seamless playback never pays for a second libmpv.
+  Player _backgroundPlayer() {
+    final existing = _sparePlayer;
+    if (existing != null) return existing;
+    final player = Player();
+    _sparePlayer = player;
+    _wirePlayer(player);
+    unawaited(_applyTuningTo(player));
+    return player;
+  }
+
+  /// Starts loading the next track once the current one is close enough to its
+  /// end. Called from the position tick; opening is network work and is not
+  /// awaited by the tick.
+  void _schedulePreload() {
+    final tuning = ref.read(playerTuningControllerProvider);
+    if (!tuning.wantsPreload || _appleMode || _crossfading) return;
+    if (state.duration <= Duration.zero || !state.playing) return;
+    final remaining = state.duration - state.position;
+    final lead = Duration(seconds: (tuning.crossfadeSeconds + 8).ceil());
+    if (remaining > lead) return;
+    unawaited(_preparePreload());
+  }
+
+  Future<void> _preparePreload() async {
+    if (_preparingPreload || _preload != null || _disposed) return;
+    if (!ref.read(playerTuningControllerProvider).wantsPreload) return;
+    final index = _preloadIndex();
+    if (index == null) return;
+    final row = _order[index];
+    final currentIndex = state.currentIndex;
+    if (currentIndex == null) return;
+    final epoch = _preloadEpoch;
+
+    _preparingPreload = true;
+    try {
+      final source = await _resolvePreloadSource(row);
+      if (source == null) return;
+      // The queue may have moved while the stream was being minted. A
+      // preloaded track is only useful for the row it was asked for.
+      if (_disposed || _crossfading || _preload != null) return;
+      if (epoch != _preloadEpoch) return;
+      if (!ref.read(playerTuningControllerProvider).wantsPreload) return;
+      if (state.currentIndex != currentIndex) return;
+      if (_order.length <= index || !_sameRow(_order[index], row)) return;
+
+      final player = _backgroundPlayer();
+      await player.setVolume(0);
+      await player.open(
+        Media(source.uri.toString(), httpHeaders: source.headers),
+        play: false,
+      );
+      await player.setVolume(0);
+      final duration = state.queue[index].duration;
+      if (_disposed || _crossfading) return;
+      _preload = _PreloadedTrack(
+        index: index,
+        row: row,
+        song: source.song,
+        player: player,
+        duration: duration,
+      );
+    } catch (error) {
+      debugPrint('[Playback] could not preload next track: $error');
+    } finally {
+      _preparingPreload = false;
+    }
+  }
+
+  /// The stream for [song] to hand the silent deck, preferring the same
+  /// libraries the audible open would: the downloaded file, the preferred
+  /// library, the row's own, then any other copy.
+  ///
+  /// This is deliberately the short path. If it cannot find an answer the
+  /// normal open still runs at the end of the track; preloading is an
+  /// optimisation, never a requirement for playback.
+  Future<({Uri uri, Map<String, String>? headers, LibrarySong song})?>
+  _resolvePreloadSource(LibrarySong song) async {
+    if (song.isRadio) return null;
+    final downloaded = await ref
+        .read(downloadServiceProvider.future)
+        .then((service) => service?.downloadedFile(song));
+    if (downloaded != null) {
+      return (uri: Uri.file(downloaded), headers: null, song: song);
+    }
+
+    final sources = ref.read(librarySourceByIdProvider);
+    final online = ref.read(networkStatusProvider);
+    final preferredId = ref.read(preferredPlaybackSourceProvider);
+
+    Future<({Uri uri, Map<String, String>? headers, LibrarySong song})?>
+    trySource(LibrarySource source, LibrarySong candidate) async {
+      if (source is PlatformPlayedSource) return null;
+      if (!online && source.kind != LibraryKind.local) return null;
+      try {
+        final (uri, headers) = await _streamUriOf(source, candidate);
+        return (uri: uri, headers: headers, song: candidate);
+      } on PreviewOnlyException {
+        return null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final preferred = preferredId == null ? null : sources[preferredId];
+    if (preferred != null &&
+        preferred.id != song.sourceId &&
+        preferred is! PlatformPlayedSource) {
+      final here = await findCopyIn(
+        song,
+        source: preferred,
+        catalog: ref.read(libraryCatalogProvider),
+      );
+      if (here != null) {
+        final attempt = await trySource(preferred, here);
+        if (attempt != null) return attempt;
+      }
+    }
+
+    final own = sources[song.sourceId];
+    if (own != null) {
+      final attempt = await trySource(own, song);
+      if (attempt != null) return attempt;
+    }
+
+    final copies = await findCopies(
+      song,
+      sources: sources,
+      catalog: ref.read(libraryCatalogProvider),
+    );
+    for (final copy in copies) {
+      if (copy.sourceId == song.sourceId && copy.externalId == song.id) {
+        continue;
+      }
+      final source = sources[copy.sourceId];
+      if (source == null) continue;
+      final attempt = await trySource(source, copy.song);
+      if (attempt != null) return attempt;
+    }
+    return null;
+  }
+
+  /// Throws away the silent deck's loaded track without touching the active
+  /// one. Called whenever the queue, its order or its index stops matching.
+  void _discardPreload() {
+    _preloadEpoch++;
+    final preload = _preload;
+    _preload = null;
+    if (preload == null) return;
+    // Stop, not dispose: the deck is reused for the next preload.
+    unawaited(preload.player.stop());
+  }
+
+  /// Starts the overlap when the current track is one crossfade away from its
+  /// end and the next track is already loaded and silent.
+  void _maybeStartCrossfade() {
+    final tuning = ref.read(playerTuningControllerProvider);
+    if (!tuning.wantsPreload || _crossfading || _appleMode) return;
+    if (tuning.crossfadeSeconds <= 0) return;
+    final preload = _preload;
+    if (preload == null) return;
+    if (_preloadIndex() != preload.index ||
+        _order.length <= preload.index ||
+        !_sameRow(_order[preload.index], preload.row)) {
+      _discardPreload();
+      return;
+    }
+    if (state.duration <= Duration.zero) return;
+    final remaining = state.duration - state.position;
+    final length = Duration(
+      milliseconds: (tuning.crossfadeSeconds * 1000).round(),
+    );
+    if (remaining > length) return;
+    unawaited(_startCrossfade(preload, tuning.crossfadeSeconds));
+  }
+
+  Future<void> _startCrossfade(_PreloadedTrack preload, double seconds) async {
+    if (_crossfading || _preload != preload) return;
+    _crossfading = true;
+    final run = ++_crossfadeRun;
+    final player = preload.player;
+    final old = _player;
+    final length = Duration(milliseconds: (seconds * 1000).round());
+    final started = DateTime.now();
+
+    try {
+      await player.setVolume(0);
+      await player.play();
+    } catch (error) {
+      debugPrint('[Playback] could not start crossfade: $error');
+      _crossfading = false;
+      _discardPreload();
+      return;
+    }
+
+    void finish() {
+      if (!_crossfading || run != _crossfadeRun) return;
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = null;
+      _finishCrossfade(preload, old);
+    }
+
+    _crossfadeTimer = Timer.periodic(const Duration(milliseconds: 40), (timer) {
+      if (!_crossfading || run != _crossfadeRun) {
+        timer.cancel();
+        return;
+      }
+      final elapsed = DateTime.now().difference(started);
+      final progress = length <= Duration.zero
+          ? 1.0
+          : (elapsed.inMilliseconds / length.inMilliseconds).clamp(0.0, 1.0);
+      final master = state.volume;
+      unawaited(old.setVolume(master * (1 - progress)));
+      unawaited(player.setVolume(master * progress));
+      if (progress >= 1) finish();
+    });
+  }
+
+  /// Makes the silent deck audible and retires the old one.
+  void _finishCrossfade(_PreloadedTrack preload, Player old) {
+    if (_preload != preload) return;
+    _crossfading = false;
+    _preload = null;
+    _preloadEpoch++;
+    _swapDeck(preload);
+    unawaited(old.stop());
+    final position = preload.player.state.position;
+    state = state.copyWith(
+      currentIndex: preload.index,
+      playing: true,
+      buffering: false,
+      position: position > Duration.zero ? position : Duration.zero,
+      duration: preload.duration > Duration.zero
+          ? preload.duration
+          : state.queue[preload.index].duration,
+    );
+    _adoptPlayedCopy(preload.song);
+    unawaited(_tracker.finish().then((_) => _tracker.start(preload.song)));
+    _publish();
+    _saveSession();
+    _schedulePreload();
+  }
+
+  /// Puts [preload]'s deck on the air and keeps the old one for reuse.
+  void _swapDeck(_PreloadedTrack preload) {
+    final old = _player;
+    _player = preload.player;
+    _sparePlayer = old;
+    _hasOpenedCurrent = true;
+    _appleCompleted = false;
+    unawaited(_player.setVolume(state.volume));
+  }
+
+  /// The end of a track with no crossfade running: hand over to the preloaded
+  /// deck when it has the right track, otherwise fall through to the ordinary
+  /// open.
+  Future<bool> _promotePreloaded() async {
+    final preload = _preload;
+    if (preload == null || _crossfading) return false;
+    final index = _preloadIndex();
+    if (index == null || preload.index != index) {
+      _discardPreload();
+      return false;
+    }
+    if (_order.length <= index || !_sameRow(_order[index], preload.row)) {
+      _discardPreload();
+      return false;
+    }
+
+    _preload = null;
+    _preloadEpoch++;
+    try {
+      await preload.player.play();
+    } catch (error) {
+      debugPrint('[Playback] preloaded track could not start: $error');
+      await preload.player.stop();
+      return false;
+    }
+    final old = _player;
+    _swapDeck(preload);
+    // The old deck is the spare now; stopping it removes the previous track's
+    // tail without unloading the deck the next preload will reuse.
+    unawaited(old.stop());
+    state = state.copyWith(
+      currentIndex: preload.index,
+      playing: true,
+      buffering: false,
+      position: Duration.zero,
+      duration: preload.duration > Duration.zero
+          ? preload.duration
+          : state.queue[preload.index].duration,
+    );
+    _adoptPlayedCopy(preload.song);
+    // The completed track's play was closed by _onTrackCompleted before it
+    // asked for this hand-over; only the next row's play starts here.
+    unawaited(_tracker.start(preload.song));
+    _publish();
+    _saveSession();
+    _schedulePreload();
+    return true;
+  }
+
+  /// Stops an overlap in progress and leaves the old track in place. Used when
+  /// the user seeks, skips or pauses in the middle of one.
+  void _abortCrossfade() {
+    if (!_crossfading) return;
+    _crossfading = false;
+    _crossfadeRun++;
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _preloadEpoch++;
+    final preload = _preload;
+    _preload = null;
+    if (preload != null) unawaited(preload.player.stop());
+    unawaited(_player.setVolume(state.volume));
   }
 
   void _onPosition(Duration position) {
@@ -351,6 +793,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if ((position - _lastSavedPosition).abs() >= const Duration(seconds: 5)) {
       _lastSavedPosition = position;
       _saveSession();
+    }
+    if (!_appleMode && !_crossfading) {
+      _schedulePreload();
+      _maybeStartCrossfade();
     }
   }
 
@@ -444,6 +890,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
     unawaited(_ensureNotificationPermission());
 
+    _abortCrossfade();
+    _discardPreload();
     _order = List.of(songs);
     _sourceOrder = List.of(songs);
     _hasOpenedCurrent = true;
@@ -490,6 +938,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       return;
     }
 
+    // The row that was going to follow the current track may no longer be the
+    // one that does, so the silent deck is stale before the first insert.
+    _abortCrossfade();
+    _discardPreload();
     final at = afterCurrent ? index + 1 : state.queue.length;
     final queue = List.of(_order)..insertAll(at, songs);
     _order = queue;
@@ -571,6 +1023,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   @override
   Future<void> pause() async {
+    // Pausing in the middle of an overlap would leave the silent deck playing
+    // under a track the user just stopped. Put the old track back alone and
+    // let the next position tick load a fresh preload.
+    _abortCrossfade();
     if (_appleMode) {
       await _apple?.pause();
       state = state.copyWith(playing: false);
@@ -585,6 +1041,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   @override
   Future<void> seek(Duration position) async {
+    _abortCrossfade();
     if (!_hasOpenedCurrent && state.current != null) {
       state = state.copyWith(position: position);
       _publish();
@@ -630,6 +1087,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   @override
   Future<void> previous() async {
+    _abortCrossfade();
     if (state.queueRow?.isRadio ?? false) {
       // Ten seconds in it restarts the station's current track, the same rule
       // the shared player follows.
@@ -667,6 +1125,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       return;
     }
 
+    _abortCrossfade();
+    _discardPreload();
     if (shuffle) {
       // Park the current song first so playback continues uninterrupted; the
       // rest is a random order of everything else.
@@ -692,6 +1152,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   }
 
   Future<void> cycleRepeatMode() async {
+    _abortCrossfade();
+    _discardPreload();
     final next = nextRepeatMode(state.repeatMode);
     state = state.copyWith(repeatMode: next);
     if (!_appleMode) {
@@ -715,6 +1177,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       _ => PlaybackRepeatMode.off,
     };
     if (target != state.repeatMode) {
+      _abortCrossfade();
+      _discardPreload();
       state = state.copyWith(repeatMode: target);
       if (!_appleMode) {
         await _player.setPlaylistMode(switch (target) {
@@ -750,7 +1214,9 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       volume: volume,
       volumeIsSystemControlled: _appleMode,
     );
-    if (_appleMode) return;
+    // During an overlap the timer owns both decks' levels; the new master is
+    // picked up from the state on its next tick.
+    if (_appleMode || _crossfading) return;
     await _player.setVolume(volume);
   }
 
@@ -778,6 +1244,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       return;
     }
 
+    _abortCrossfade();
+    _discardPreload();
     final position = state.position;
     final wasPlaying = state.playing;
     final queue = List.of(state.queue);
@@ -844,6 +1312,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Future<bool> _openCurrentNow(int ticket) async {
     final song = state.queueRow;
     if (song == null) return false;
+    // A new open retires whatever the silent deck was holding: its row is no
+    // longer the one after the track that is about to sound.
+    _abortCrossfade();
+    _discardPreload();
     _hasOpenedCurrent = true;
     _appleCompleted = false;
     // The play is recorded before the stream opens, so a source that has been
@@ -894,6 +1366,49 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       await _activateAudioSession();
       await _player.open(Media(Uri.file(downloaded).toString()));
       return true;
+    }
+
+    // Offline, only the device's own files can answer. A downloaded track
+    // already returned above; an imported file is the local library's, and it
+    // opens exactly as it does online. Everything else ends here rather than
+    // letting a stream request time out, and the queue row stays where it is
+    // so reconnecting and pressing play resumes the same track.
+    final online = ref.read(networkStatusProvider);
+    if (!online) {
+      if (source == null || source.kind != LibraryKind.local) {
+        // The row cannot sound offline. Retire whatever was playing rather
+        // than leaving the previous track audible under the new title.
+        await _player.stop();
+        if (_superseded(ticket)) return false;
+        // Nothing is loaded, so reconnecting and pressing play has to open
+        // the row again rather than resuming an empty player.
+        _hasOpenedCurrent = false;
+        state = state.copyWith(
+          playing: false,
+          buffering: false,
+          position: Duration.zero,
+        );
+        _publish();
+        return false;
+      }
+      await _activateAudioSession();
+      final local = await _tryOpenStream(
+        source,
+        toPlay,
+        current: () => !_superseded(ticket),
+      );
+      if (_superseded(ticket)) return false;
+      if (local.opened) return true;
+      await _player.stop();
+      if (_superseded(ticket)) return false;
+      _hasOpenedCurrent = false;
+      state = state.copyWith(
+        playing: false,
+        buffering: false,
+        position: Duration.zero,
+      );
+      _publish();
+      return false;
     }
 
     if (source == null) {
@@ -1167,6 +1682,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   }
 
   Future<void> _jumpTo(int index) async {
+    _abortCrossfade();
+    _discardPreload();
     state = state.copyWith(
       currentIndex: index,
       position: Duration.zero,
@@ -1495,9 +2012,15 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   }
 
   Future<void> _onTrackCompleted() async {
+    // An overlap is already on its way to the next track; the crossfade timer
+    // owns that hand-over and closes the play when it promotes the new deck.
+    if (_crossfading) return;
     // Written before the repeat branch, which may start the track over and
     // reset the play this row describes.
     await _tracker.finish();
+    // A preloaded track is already decoded and paused at its first sample, so
+    // this is the hand-over that has no network wait and no audible gap.
+    if (await _promotePreloaded()) return;
     switch (state.repeatMode) {
       case PlaybackRepeatMode.single:
         // media-kit already honours single mode on its own; this keeps the
@@ -1620,31 +2143,50 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (_isFetchingInfinite) return false;
     _isFetchingInfinite = true;
     try {
-      final aggregator = ref.read(libraryAggregatorProvider);
       List<LibrarySong> songs = [];
-      // The provider that served the last track is asked what comes next, so
-      // the queue sounds like the record it followed instead of like a random
-      // draw from the whole library. A source that cannot answer this (or a
-      // queue that ended on nothing) falls through to the shuffle below.
-      final seed = state.current;
-      if (seed != null && !seed.isRadio) {
+      if (!ref.read(networkStatusProvider)) {
+        // Offline the library-keeps-going setting still means something: it
+        // draws from the downloads and the imported files this device kept,
+        // which is the only music that can actually play.
+        final service = await ref.read(downloadServiceProvider.future);
+        songs = [
+          for (final track in await service?.all() ?? const <DownloadedTrack>[])
+            track.song,
+        ];
+        final aggregator = ref.read(libraryAggregatorProvider);
         try {
-          songs = await aggregator.similarSongs(seed, limit: 20);
+          // The aggregator is already restricted to reachable sources, so
+          // offline this is the local library and nothing else.
+          songs = [...songs, ...await aggregator.randomSongs(size: 30)];
         } catch (_) {
-          // The neighbours read failed: the shuffle is next, not a stop.
+          // No local library is a valid answer; the downloads are enough.
         }
-      }
-      if (songs.isEmpty) {
-        try {
-          songs = await aggregator.randomSongs(size: 30);
-        } catch (_) {
-          // Network or source failure: try local database fallback
+      } else {
+        final aggregator = ref.read(libraryAggregatorProvider);
+        // The provider that served the last track is asked what comes next, so
+        // the queue sounds like the record it followed instead of like a random
+        // draw from the whole library. A source that cannot answer this (or a
+        // queue that ended on nothing) falls through to the shuffle below.
+        final seed = state.current;
+        if (seed != null && !seed.isRadio) {
+          try {
+            songs = await aggregator.similarSongs(seed, limit: 20);
+          } catch (_) {
+            // The neighbours read failed: the shuffle is next, not a stop.
+          }
         }
-      }
-      if (songs.isEmpty) {
-        final catalog = _catalog;
-        if (catalog != null) {
-          songs = await catalog.randomTracks(limit: 30);
+        if (songs.isEmpty) {
+          try {
+            songs = await aggregator.randomSongs(size: 30);
+          } catch (_) {
+            // Network or source failure: try local database fallback
+          }
+        }
+        if (songs.isEmpty) {
+          final catalog = _catalog;
+          if (catalog != null) {
+            songs = await catalog.randomTracks(limit: 30);
+          }
         }
       }
       if (songs.isEmpty) return false;

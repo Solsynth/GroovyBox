@@ -7,6 +7,7 @@
 library;
 
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/router.dart';
 import 'package:groovy_box/core/updates.dart';
 import 'package:groovy_box/widgets/release_sheet.dart';
@@ -37,8 +38,9 @@ class UpdateChecksEnabled extends Notifier<bool> {
   }
 }
 
-final updateChecksEnabledProvider =
-    NotifierProvider<UpdateChecksEnabled, bool>(UpdateChecksEnabled.new);
+final updateChecksEnabledProvider = NotifierProvider<UpdateChecksEnabled, bool>(
+  UpdateChecksEnabled.new,
+);
 
 /// The release channel this install follows.
 class UpdateChannel extends Notifier<String> {
@@ -81,6 +83,10 @@ final latestReleaseProvider = FutureProvider<LatestRelease>((ref) async {
   if (!ref.watch(updateChecksEnabledProvider)) {
     return const LatestRelease.unavailable();
   }
+  // No path means no feed. It rebuilds on reconnect because this is watched.
+  if (!ref.watch(networkStatusProvider)) {
+    return const LatestRelease.failed();
+  }
   final channel = ref.watch(updateChannelProvider);
   final target = await ref.watch(appTargetProvider.future);
   try {
@@ -99,10 +105,14 @@ final latestReleaseProvider = FutureProvider<LatestRelease>((ref) async {
 @immutable
 class LatestRelease {
   const LatestRelease(this.release) : failed = false, unavailable = false;
-  const LatestRelease.failed() : release = null, failed = true,
-        unavailable = false;
-  const LatestRelease.unavailable() : release = null, failed = false,
-        unavailable = true;
+  const LatestRelease.failed()
+    : release = null,
+      failed = true,
+      unavailable = false;
+  const LatestRelease.unavailable()
+    : release = null,
+      failed = false,
+      unavailable = true;
 
   final DistributionReleaseInfo? release;
 
@@ -115,7 +125,9 @@ class LatestRelease {
 
 /// The channels the publisher exposes, for the picker.
 final releaseChannelsProvider = FutureProvider<List<DistributionChannel>>(
-  (ref) => ref.watch(releaseFeedProvider).channels(),
+  (ref) async => ref.watch(networkStatusProvider)
+      ? ref.watch(releaseFeedProvider).channels()
+      : const [],
 );
 
 /// Where the release sheet is shown. A function so the launch check can be
@@ -180,13 +192,13 @@ Future<void> runLaunchUpdateCheck(
   final check = await container
       .read(releaseFeedProvider)
       .check(
-    target,
-    channel: container.read(updateChannelProvider),
-    // The launch check has no BuildContext; the platform's own locale is the
-    // same one easy_localization starts from, and only picks which translation
-    // of the release notes the server sends back.
-    locale: PlatformDispatcher.instance.locale.toLanguageTag(),
-  );
+        target,
+        channel: container.read(updateChannelProvider),
+        // The launch check has no BuildContext; the platform's own locale is the
+        // same one easy_localization starts from, and only picks which translation
+        // of the release notes the server sends back.
+        locale: PlatformDispatcher.instance.locale.toLanguageTag(),
+      );
   if (check == null || !check.updateAvailable) return;
   final context = await resolveContext();
   if (context == null || !context.mounted) return;

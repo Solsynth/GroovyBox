@@ -117,7 +117,7 @@ final class PulsarSessionProvider
   }
 }
 
-String _$pulsarSessionHash() => r'cc50096e90e68d90cfb6fd212a14319570d5cceb';
+String _$pulsarSessionHash() => r'6b4a082a200191cb58334e884dcbc77f831828d0';
 
 /// The account's playlists, as Pulsar holds them. Empty without a session:
 /// a signed-out window has no cloud playlists and that is not an error.
@@ -353,7 +353,7 @@ final class PulsarPlaylistCoversProvider
 }
 
 String _$pulsarPlaylistCoversHash() =>
-    r'db26680b9f905bb873dcc5d35a50b1bbae9e5247';
+    r'eb9e0648812dabb2a841866eb29d93aa9a449fa7';
 
 /// The songs of one Pulsar playlist, resolved against the connected library
 /// sources. A catalog entry is a record of a track, not a playable stream:
@@ -618,7 +618,7 @@ final class PulsarTasteProvider
   }
 }
 
-String _$pulsarTasteHash() => r'353bcc129daf44d26fca6203512d8d345dc5476e';
+String _$pulsarTasteHash() => r'77675a475fa2a4a04b16dd2e0ebbc65b8b1899b8';
 
 /// The account's taste, aggregated by Pulsar over every scrobble the fleet
 /// has. Empty-without-session is silence, not an error: the profile page
@@ -677,7 +677,7 @@ final class PulsarFavouritesProvider
   PulsarFavourites create() => PulsarFavourites();
 }
 
-String _$pulsarFavouritesHash() => r'9384bbc6daa7aa3a5af7bfe249752c72d86d010f';
+String _$pulsarFavouritesHash() => r'7b0c61276fb82e11f5051fd5805d03a3cfee9457';
 
 /// The account's favourites, as Pulsar holds them: the same heart the device
 /// keeps, in the fleet where a second device can read it.
@@ -1474,7 +1474,7 @@ final class PulsarArtistProfileProvider
 }
 
 String _$pulsarArtistProfileHash() =>
-    r'dc9c9d97a460beb4f21797fbd883ffdde8359d02';
+    r'd3808864553c7d68783a800011de153c1a0c2023';
 
 /// The resolved record for one artist, as the artist page and library cards
 /// read it: Apple Music Catalog first (portraits, genres, editorial notes,
@@ -1608,7 +1608,7 @@ final class PulsarAlbumProfileProvider
 }
 
 String _$pulsarAlbumProfileHash() =>
-    r'c84dcdb32cc9ac18462ecfc368ad055199602dc1';
+    r'c7f366060f45c19f16af733d33f893e06d831fbd';
 
 /// The resolved record for one album, asked by title and artist: Apple Music
 /// Catalog first, merged with Pulsar's MusicBrainz record as fallback and
@@ -1893,7 +1893,7 @@ final class TrackFallbackArtworkProvider
 }
 
 String _$trackFallbackArtworkHash() =>
-    r'db8a8e176021ae9046301ca083cfe535a1b39c70';
+    r'8afd2a87da7ce4bbfc77effea26308d29441fd80';
 
 /// Fallback cover URL for a track row (such as Pulsar's Taste top tracks)
 /// when the aggregated scrobble row carried no `artwork_url`.

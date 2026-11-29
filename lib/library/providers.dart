@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/app.dart';
 import '../core/activity.dart';
+import '../core/connectivity.dart';
 import '../data/local/library_database.dart';
 import '../widgets/common.dart';
 import 'aggregate.dart';
@@ -78,6 +79,10 @@ Future<List<T>> snapshotThenRefresh<T>(
   required void Function(AsyncValue<List<T>> value) publish,
 }) async {
   final cache = ref.watch(snapshotCacheProvider);
+  // Offline is a read of what is already on disk, never a request that has to
+  // time out first. A page that has no snapshot then answers empty, and the
+  // provider rebuilds with the network's return because this is watched.
+  final online = ref.watch(networkStatusProvider);
   Future<void> remember(List<T> value) async {
     if (cache == null) return;
     await cache.store(
@@ -87,9 +92,13 @@ Future<List<T>> snapshotThenRefresh<T>(
     );
   }
 
-  final cached = ref.isFirstBuild && cache != null
+  // Offline reads the stored answer on a rebuild too: the page was already
+  // drawn from it, and dropping to an empty list because the network went away
+  // would erase what the user was looking at.
+  final cached = (ref.isFirstBuild || !online) && cache != null
       ? await cache.restoreList(key, parse)
       : null;
+  if (!online) return cached ?? <T>[];
   if (cached == null) {
     final fresh = await fetch();
     await remember(fresh);
@@ -160,21 +169,41 @@ List<PluginProvider> pluginProviders(Ref ref) {
   return host.providers;
 }
 
-/// Everything that can serve music: the local library first, then the servers.
+/// The servers that can be reached right now.
+///
+/// Offline, a server is still *connected* — its credentials, its identity and
+/// its rows stay exactly as they were — but it cannot answer a read. Removing
+/// it from the fan-out is what keeps every list page from spending its first
+/// seconds on requests that can only fail.
+@Riverpod(keepAlive: true)
+List<LibrarySource> reachableLibrarySources(Ref ref) {
+  if (!ref.watch(networkStatusProvider)) return const [];
+  return ref.watch(librarySourcesProvider);
+}
+
+/// Everything that can serve music right now: the local library first, then
+/// the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
 @Riverpod(keepAlive: true)
 List<LibrarySource> librarySourcesWithLocal(Ref ref) => [
   ?ref.watch(localLibraryProvider),
-  ...ref.watch(librarySourcesProvider),
+  ...ref.watch(reachableLibrarySourcesProvider),
 ];
 
-/// The same sources keyed by id, for resolving a stream or art URL from an
-/// item that only carries `sourceId`.
+/// Every connected source keyed by id, reachable or not.
+///
+/// This is the map for *identifying* things: a pending scrobble's stable track
+/// key, a stored row's cover URL, the library a session queue came from. Those
+/// answers must not change when the network drops, or an offline play would be
+/// recorded under a different identity than the same play online.
 @Riverpod(keepAlive: true)
 Map<String, LibrarySource> librarySourceById(Ref ref) => {
-  for (final source in ref.watch(librarySourcesWithLocalProvider))
+  for (final source in [
+    ?ref.watch(localLibraryProvider),
+    ...ref.watch(librarySourcesProvider),
+  ])
     source.id: source,
 };
 
@@ -539,11 +568,14 @@ class LibraryEditor extends Notifier<void> {
 ///
 /// Auto-disposed: the sheet is opened for one track and closed again.
 @riverpod
-Future<List<TrackCopy>> songCopies(Ref ref, TrackLookup lookup) => findCopies(
-  lookup.song,
-  sources: ref.watch(librarySourceByIdProvider),
-  catalog: ref.watch(libraryCatalogProvider),
-);
+Future<List<TrackCopy>> songCopies(Ref ref, TrackLookup lookup) async {
+  if (!ref.watch(networkStatusProvider)) return const [];
+  return findCopies(
+    lookup.song,
+    sources: ref.watch(librarySourceByIdProvider),
+    catalog: ref.watch(libraryCatalogProvider),
+  );
+}
 
 /// Songs of one album, read straight from its own source.
 ///
@@ -579,6 +611,7 @@ class AlbumSongs extends _$AlbumSongs {
 /// what its route carried.
 @riverpod
 Future<LibraryAlbum?> albumInfo(Ref ref, LibraryRef album) async {
+  if (!ref.watch(networkStatusProvider)) return null;
   final source = ref.watch(librarySourceByIdProvider)[album.sourceId];
   if (source == null) return null;
   try {
@@ -750,6 +783,7 @@ class LibraryArtists extends AsyncNotifier<List<LibraryArtist>> {
 /// person who happens to share the name.
 @riverpod
 Future<List<LibraryAlbum>> artistAlbums(Ref ref, LibraryRef artist) async {
+  if (!ref.watch(networkStatusProvider)) return const [];
   final source = ref.watch(librarySourceByIdProvider)[artist.sourceId];
   if (source == null) return const [];
   return source.artistAlbums(artist.id);
@@ -779,6 +813,7 @@ Future<LibraryAlbum?> discoveredAlbum(
 ) async {
   final title = trackTitleKey(target.title);
   if (title.isEmpty) return null;
+  if (!ref.watch(networkStatusProvider)) return null;
   final artist = target.artist?.trim();
   final sources = ref.watch(librarySourceByIdProvider);
 
@@ -951,6 +986,10 @@ NeteaseLyrics neteaseLyrics(Ref ref) => NeteaseLyrics();
 /// in the chain; the resolver never names one.
 @Riverpod(keepAlive: true)
 List<LyricsQuerySource> lyricsQuerySources(Ref ref) {
+  // A stored lyric is read before this list is asked, so offline playback
+  // still shows the words already on disk. Asking a service now would only
+  // spend a timeout to reach the same empty answer.
+  if (!ref.watch(networkStatusProvider)) return const [];
   final connectedNetease = [
     for (final source in ref.watch(librarySourcesProvider))
       if (source is NeteaseSource && source.canQueryLyrics) source,
@@ -1261,6 +1300,9 @@ class Favourites {
       final local = await catalog.favouriteOf(song);
       if (local != null) return local;
     }
+    // The device's own answer is the record; asking a source offline would
+    // only turn a known heart into a timeout.
+    if (!_ref.read(networkStatusProvider)) return null;
     final source = _ref.read(librarySourceByIdProvider)[song.sourceId];
     if (source is RatedSource) {
       try {
@@ -1286,6 +1328,7 @@ class Favourites {
     final token = activity.begin('activitySavingFavourite');
     try {
       await _ref.read(libraryCatalogProvider)?.setFavourite(song, value: value);
+      if (!_ref.read(networkStatusProvider)) return null;
       final source = _ref.read(librarySourceByIdProvider)[song.sourceId];
       if (source is! RatedSource || song.isRadio) return null;
       try {

@@ -308,8 +308,14 @@ class Downloads extends Table {
   /// downloads page can name a track whose library is not connected.
   TextColumn get title => text()();
   TextColumn get artist => text().nullable()();
+  TextColumn get albumArtist => text().nullable()();
   TextColumn get album => text().nullable()();
   IntColumn get durationMs => integer().withDefault(const Constant(0))();
+
+  /// The position the record gave the track, so an album played from disk
+  /// keeps the order it was recorded in rather than the order it was copied.
+  IntColumn get trackNumber => integer().nullable()();
+  IntColumn get discNumber => integer().nullable()();
 
   /// Cover written beside the download, or null when the library had none.
   TextColumn get artPath => text().nullable()();
@@ -415,7 +421,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -455,6 +461,11 @@ class LibraryDatabase extends _$LibraryDatabase {
       }
       if (from < 11) {
         await m.createTable(librarySnapshots);
+      }
+      if (from < 12) {
+        await m.addColumn(downloads, downloads.albumArtist);
+        await m.addColumn(downloads, downloads.trackNumber);
+        await m.addColumn(downloads, downloads.discNumber);
       }
     },
     beforeOpen: (details) async {

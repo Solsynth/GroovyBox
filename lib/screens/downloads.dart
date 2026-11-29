@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -46,9 +44,7 @@ class DownloadsScreen extends ConsumerWidget {
                       ),
                     ]
                   : [
-                      SliverToBoxAdapter(
-                        child: _DownloadsHeader(tracks: list),
-                      ),
+                      SliverToBoxAdapter(child: _DownloadsHeader(tracks: list)),
                       SliverList.builder(
                         itemCount: list.length,
                         itemBuilder: (context, index) {
@@ -60,7 +56,7 @@ class DownloadsScreen extends ConsumerWidget {
                               track.song.artist ?? 'commonUnknownArtist'.tr(),
                               downloadSizeLine(track),
                             ].join('  ·  '),
-                            artwork: _DownloadArtwork(track: track),
+                            artwork: DownloadedArtwork(artPath: track.artPath),
                             trailing: formatDuration(
                               Duration(milliseconds: track.row.durationMs),
                             ),
@@ -69,12 +65,10 @@ class DownloadsScreen extends ConsumerWidget {
                             removeLabel: 'downloadsRemoveTrack'.tr(),
                             onRemove: () =>
                                 _confirmRemove(context, ref, track.song),
-                            onTap: () => ref
-                                .read(playbackProvider.notifier)
-                                .playQueue(
-                                  [for (final row in list) row.song],
-                                  startIndex: index,
-                                ),
+                            onTap: () =>
+                                ref.read(playbackProvider.notifier).playQueue([
+                                  for (final row in list) row.song,
+                                ], startIndex: index),
                           );
                         },
                       ),
@@ -140,7 +134,10 @@ class _DownloadsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bytes = tracks.fold<int>(0, (sum, track) => sum + track.row.sizeBytes);
+    final bytes = tracks.fold<int>(
+      0,
+      (sum, track) => sum + track.row.sizeBytes,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         SolSpace.xxl,
@@ -168,41 +165,6 @@ class _DownloadsHeader extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// A download's cover, painted from the copy beside it rather than from the
-/// library that served it: the page must work with no server at all.
-class _DownloadArtwork extends StatelessWidget {
-  final DownloadedTrack track;
-
-  const _DownloadArtwork({required this.track});
-
-  @override
-  Widget build(BuildContext context) {
-    final artPath = track.artPath;
-    final scheme = Theme.of(context).colorScheme;
-    final placeholder = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Icon(
-        Symbols.music_note_rounded,
-        size: 20,
-        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
-      ),
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(SolRadius.xs),
-      child: SizedBox.square(
-        dimension: 44,
-        child: artPath == null
-            ? placeholder
-            : Image.file(
-                File(artPath),
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => placeholder,
-              ),
       ),
     );
   }

@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/activity.dart';
 import '../core/app.dart';
+import '../core/connectivity.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
@@ -673,6 +674,7 @@ class SolarFavouritesAuto {
   }
 
   Future<void> _runWhenSignedIn(String reason) async {
+    if (_disposed || !_ref.read(networkStatusProvider)) return;
     final session = await _ref
         .read(solarpassSessionProvider.notifier)
         .validSession();

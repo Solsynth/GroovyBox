@@ -6,7 +6,11 @@
 /// I put it there?"), and three answers that disagreed would read as a bug.
 library;
 
+import 'dart:io';
+
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/connectivity.dart';
+import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/widgets/format.dart';
@@ -52,18 +56,22 @@ class TrackDownloadMenuItem extends ConsumerWidget {
     }
     return MenuItemButton(
       leadingIcon: Icon(
-        downloaded
-            ? Symbols.download_done_rounded
-            : Symbols.download_rounded,
+        downloaded ? Symbols.download_done_rounded : Symbols.download_rounded,
       ),
       onPressed: () => _run(context, ref, downloaded),
       child: Text(
-        downloaded ? 'downloadsRemoveTrack'.tr() : 'downloadsDownloadTrack'.tr(),
+        downloaded
+            ? 'downloadsRemoveTrack'.tr()
+            : 'downloadsDownloadTrack'.tr(),
       ),
     );
   }
 
-  Future<void> _run(BuildContext context, WidgetRef ref, bool downloaded) async {
+  Future<void> _run(
+    BuildContext context,
+    WidgetRef ref,
+    bool downloaded,
+  ) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final controller = container.read(downloadsControllerProvider.notifier);
@@ -71,8 +79,9 @@ class TrackDownloadMenuItem extends ConsumerWidget {
       await controller.remove(song);
     } else {
       await controller.downloadAll([song]);
-      final failure = container.read(downloadsControllerProvider)[
-          DownloadsController.keyOf(song)];
+      final failure = container.read(
+        downloadsControllerProvider,
+      )[DownloadsController.keyOf(song)];
       if (failure?.phase == DownloadPhase.failed) {
         messenger?.showSnackBar(
           SnackBar(content: Text(failure?.error ?? 'downloadsFailed'.tr())),
@@ -113,6 +122,12 @@ class CollectionDownloadButton extends ConsumerWidget {
       onPressed: () async {
         final container = ProviderScope.containerOf(context, listen: false);
         final messenger = ScaffoldMessenger.maybeOf(context);
+        if (!container.read(networkStatusProvider)) {
+          messenger?.showSnackBar(
+            SnackBar(content: Text('downloadsOffline'.tr())),
+          );
+          return;
+        }
         final added = await container
             .read(downloadsControllerProvider.notifier)
             .downloadAll(downloadable);
@@ -137,3 +152,54 @@ class CollectionDownloadButton extends ConsumerWidget {
 /// The size a downloaded track takes, for the downloads page.
 String downloadSizeLine(DownloadedTrack track) =>
     formatBytes(track.row.sizeBytes);
+
+/// A download's cover, painted from the copy written beside the audio.
+///
+/// This widget is the offline guarantee for a row's picture: it never asks a
+/// source for a URL, so a downloads list works with no server at all.
+class DownloadedArtwork extends StatelessWidget {
+  final String? artPath;
+  final double size;
+  final double radius;
+  final IconData fallbackIcon;
+
+  /// Fill the parent's box instead of painting a square of [size]. Album
+  /// grids resize with the window and need the cover to follow.
+  final bool expand;
+
+  const DownloadedArtwork({
+    super.key,
+    required this.artPath,
+    this.size = 44,
+    this.radius = SolRadius.xs,
+    this.fallbackIcon = Symbols.music_note_rounded,
+    this.expand = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final placeholder = ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      child: Icon(
+        fallbackIcon,
+        size: size * 0.45,
+        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+      ),
+    );
+    final path = artPath;
+    final cover = path == null
+        ? placeholder
+        : Image.file(
+            File(path),
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => placeholder,
+          );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: expand
+          ? SizedBox.expand(child: cover)
+          : SizedBox.square(dimension: size, child: cover),
+    );
+  }
+}

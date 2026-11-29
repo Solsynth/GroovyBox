@@ -3,16 +3,20 @@ import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app.dart';
+import '../core/connectivity.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
+import '../library/source.dart';
 import '../player/player.dart';
 import '../pulsar/client.dart';
 import 'client.dart';
 import 'models.dart';
+import 'pending_scrobbles.dart';
 
 /// How much of a track must be heard before it counts as a scrobble.
 ///
@@ -159,6 +163,10 @@ class SolarpassSessionNotifier extends AsyncNotifier<OAuthSession?> {
     var current = state.value;
     if (current == null && state.isLoading) current = await future;
     if (current == null) return null;
+    // A refresh is a network request. Offline the stored token is the best
+    // answer available; the caller either queues its work or reports the
+    // failure, and the next online read refreshes as usual.
+    if (!ref.read(networkStatusProvider)) return current;
     if (!current.needsRefresh) return current;
 
     if (current.refreshToken == null || current.refreshToken!.isEmpty) {
@@ -227,6 +235,9 @@ class SolarpassSessionNotifier extends AsyncNotifier<OAuthSession?> {
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.remove(_kSolarpassSessionKey);
     await prefs.remove(_kSolarpassAccountKey);
+    // A queued scrobble belongs to the account that earned it. Signing out
+    // must not hand it to whoever signs in next.
+    await PendingScrobbleStore(prefs).save(const []);
     state = const AsyncData(null);
     // The account notifier watches the session: its rebuild sees the null and
     // drops the profile, so nothing else is invalidated from here.
@@ -256,12 +267,14 @@ class SolarpassAccountNotifier extends AsyncNotifier<SolarpassAccount?> {
       } catch (_) {}
     }
 
-    // Refresh account asynchronously in background
-    _fetchAndUpdate(session);
+    // Refresh the profile in the background when there is a network to ask.
+    // Offline the stored account is the whole answer until the path returns.
+    if (ref.read(networkStatusProvider)) _fetchAndUpdate(session);
     return account;
   }
 
   Future<void> refresh() async {
+    if (!ref.read(networkStatusProvider)) return;
     final session = await ref
         .read(solarpassSessionProvider.notifier)
         .validSession();
@@ -347,13 +360,29 @@ class SolarpassScrobbler {
   Timer? _presenceTimer;
   String? _lastScrobbledKey;
   bool _disposed = false;
+  bool _flushing = false;
+  AppLifecycleListener? _lifecycle;
+
+  late final PendingScrobbleStore _pending = PendingScrobbleStore(
+    _ref.read(sharedPreferencesProvider),
+  );
 
   LibrarySong? _activeSong;
   DateTime? _playStartedAt;
   Duration _listenedDuration = Duration.zero;
   DateTime? _lastResumeTime;
 
+  /// The source map at the last moment the Ref was alive. A play committed by
+  /// `dispose` still needs a stable track key, and provider reads are not
+  /// safe once the container is tearing down.
+  Map<String, LibrarySource> _sources = const {};
+
   void init() {
+    // Resolve the queue's store now, while the Ref is alive: `dispose` commits
+    // the last play, and that write must not be the first read of prefs after
+    // the container has started tearing down.
+    _pending.load();
+    _sources = _ref.read(librarySourceByIdProvider);
     _ref.listen<PlaybackState>(playbackProvider, (prev, next) {
       _onPlaybackChanged(prev, next);
     });
@@ -363,8 +392,44 @@ class SolarpassScrobbler {
         _clearPresence();
       } else if (prev?.scrobbleEnabled == false && next.scrobbleEnabled) {
         _schedulePresence();
+        unawaited(_flushPendingScrobbles());
       }
     });
+    // The network came back: upload what was earned offline, then tell the
+    // account what is playing now. Losing the network only stops the
+    // broadcasts; the listen itself keeps being counted locally.
+    _ref.listen<bool>(networkStatusProvider, (previous, online) {
+      if (_disposed) return;
+      if (online) {
+        unawaited(_flushPendingScrobbles());
+        _schedulePresence();
+      } else {
+        _presenceTimer?.cancel();
+        _presenceTimer = null;
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+        _ref
+            .read(solarpassScrobbleStatusProvider.notifier)
+            .update(isScrobbling: false, currentTrack: null);
+      }
+    });
+    // Coming back to the window is the moment a device that was offline in
+    // the background is most likely to have a path again: flush the queue and
+    // announce what is playing rather than waiting for an event the platform
+    // may have delivered while the engine was asleep.
+    try {
+      _lifecycle = AppLifecycleListener(
+        onResume: () {
+          unawaited(_flushPendingScrobbles());
+          _schedulePresence();
+        },
+      );
+    } catch (_) {
+      // A test or a headless build has no widget binding; the queue still
+      // flushes on the connectivity stream and on the next launch.
+    }
+    // A launch that is online has a queue from the previous offline session.
+    unawaited(_flushPendingScrobbles());
   }
 
   void _onPlaybackChanged(PlaybackState? prev, PlaybackState next) {
@@ -462,33 +527,137 @@ class SolarpassScrobbler {
     Duration listened,
     DateTime playedAt,
   ) async {
+    final sources = _disposed ? _sources : _ref.read(librarySourceByIdProvider);
+    final artUri = sources[song.sourceId]?.artworkUri(song.artId);
+    final pending = PendingScrobble(
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      duration: song.duration,
+      listened: listened,
+      artworkUrl: artUri?.toString(),
+      trackId: pulsarTrackKey(song, sources),
+      playedAt: playedAt,
+    );
+
+    // The transport is going away. The queue write is local and safe after
+    // dispose; asking for a session or a client is not, so the listen waits
+    // for the next launch's flush.
+    if (_disposed) {
+      await _queuePending(pending);
+      return;
+    }
+
+    // A signed-out listener has no account to scrobble to; there is nothing
+    // to queue either. Offline, `validSession` answers from disk without a
+    // refresh, which is what makes this safe to ask here.
     final session = await _ref
         .read(solarpassSessionProvider.notifier)
         .validSession();
     if (session == null) return;
 
-    final client = _ref.read(solarpassClientProvider);
-    final sources = _ref.read(librarySourceByIdProvider);
-    final artUri = sources[song.sourceId]?.artworkUri(song.artId);
+    // Offline the listen still happened; the account simply cannot be told
+    // yet.
+    if (!_ref.read(networkStatusProvider)) {
+      await _queuePending(pending);
+      return;
+    }
 
+    final client = _ref.read(solarpassClientProvider);
     try {
       await client.submitScrobble(
         session: session,
-        title: song.title,
-        artist: song.artist,
-        album: song.album,
-        duration: song.duration,
-        listened: listened,
-        artworkUrl: artUri?.toString(),
-        trackId: pulsarTrackKey(song, sources),
-        playedAt: playedAt,
+        title: pending.title,
+        artist: pending.artist,
+        album: pending.album,
+        duration: pending.duration,
+        listened: pending.listened,
+        artworkUrl: pending.artworkUrl,
+        trackId: pending.trackId,
+        playedAt: pending.playedAt,
       );
     } catch (e) {
       debugPrint('[Solarpass] Submit scrobble error: $e');
+      // A server that is down is the same case as no network: the listen is
+      // kept and retried when the account can be reached.
+      await _queuePending(pending);
+    }
+  }
+
+  /// Keeps a scrobble for later without letting a failed queue write surface
+  /// as an unhandled error from a background commit.
+  Future<void> _queuePending(PendingScrobble pending) async {
+    try {
+      await _pending.add(pending);
+    } catch (error) {
+      debugPrint('[Solarpass] Could not queue scrobble: $error');
+    }
+  }
+
+  /// Uploads the listens queued while the account could not be reached.
+  ///
+  /// One request at a time, oldest first, stopping at the first refusal so a
+  /// server that is still down is not asked a hundred times. Whatever was not
+  /// accepted stays in the queue.
+  Future<void> _flushPendingScrobbles() async {
+    if (_disposed ||
+        _flushing ||
+        !_ref.read(networkStatusProvider) ||
+        !_ref.read(solarpassConfigProvider).scrobbleEnabled) {
+      return;
+    }
+    final entries = _pending.load();
+    if (entries.isEmpty) return;
+
+    _flushing = true;
+    try {
+      final session = await _ref
+          .read(solarpassSessionProvider.notifier)
+          .validSession();
+      if (session == null || _disposed) return;
+
+      final client = _ref.read(solarpassClientProvider);
+      final originalKeys = {for (final entry in entries) entry.key};
+      final remaining = <PendingScrobble>[];
+      for (var index = 0; index < entries.length; index++) {
+        final entry = entries[index];
+        try {
+          await client.submitScrobble(
+            session: session,
+            title: entry.title,
+            artist: entry.artist,
+            album: entry.album,
+            duration: entry.duration,
+            listened: entry.listened,
+            artworkUrl: entry.artworkUrl,
+            trackId: entry.trackId,
+            playedAt: entry.playedAt,
+          );
+        } catch (error) {
+          debugPrint('[Solarpass] Pending scrobble still queued: $error');
+          remaining.addAll(entries.sublist(index));
+          break;
+        }
+      }
+      // Writes are serialized, and only the entries this run saw are removed.
+      // A scrobble that landed while the network was answering is new work,
+      // not something this older snapshot may overwrite.
+      await _pending.update(
+        (current) => [
+          ...remaining,
+          for (final entry in current)
+            if (!originalKeys.contains(entry.key)) entry,
+        ],
+      );
+    } catch (error) {
+      debugPrint('[Solarpass] Could not update the scrobble queue: $error');
+    } finally {
+      _flushing = false;
     }
   }
 
   void _ensureHeartbeat() {
+    if (!_ref.read(networkStatusProvider)) return;
     // Renew the lease while the track plays. Position ticks re-enter here
     // every second, so the timer is created once and left alone: recreating
     // it on each tick would push the first renewal out forever.
@@ -504,6 +673,10 @@ class SolarpassScrobbler {
   /// one they pass. The heartbeat and the settings toggle go through here too,
   /// which keeps one place responsible for what presence says.
   void _schedulePresence() {
+    if (!_ref.read(solarpassConfigProvider).scrobbleEnabled ||
+        !_ref.read(networkStatusProvider)) {
+      return;
+    }
     _presenceTimer?.cancel();
     _presenceTimer = Timer(_kPresenceDebounce, () {
       _presenceTimer = null;
@@ -516,9 +689,17 @@ class SolarpassScrobbler {
   }
 
   Future<void> _scrobbleTrack(LibrarySong song, Duration position) async {
+    if (_disposed) return;
+    if (!_ref.read(networkStatusProvider)) {
+      _ref
+          .read(solarpassScrobbleStatusProvider.notifier)
+          .update(isScrobbling: false, currentTrack: null);
+      return;
+    }
     final session = await _ref
         .read(solarpassSessionProvider.notifier)
         .validSession();
+    if (_disposed) return;
     if (session == null) {
       _ref
           .read(solarpassScrobbleStatusProvider.notifier)
@@ -541,6 +722,7 @@ class SolarpassScrobbler {
         artworkUrl: artUri?.toString(),
         trackId: pulsarTrackKey(song, sources),
       );
+      if (_disposed) return;
       final displayTrack = song.artist != null
           ? '${song.title} · ${song.artist}'
           : song.title;
@@ -552,6 +734,7 @@ class SolarpassScrobbler {
             lastError: null,
           );
     } catch (e) {
+      if (_disposed) return;
       debugPrint('[Solarpass] Scrobble error: $e');
       final displayTrack = song.artist != null
           ? '${song.title} · ${song.artist}'
@@ -574,23 +757,25 @@ class SolarpassScrobbler {
     _pauseDebounceTimer = null;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _ref
+        .read(solarpassScrobbleStatusProvider.notifier)
+        .update(isScrobbling: false, currentTrack: null);
+    if (!_ref.read(networkStatusProvider)) return;
     final session = await _ref
         .read(solarpassSessionProvider.notifier)
         .validSession();
-    if (session == null) return;
+    if (_disposed || session == null) return;
 
     final client = _ref.read(solarpassClientProvider);
     try {
       await client.clearPresenceActivity(session: session);
     } catch (_) {}
-
-    _ref
-        .read(solarpassScrobbleStatusProvider.notifier)
-        .update(isScrobbling: false, currentTrack: null);
   }
 
   void dispose() {
     _disposed = true;
+    _lifecycle?.dispose();
+    _lifecycle = null;
     _commitPendingScrobble();
     _presenceTimer?.cancel();
     _heartbeatTimer?.cancel();
