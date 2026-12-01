@@ -299,6 +299,11 @@ class LibraryCatalog {
         ),
       );
 
+  /// Removes a play row that never actually started (e.g. playback failed).
+  Future<void> deletePlay(int playId) =>
+      (_db.delete(_db.playEvents)..where((event) => event.id.equals(playId)))
+          .go();
+
   Future<PlayStats> statsOf(int trackId) async => PlayStats(
     count: await _db.playCountOf(trackId),
     lastPlayedAt: await _db.lastPlayedAt(trackId),

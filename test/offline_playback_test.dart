@@ -30,6 +30,8 @@ class _SilentStream extends Fake implements PlayerStream {
   Stream<double> get volume => const Stream.empty();
   @override
   Stream<String> get error => const Stream.empty();
+  @override
+  Stream<PlayerLog> get log => const Stream.empty();
 }
 
 class _FakePlayer extends Fake implements Player {

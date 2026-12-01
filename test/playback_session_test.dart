@@ -37,6 +37,8 @@ class _FakePlayerStream extends Fake implements PlayerStream {
   Stream<double> get volume => _volume.stream;
   @override
   Stream<String> get error => _error.stream;
+  @override
+  Stream<PlayerLog> get log => const Stream.empty();
 }
 
 class _FakePlayer extends Fake implements Player {
@@ -53,6 +55,9 @@ class _FakePlayer extends Fake implements Player {
 
   @override
   Future<void> pause() async {}
+
+  @override
+  Future<void> stop() async {}
 
   @override
   Future<void> seek(Duration position) async {}

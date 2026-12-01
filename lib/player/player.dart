@@ -66,6 +66,9 @@ class PlaybackState {
   /// MusicKit has no volume API, so the settings slider cannot move it.
   final bool volumeIsSystemControlled;
 
+  /// Whether opening or playing the current track failed.
+  final bool playbackFailed;
+
   const PlaybackState({
     this.queue = const [],
     this.currentIndex,
@@ -77,6 +80,7 @@ class PlaybackState {
     this.repeatMode = PlaybackRepeatMode.off,
     this.volume = 100,
     this.volumeIsSystemControlled = false,
+    this.playbackFailed = false,
     this.stationTracks = const [],
     this.stationIndex = -1,
   });
@@ -129,6 +133,7 @@ class PlaybackState {
     PlaybackRepeatMode? repeatMode,
     double? volume,
     bool? volumeIsSystemControlled,
+    bool? playbackFailed,
     List<LibrarySong>? stationTracks,
     int? stationIndex,
     bool clearIndex = false,
@@ -144,6 +149,7 @@ class PlaybackState {
     volume: volume ?? this.volume,
     volumeIsSystemControlled:
         volumeIsSystemControlled ?? this.volumeIsSystemControlled,
+    playbackFailed: playbackFailed ?? this.playbackFailed,
     stationTracks: stationTracks ?? this.stationTracks,
     stationIndex: stationIndex ?? this.stationIndex,
   );
@@ -260,6 +266,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   Duration _lastSavedPosition = Duration.zero;
   bool _hasOpenedCurrent = false;
+  bool _currentTrackErrored = false;
   bool _isFetchingInfinite = false;
 
   /// Set while the current track is played by the platform's own player
@@ -376,11 +383,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       // media-kit's streams are only meaningful when it is the one playing.
       player.stream.playing.listen((playing) {
         if (!isActive()) return;
+        if (_currentTrackErrored && playing) return;
         state = state.copyWith(playing: playing);
         _publish();
       }),
       player.stream.buffering.listen((buffering) {
         if (!isActive()) return;
+        if (_currentTrackErrored && buffering) return;
         state = state.copyWith(buffering: buffering);
         _publish();
       }),
@@ -395,12 +404,61 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       }),
       player.stream.completed.listen((completed) {
         if (!isActive()) return;
-        if (completed) _onTrackCompleted();
+        if (!completed) return;
+        if (_currentTrackErrored) return;
+        // A load that failed before its first sample ends the same way an
+        // exhausted one does — mpv sets `eof-reached` on a failed file too,
+        // and media-kit forwards it as `completed`. Acting on that was what
+        // skipped the track and recorded a play that was never heard.
+        if (state.position <= Duration.zero) {
+          _onCurrentTrackFailed();
+          return;
+        }
+        _onTrackCompleted();
       }),
       player.stream.error.listen((error) {
         // media-kit reports a stream that never became audible here, not from
-        // `open()`: without this the failure would be a silent track.
+        // `open()`: without this the failure would be a silent track (or
+        // worse, an immediate `completed` event that skips the track and
+        // scrobbles it).
         debugPrint('[Playback] media error: $error');
+        if (identical(player, _sparePlayer)) {
+          _discardPreload();
+          return;
+        }
+        if (!isActive()) return;
+        _onCurrentTrackFailed();
+      }),
+      // media-kit's error stream misses a whole class of load failures: it
+      // only forwards mpv log lines for a fixed list of prefixes, and for
+      // `ffmpeg` only when the text starts with `tcp:`. A stream that answers
+      // `http: 403` or a demuxer that refuses a large FLAC logs at error level
+      // without ever reaching the error stream — and then the `completed`
+      // event above fires, which used to skip the track and scrobble it.
+      // Hearing the log directly closes that gap. Only a failure before the
+      // first sample counts: once audio is sounding, error-level lines are
+      // the track's own non-fatal complaints (an embedded cover failing to
+      // decode, say) and must not stop it.
+      player.stream.log.listen((log) {
+        if (log.level != 'error') return;
+        if (state.position > Duration.zero) return;
+        final prefix = log.prefix;
+        final failed =
+            prefix == 'file' ||
+            prefix == 'demux' ||
+            prefix == 'lavf' ||
+            prefix == 'ffmpeg' ||
+            prefix == 'stream' ||
+            prefix == 'cplayer' ||
+            prefix == 'ad';
+        if (!failed) return;
+        debugPrint('[Playback] media load failed (${log.prefix}): ${log.text}');
+        if (identical(player, _sparePlayer)) {
+          _discardPreload();
+          return;
+        }
+        if (!isActive()) return;
+        _onCurrentTrackFailed();
       }),
       player.stream.volume.listen((volume) {
         if (!isActive()) return;
@@ -410,6 +468,30 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         state = state.copyWith(volume: volume);
       }),
     ]);
+  }
+
+  /// Marks the current track as failed and stops it where it stands.
+  ///
+  /// One rule for every way a track can fail after the open — the error
+  /// stream, a load-level mpv log line, and a `completed` event that arrived
+  /// without a single sample heard. The uncommitted play-history row is
+  /// dropped (or written as far as it got, when audio did play), so a track
+  /// the transport could not sound never enters the play history.
+  void _onCurrentTrackFailed() {
+    if (_currentTrackErrored) return;
+    _currentTrackErrored = true;
+    _hasOpenedCurrent = false;
+    if (state.position == Duration.zero) {
+      unawaited(_tracker.discard());
+    } else {
+      unawaited(_tracker.flush());
+    }
+    state = state.copyWith(
+      playing: false,
+      buffering: false,
+      playbackFailed: true,
+    );
+    _publish();
   }
 
   /// Installs the equalizer and balance on a deck, best effort.
@@ -437,6 +519,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       await platform.setProperty('balance', tuning.balance.toStringAsFixed(3));
     } catch (error) {
       debugPrint('[Playback] could not apply audio tuning: $error');
+    }
+    try {
+      // media_kit defaults network-timeout to 5s, which is tight for large
+      // lossless streams (e.g. FLAC) over Subsonic/Jellyfin.
+      await platform.setProperty('network-timeout', '30');
+    } catch (error) {
+      debugPrint('[Playback] could not set network-timeout: $error');
     }
   }
 
@@ -507,6 +596,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       if (_order.length <= index || !_sameRow(_order[index], row)) return;
 
       final player = _backgroundPlayer();
+      // Awaited before the open, not fired off: the tuning carries the raised
+      // `network-timeout`, and a large lossless stream opened against
+      // media-kit's 5-second default fails before the override lands.
+      await _applyTuningTo(player);
       await player.setVolume(0);
       await player.open(
         Media(source.uri.toString(), httpHeaders: source.headers),
@@ -698,6 +791,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       currentIndex: preload.index,
       playing: true,
       buffering: false,
+      playbackFailed: false,
       position: position > Duration.zero ? position : Duration.zero,
       duration: reported > Duration.zero
           ? reported
@@ -718,6 +812,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _player = preload.player;
     _sparePlayer = old;
     _hasOpenedCurrent = true;
+    _currentTrackErrored = false;
     _appleCompleted = false;
     unawaited(_player.setVolume(state.volume));
   }
@@ -757,6 +852,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       currentIndex: preload.index,
       playing: true,
       buffering: false,
+      playbackFailed: false,
       position: Duration.zero,
       duration: reported > Duration.zero
           ? reported
@@ -1338,7 +1434,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _abortCrossfade();
     _discardPreload();
     _hasOpenedCurrent = true;
+    _currentTrackErrored = false;
     _appleCompleted = false;
+    if (state.playbackFailed) {
+      state = state.copyWith(playbackFailed: false);
+    }
     // The play is recorded before the stream opens, so a source that has been
     // removed still leaves the row that says the user tried to play it. A
     // station is not a track — it has no length and no title of its own, and
@@ -1399,18 +1499,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       if (source == null || source.kind != LibraryKind.local) {
         // The row cannot sound offline. Retire whatever was playing rather
         // than leaving the previous track audible under the new title.
-        await _player.stop();
-        if (_superseded(ticket)) return false;
-        // Nothing is loaded, so reconnecting and pressing play has to open
-        // the row again rather than resuming an empty player.
-        _hasOpenedCurrent = false;
-        state = state.copyWith(
-          playing: false,
-          buffering: false,
-          position: Duration.zero,
-        );
-        _publish();
-        return false;
+        return _failOpen(ticket);
       }
       await _activateAudioSession();
       final local = await _tryOpenStream(
@@ -1420,16 +1509,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       );
       if (_superseded(ticket)) return false;
       if (local.opened) return true;
-      await _player.stop();
-      if (_superseded(ticket)) return false;
-      _hasOpenedCurrent = false;
-      state = state.copyWith(
-        playing: false,
-        buffering: false,
-        position: Duration.zero,
-      );
-      _publish();
-      return false;
+      return _failOpen(ticket);
     }
 
     if (source == null) {
@@ -1451,7 +1531,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       }
     }
 
-    if (source == null) return false;
+    if (source == null) return _failOpen(ticket);
 
     // The library the user always prefers, before the row's own. When it holds
     // this recording, that copy plays and the row follows it there: a queue
@@ -1631,6 +1711,24 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         // The trial URL died between the mint and the open.
       }
     }
+    return _failOpen(ticket);
+  }
+
+  /// Cleans up after an open that could not start any stream: stops the
+  /// player, drops the uncommitted play-history row, and marks the state as
+  /// failed so the scrobbler never records it.
+  Future<bool> _failOpen(int ticket) async {
+    await _tracker.discard();
+    await _player.stop();
+    if (_superseded(ticket)) return false;
+    _hasOpenedCurrent = false;
+    state = state.copyWith(
+      playing: false,
+      buffering: false,
+      position: Duration.zero,
+      playbackFailed: true,
+    );
+    _publish();
     return false;
   }
 

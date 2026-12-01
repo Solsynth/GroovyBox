@@ -437,6 +437,14 @@ class SolarpassScrobbler {
     final config = _ref.read(solarpassConfigProvider);
     if (!config.scrobbleEnabled) return;
 
+    if (next.playbackFailed) {
+      // Playback failed (e.g. unsupported format or stream error): discard the
+      // active listen without committing so it never enters scrobble history.
+      _discardPendingScrobble();
+      unawaited(_clearPresence());
+      return;
+    }
+
     final song = next.current;
     final isPlaying = next.playing && song != null;
 
@@ -520,6 +528,20 @@ class SolarpassScrobbler {
     _activeSong = null;
     _listenedDuration = Duration.zero;
     _playStartedAt = null;
+  }
+
+  void _discardPendingScrobble() {
+    _activeSong = null;
+    _listenedDuration = Duration.zero;
+    _playStartedAt = null;
+    _lastResumeTime = null;
+    _lastScrobbledKey = null;
+    _presenceTimer?.cancel();
+    _presenceTimer = null;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _pauseDebounceTimer?.cancel();
+    _pauseDebounceTimer = null;
   }
 
   Future<void> _submitPermanentScrobble(

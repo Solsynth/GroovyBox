@@ -87,6 +87,23 @@ class PlayTracker {
     await _write();
   }
 
+  /// Discards the current play row when playback failed before starting.
+  Future<void> discard() async {
+    final catalog = _catalog;
+    final playId = _playId;
+    _generation++;
+    _playId = null;
+    _reached = Duration.zero;
+    _lastCheckpoint = Duration.zero;
+    _completed = false;
+    if (catalog == null || playId == null) return;
+    try {
+      await catalog.deletePlay(playId);
+    } catch (_) {
+      // Same reason as [start]: history must never break playback.
+    }
+  }
+
   /// The transport is going away (app closing, notifier disposed). Writes what
   /// the play got to, then forgets it.
   Future<void> flush() async {
@@ -100,9 +117,13 @@ class PlayTracker {
     if (catalog == null || playId == null) return;
     final reached = _reached;
     // A play "completed" only when it reached the end; a track shorter than
-    // the checkpoint can otherwise never look finished.
+    // the checkpoint can otherwise never look finished. And a play nothing
+    // was reached of can never look finished either: the transport reports a
+    // failed load as an end of track sometimes, and trusting that would write
+    // a completed row for a track that was never heard.
     final completed =
-        _completed || (_duration > Duration.zero && reached >= _duration);
+        reached > Duration.zero &&
+        (_completed || (_duration > Duration.zero && reached >= _duration));
     try {
       await catalog.updatePlay(
         playId,
