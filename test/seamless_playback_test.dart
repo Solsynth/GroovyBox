@@ -39,9 +39,6 @@ class _FakePlayerStream extends Fake implements PlayerStream {
 
   @override
   Stream<String> get error => errorController.stream;
-
-  @override
-  Stream<PlayerLog> get log => const Stream.empty();
 }
 
 /// A media-kit deck with no libmpv behind it.

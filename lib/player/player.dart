@@ -429,37 +429,6 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         if (!isActive()) return;
         _onCurrentTrackFailed();
       }),
-      // media-kit's error stream misses a whole class of load failures: it
-      // only forwards mpv log lines for a fixed list of prefixes, and for
-      // `ffmpeg` only when the text starts with `tcp:`. A stream that answers
-      // `http: 403` or a demuxer that refuses a large FLAC logs at error level
-      // without ever reaching the error stream — and then the `completed`
-      // event above fires, which used to skip the track and scrobble it.
-      // Hearing the log directly closes that gap. Only a failure before the
-      // first sample counts: once audio is sounding, error-level lines are
-      // the track's own non-fatal complaints (an embedded cover failing to
-      // decode, say) and must not stop it.
-      player.stream.log.listen((log) {
-        if (log.level != 'error') return;
-        if (state.position > Duration.zero) return;
-        final prefix = log.prefix;
-        final failed =
-            prefix == 'file' ||
-            prefix == 'demux' ||
-            prefix == 'lavf' ||
-            prefix == 'ffmpeg' ||
-            prefix == 'stream' ||
-            prefix == 'cplayer' ||
-            prefix == 'ad';
-        if (!failed) return;
-        debugPrint('[Playback] media load failed (${log.prefix}): ${log.text}');
-        if (identical(player, _sparePlayer)) {
-          _discardPreload();
-          return;
-        }
-        if (!isActive()) return;
-        _onCurrentTrackFailed();
-      }),
       player.stream.volume.listen((volume) {
         if (!isActive()) return;
         // A crossfade moves this deck's level on purpose; adopting the ramp as
