@@ -122,6 +122,12 @@ dev_dependencies:
 # fork (0.5.x API). This app is on 0.6.0 and only imports the package's
 # data layer, which never touches window_manager, so the hosted version wins.
 dependency_overrides:
+  # libmpv rebuilt with the loudnorm filter family enabled (upstream ships
+  # only equalizer+overlay, so loudness normalization cannot initialize and
+  # the whole audio filter chain dies). Darwins' override lands once its CI
+  # artifacts are published.
+  media_kit_libs_android_audio:
+    path: third_party/media_kit_libs_android_audio
   window_manager: ^0.6.0
   # super_context_menu 0.9.1 still declares device_info_plus <12 while the
   # update check moved to 13; the SDK-level read it uses is unchanged.
