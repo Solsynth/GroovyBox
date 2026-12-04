@@ -57,7 +57,7 @@
   "settingsPreferredSourceNone": "The track's own library",
   "settingsSectionAudioTuning": "Tone & transitions",
   "settingsSeamlessPlayback": "Seamless playback",
-  "settingsSeamlessPlaybackSubtitle": "Load the next track while the current one is still playing, so the queue runs on without waiting for the network.",
+  "settingsSeamlessPlaybackSubtitle": "Load the next track while the current one is still playing, so the queue runs on without waiting for the network. Off, a fixed pause is kept between tracks.",
   "settingsCrossfade": "Crossfade",
   "settingsCrossfadeSubtitle": "How long the next track overlaps the end of the current one.",
   "settingsCrossfadeOff": "Off",

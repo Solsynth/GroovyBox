@@ -320,9 +320,6 @@ class PlayerTuning {
     equalizerPreset: equalizerPreset ?? this.equalizerPreset,
     equalizerGains: equalizerGains ?? this.equalizerGains,
   );
-
-  /// Whether a second deck should be prepared for the next track at all.
-  bool get wantsPreload => seamless || crossfadeSeconds > 0;
 }
 
 /// Reads and writes [PlayerTuning].

@@ -241,4 +241,100 @@ void main() {
     expect(active.stopped, isTrue);
     expect(spare.opened, ['https://music.example.com/2']);
   });
+
+  test('with both controls off, a fixed pause is kept between tracks', () async {
+    SharedPreferences.setMockInitialValues({
+      'app_seamless_playback': false,
+      'app_crossfade_seconds': 0.0,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final active = _FakePlayer();
+    final spare = _FakePlayer();
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(null),
+        librarySourcesProvider.overrideWithValue([_Source()]),
+        playbackProvider.overrideWith(() => Playback(active, () => spare)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final playback = container.read(playbackProvider.notifier);
+    await playback.playQueue([_first, _second]);
+    active.controllers.playingController.add(true);
+    await pumpEventQueue();
+    active.controllers.durationController.add(const Duration(seconds: 200));
+    await pumpEventQueue();
+    active.controllers.positionController.add(const Duration(seconds: 195));
+    await pumpEventQueue();
+    expect(spare.opened, ['https://music.example.com/2']);
+
+    active.controllers.completedController.add(true);
+    await pumpEventQueue();
+    await pumpEventQueue();
+
+    // The track is over, but the next one has not started: the gap the user
+    // asked for by turning the run-together behaviour off.
+    final midGap = container.read(playbackProvider);
+    expect(midGap.currentIndex, 0);
+    expect(midGap.playing, isFalse);
+
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await pumpEventQueue();
+
+    // The preloaded deck took over after the pause, not instead of it.
+    final state = container.read(playbackProvider);
+    expect(state.currentIndex, 1);
+    expect(state.playing, isTrue);
+    expect(spare.played, isTrue);
+    expect(active.stopped, isTrue);
+    expect(spare.opened, ['https://music.example.com/2']);
+  });
+
+  test('pausing during the between-tracks gap stops the queue there', () async {
+    SharedPreferences.setMockInitialValues({
+      'app_seamless_playback': false,
+      'app_crossfade_seconds': 0.0,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final active = _FakePlayer();
+    final spare = _FakePlayer();
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(null),
+        librarySourcesProvider.overrideWithValue([_Source()]),
+        playbackProvider.overrideWith(() => Playback(active, () => spare)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final playback = container.read(playbackProvider.notifier);
+    await playback.playQueue([_first, _second]);
+    active.controllers.playingController.add(true);
+    await pumpEventQueue();
+    active.controllers.durationController.add(const Duration(seconds: 200));
+    await pumpEventQueue();
+    active.controllers.positionController.add(const Duration(seconds: 195));
+    await pumpEventQueue();
+
+    active.controllers.completedController.add(true);
+    await pumpEventQueue();
+    await pumpEventQueue();
+
+    // The user asked for silence inside the gap: the hand-over is retired and
+    // the queue stays where it is.
+    await playback.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await pumpEventQueue();
+
+    final state = container.read(playbackProvider);
+    expect(state.currentIndex, 0);
+    expect(state.playing, isFalse);
+    expect(spare.played, isFalse);
+    expect(spare.opened, ['https://music.example.com/2']);
+  });
 }

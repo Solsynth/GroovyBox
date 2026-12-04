@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -36,6 +37,12 @@ PlaybackRepeatMode nextRepeatMode(PlaybackRepeatMode mode) => switch (mode) {
   PlaybackRepeatMode.all => PlaybackRepeatMode.single,
   PlaybackRepeatMode.single => PlaybackRepeatMode.off,
 };
+
+/// The pause kept between two tracks when both seamless playback and the
+/// crossfade are off. The preloaded deck still takes over, so the gap is
+/// exact — the user's own pause between tracks, not a network wait — and it
+/// is what turning the run-together behaviour off asks for.
+const kTrackGap = Duration(seconds: 1);
 
 /// Immutable view of the transport, rebuilt on every stream event.
 ///
@@ -229,6 +236,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   bool _preparingPreload = false;
   int _preloadEpoch = 0;
 
+  /// Bumped by every transport action that takes playback somewhere else —
+  /// an open, a pause, a seek. The fixed gap between tracks holds a pending
+  /// hand-over for a second, and this ticket is how that hand-over notices
+  /// the user acted first. Same pattern as [_crossfadeRun].
+  int _transitionRun = 0;
+
   /// When the last preload attempt came back empty or failed. A short pause
   /// before retrying keeps a slow library from being asked again on every
   /// position tick until the track runs out.
@@ -329,10 +342,14 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         final spare = _sparePlayer;
         if (spare != null) unawaited(_applyTuningTo(spare));
       }
-      if (previous != null && !next.wantsPreload) {
-        // Turning both controls off mid-overlap has to put the old deck back
+      if (previous != null &&
+          previous.crossfadeSeconds > 0 &&
+          next.crossfadeSeconds <= 0) {
+        // Turning the crossfade off mid-overlap has to put the old deck back
         // on its own; discarding only the silent one would leave the fade
-        // timer believing it still owns the hand-over.
+        // timer believing it still owns the hand-over. The deck itself stays
+        // in use: preloading is how every track change happens now, with or
+        // without the overlap.
         _abortCrossfade();
         _discardPreload();
       }
@@ -532,8 +549,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   bool _sameRow(LibrarySong a, LibrarySong b) =>
       a.sourceId == b.sourceId && a.id == b.id;
 
-  /// The deck the silent track is loaded into. Built on first use, so a device
-  /// that never enables seamless playback never pays for a second libmpv.
+  /// The deck the silent track is loaded into. Built on first use, so a
+  /// session that never reaches the end of a track never pays for a second
+  /// libmpv — and every session does now, since preloading is how every
+  /// track change happens, seamless or not.
   Player _backgroundPlayer() {
     final existing = _sparePlayer;
     if (existing != null) return existing;
@@ -557,7 +576,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// source that answers slowly is not hammered once per position tick.
   void _schedulePreload() {
     final tuning = ref.read(playerTuningControllerProvider);
-    if (!tuning.wantsPreload || _appleMode || _crossfading) return;
+    if (_appleMode || _crossfading) return;
     if (state.duration <= Duration.zero || !state.playing) return;
     final failedAt = _preloadFailedAt;
     if (failedAt != null &&
@@ -572,7 +591,6 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
 
   Future<void> _preparePreload() async {
     if (_preparingPreload || _preload != null || _disposed) return;
-    if (!ref.read(playerTuningControllerProvider).wantsPreload) return;
     final index = _preloadIndex();
     if (index == null) return;
     final row = _order[index];
@@ -589,7 +607,6 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       // preloaded track is only useful for the row it was asked for.
       if (_disposed || _crossfading || _preload != null) return;
       if (epoch != _preloadEpoch) return;
-      if (!ref.read(playerTuningControllerProvider).wantsPreload) return;
       if (state.currentIndex != currentIndex) return;
       if (_order.length <= index || !_sameRow(_order[index], row)) return;
 
@@ -731,7 +748,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// end and the next track is already loaded and silent.
   void _maybeStartCrossfade() {
     final tuning = ref.read(playerTuningControllerProvider);
-    if (!tuning.wantsPreload || _crossfading || _appleMode) return;
+    if (_crossfading || _appleMode) return;
     if (tuning.crossfadeSeconds <= 0) return;
     final preload = _preload;
     if (preload == null) return;
@@ -1169,6 +1186,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // under a track the user just stopped. Put the old track back alone and
     // let the next position tick load a fresh preload.
     _abortCrossfade();
+    // A pause during the between-tracks gap says the queue stops here; the
+    // pending hand-over is retired rather than starting the next track under
+    // a user who just asked for silence.
+    _transitionRun++;
     if (_appleMode) {
       await _apple?.pause();
       state = state.copyWith(playing: false);
@@ -1184,6 +1205,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   @override
   Future<void> seek(Duration position) async {
     _abortCrossfade();
+    // A seek during the between-tracks gap retires its pending hand-over: the
+    // user went back into the old track, and the next one must not start
+    // under them a second later.
+    _transitionRun++;
     if (!_hasOpenedCurrent && state.current != null) {
       state = state.copyWith(position: position);
       _publish();
@@ -1455,9 +1480,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     final song = state.queueRow;
     if (song == null) return false;
     // A new open retires whatever the silent deck was holding: its row is no
-    // longer the one after the track that is about to sound.
+    // longer the one after the track that is about to sound. It also retires
+    // any between-tracks gap still counting down — this open is where
+    // playback is going now.
     _abortCrossfade();
     _discardPreload();
+    _transitionRun++;
     _hasOpenedCurrent = true;
     _currentTrackErrored = false;
     _appleCompleted = false;
@@ -2171,6 +2199,20 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // order, so the finish lands before the next track's start whichever
     // hand-over follows.
     unawaited(_tracker.finish());
+    final transition = _transitionRun;
+    final tuning = ref.read(playerTuningControllerProvider);
+    if (!_appleMode && !tuning.seamless && tuning.crossfadeSeconds <= 0) {
+      // Both run-together controls are off: the pause between tracks is the
+      // point. The preloaded deck still takes over, so the gap is exact
+      // rather than a network wait — and any transport action during it, a
+      // pause or a skip, retires this hand-over through its ticket.
+      if (state.playing) {
+        state = state.copyWith(playing: false);
+        _publish();
+      }
+      await Future<void>.delayed(kTrackGap);
+      if (_disposed || _crossfading || transition != _transitionRun) return;
+    }
     // A preloaded track is already decoded and paused at its first sample, so
     // this is the hand-over that has no network wait and no audible gap.
     if (await _promotePreloaded()) return;

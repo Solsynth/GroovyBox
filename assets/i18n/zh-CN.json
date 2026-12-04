@@ -56,7 +56,7 @@
   "settingsPreferredSourceNone": "歌曲所在的曲库",
   "settingsSectionAudioTuning": "音色与过渡",
   "settingsSeamlessPlayback": "无缝播放",
-  "settingsSeamlessPlaybackSubtitle": "在上一首还在播放时预加载下一首，队列继续时无需等待网络。",
+  "settingsSeamlessPlaybackSubtitle": "在上一首还在播放时预加载下一首，队列继续时无需等待网络。关闭后，曲目之间会保留一段固定的间隔。",
   "settingsCrossfade": "交叉淡入淡出",
   "settingsCrossfadeSubtitle": "下一首与当前歌曲结尾重叠的时长。",
   "settingsCrossfadeOff": "关闭",
