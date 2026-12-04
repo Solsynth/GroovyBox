@@ -13,7 +13,7 @@ import 'package:groovy_box/library/subsonic_adapter.dart';
 class _Server {
   _Server._(this._server, this._db);
 
-  HttpServer _server;
+  final HttpServer _server;
   final LibraryDatabase _db;
 
   /// Requests that actually reached the socket.

@@ -94,8 +94,7 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                     [
                       plugin.manifest.version,
                       _stateLabel(plugin),
-                      if (plugin.directoryPath.isNotEmpty)
-                        plugin.directoryPath,
+                      if (plugin.directoryPath.isNotEmpty) plugin.directoryPath,
                     ].join(' · '),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -135,8 +134,8 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
 
   /// The plugin's own state, in the user's language.
   String _stateLabel(PluginInstance plugin) => switch (plugin.state) {
-    PluginState.active || PluginState.loaded => 'settingsPluginsStateActive'
-        .tr(),
+    PluginState.active ||
+    PluginState.loaded => 'settingsPluginsStateActive'.tr(),
     PluginState.discovered => 'settingsPluginsStateDiscovered'.tr(),
     PluginState.disabled => 'settingsPluginsStateDisabled'.tr(),
     PluginState.error => 'settingsPluginsStateError'.tr(),
@@ -156,9 +155,9 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
   }
 
   Future<void> _install(PluginHost host) async {
-    final path = await FilePicker.getDirectoryPath(
+    final path = (await FilePicker.pickDirectory(
       dialogTitle: 'settingsPluginsInstall'.tr(),
-    );
+    ))?.toString();
     if (path == null || !mounted) return;
     setState(() => _busy = true);
     final installed = await host.installFromFolder(path);
