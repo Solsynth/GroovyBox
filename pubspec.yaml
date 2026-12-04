@@ -124,10 +124,15 @@ dev_dependencies:
 dependency_overrides:
   # libmpv rebuilt with the loudnorm filter family enabled (upstream ships
   # only equalizer+overlay, so loudness normalization cannot initialize and
-  # the whole audio filter chain dies). Darwins' override lands once its CI
-  # artifacts are published.
+  # the whole audio filter chain dies). Built by
+  # LittleSheep2Code/libmpv-darwin-loudnorm (darwin) and
+  # LittleSheep2Code/libmpv-android-audio-loudnorm (android).
   media_kit_libs_android_audio:
     path: third_party/media_kit_libs_android_audio
+  media_kit_libs_macos_audio:
+    path: third_party/media_kit_libs_macos_audio
+  media_kit_libs_ios_audio:
+    path: third_party/media_kit_libs_ios_audio
   window_manager: ^0.6.0
   # super_context_menu 0.9.1 still declares device_info_plus <12 while the
   # update check moved to 13; the SDK-level read it uses is unchanged.

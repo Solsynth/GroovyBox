@@ -1,0 +1,31 @@
+name: media_kit_libs_macos_audio
+description: >-
+  macOS package providing audio native libraries for package:media_kit.
+
+  GroovyBox override: rebuilt libmpv with the loudnorm, dynaudnorm, volume and
+  pan ffmpeg filters enabled, which upstream's build omits — making loudness
+  normalization fail to initialize and kill the whole audio filter chain.
+  Sources: https://github.com/LittleSheep2Code/libmpv-darwin-loudnorm
+version: 1.1.4+loudnorm.1
+homepage: https://github.com/media-kit/media-kit.git
+repository: https://github.com/media-kit/media-kit.git
+
+environment:
+  sdk: ">=2.17.0 <4.0.0"
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  plugin_platform_interface: ^2.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.0
+
+flutter:
+  plugin:
+    platforms:
+      macos:
+        pluginClass: MediaKitLibsMacosAudioPlugin
