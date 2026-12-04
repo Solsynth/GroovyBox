@@ -12,9 +12,14 @@ import '../library/models.dart';
 /// Records the play of the track the transport has open.
 ///
 /// One row per start, updated in place as the track plays, so a skip after ten
-/// seconds leaves an honest row instead of a fake complete play. Nothing here
-/// ever throws or delays playback: a machine whose local database refused to
-/// open plays exactly as before, it just keeps no history.
+/// seconds leaves an honest row instead of a fake complete play.
+///
+/// Every mutation is appended to one queue and applied in the order the
+/// transport made them, regardless of what its callers awaited: a finish that
+/// arrives while a start is still being written lands after it, so the
+/// transport can fire all of these off without one write erasing another.
+/// Nothing here ever throws or delays playback: a machine whose local database
+/// refused to open plays exactly as before, it just keeps no history.
 class PlayTracker {
   PlayTracker(this._catalog);
 
@@ -28,87 +33,99 @@ class PlayTracker {
 
   int? _playId;
 
-  /// Bumped on every [start], so a write that was still in flight when the
-  /// track changed cannot land on the new track's row.
-  int _generation = 0;
-
   Duration _reached = Duration.zero;
   Duration _lastCheckpoint = Duration.zero;
   Duration _duration = Duration.zero;
   bool _completed = false;
 
-  /// Begins a play of [song]: adopts it, writes the opening row, and returns
-  /// once the row exists. Safe to call before the stream is opened.
-  Future<void> start(LibrarySong song) async {
-    final catalog = _catalog;
-    final generation = ++_generation;
-    _playId = null;
-    _reached = Duration.zero;
-    _lastCheckpoint = Duration.zero;
-    _completed = false;
-    _duration = song.duration;
-    if (catalog == null) return;
+  /// The tail every write is appended to.
+  Future<void> _queue = Future.value();
 
-    try {
-      final trackId = await catalog.trackIdOf(song);
-      final playId = await catalog.recordPlay(
-        trackId: trackId,
-        sourceId: song.sourceId,
-        startedAt: DateTime.now(),
-      );
-      if (generation != _generation) {
-        // The track changed while this row was being written; the row is still
-        // correct, it just describes a play that is no longer running, so it
-        // is closed as it stands.
-        return;
+  /// Runs [action] after every write submitted before it, and keeps the chain
+  /// alive through a failure, so one refused write cannot swallow the rest.
+  Future<void> _enqueue(Future<void> Function() action) {
+    final run = _queue.then((_) => action());
+    _queue = run.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {},
+    );
+    return run;
+  }
+
+  /// Begins a play of [song]: adopts it and writes the opening row. The
+  /// future completes once the row exists; the transport need not wait for
+  /// it, and a [discard] submitted later still catches the row.
+  Future<void> start(LibrarySong song) {
+    return _enqueue(() async {
+      final catalog = _catalog;
+      _playId = null;
+      _reached = Duration.zero;
+      _lastCheckpoint = Duration.zero;
+      _completed = false;
+      _duration = song.duration;
+      if (catalog == null) return;
+
+      try {
+        final trackId = await catalog.trackIdOf(song);
+        _playId = await catalog.recordPlay(
+          trackId: trackId,
+          sourceId: song.sourceId,
+          startedAt: DateTime.now(),
+        );
+      } catch (_) {
+        // History is a nicety; a database that refuses a write must not stop
+        // the music.
       }
-      _playId = playId;
-    } catch (_) {
-      // History is a nicety; a database that refuses a write must not stop
-      // the music.
-    }
+    });
   }
 
   /// Notes how far the current track has played. Called from the position
-  /// stream; only the furthest point reached counts, so seeking back and forth
-  /// cannot inflate the total.
-  Future<void> observe(Duration position, {Duration? duration}) async {
-    if (duration != null && duration > Duration.zero) _duration = duration;
-    if (position > _reached) _reached = position;
-    if (_completed) return;
-    if (_reached - _lastCheckpoint < checkpoint) return;
-    _lastCheckpoint = _reached;
-    await _write();
+  /// stream; only the furthest point reached counts, so seeking back and
+  /// forth cannot inflate the total.
+  Future<void> observe(Duration position, {Duration? duration}) {
+    return _enqueue(() async {
+      if (duration != null && duration > Duration.zero) _duration = duration;
+      if (position > _reached) _reached = position;
+      if (_completed) return;
+      if (_reached - _lastCheckpoint < checkpoint) return;
+      _lastCheckpoint = _reached;
+      await _write();
+    });
   }
 
   /// The track reached its end.
-  Future<void> finish() async {
-    _completed = true;
-    await _write();
+  Future<void> finish() {
+    return _enqueue(() async {
+      _completed = true;
+      await _write();
+    });
   }
 
   /// Discards the current play row when playback failed before starting.
-  Future<void> discard() async {
-    final catalog = _catalog;
-    final playId = _playId;
-    _generation++;
-    _playId = null;
-    _reached = Duration.zero;
-    _lastCheckpoint = Duration.zero;
-    _completed = false;
-    if (catalog == null || playId == null) return;
-    try {
-      await catalog.deletePlay(playId);
-    } catch (_) {
-      // Same reason as [start]: history must never break playback.
-    }
+  Future<void> discard() {
+    return _enqueue(() async {
+      final catalog = _catalog;
+      final playId = _playId;
+      _playId = null;
+      _reached = Duration.zero;
+      _lastCheckpoint = Duration.zero;
+      _completed = false;
+      if (catalog == null || playId == null) return;
+      try {
+        await catalog.deletePlay(playId);
+      } catch (_) {
+        // Same reason as [start]: history must never break playback.
+      }
+    });
   }
 
   /// The transport is going away (app closing, notifier disposed). Writes what
   /// the play got to, then forgets it.
-  Future<void> flush() async {
-    await _write();
-    _playId = null;
+  Future<void> flush() {
+    return _enqueue(() async {
+      await _write();
+      _playId = null;
+    });
   }
 
   Future<void> _write() async {

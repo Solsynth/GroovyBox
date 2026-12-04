@@ -70,8 +70,7 @@ class _FakePlayer extends Fake implements Player {
   Future<void> dispose() async {}
 }
 
-class _FakeSource extends Fake implements LibrarySource {
-  _FakeSource(this.id, this._songs);
+class _FakeSource extends Fake implements LibrarySource {  _FakeSource(this.id, this._songs);
 
   @override
   final String id;
@@ -88,6 +87,16 @@ class _FakeSource extends Fake implements LibrarySource {
 
   @override
   Uri streamUri(LibrarySong song) => Uri.parse('http://fake.stream/${song.id}');
+}
+
+/// A source whose streams open: the plain fake cannot answer headers, and a
+/// failed open would have its play row discarded, which is not what the
+/// first-writes test is about.
+class _OpeningSource extends _FakeSource {
+  _OpeningSource(super.id, super._songs);
+
+  @override
+  Map<String, String> streamHeaders(LibrarySong song) => const {};
 }
 
 void main() {
@@ -149,6 +158,44 @@ void main() {
     expect(restored.shuffle, isTrue);
     expect(restored.repeatMode, PlaybackRepeatMode.all);
     expect(restored.playing, isFalse);
+  });
+
+  test("the transport's first writes land on an unopened database", () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    const song = LibrarySong(
+      sourceId: 'src1',
+      id: 's1',
+      title: 'Song One',
+      duration: Duration(seconds: 180),
+    );
+    final source = _OpeningSource('src1', [song]);
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(db),
+        librarySourcesProvider.overrideWithValue([source]),
+        playbackProvider.overrideWith(() => Playback(_FakePlayer())),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // Nothing has touched the database yet: the play-history row and the
+    // session save are its first writes, and they arrive together, racing
+    // the database's own opening. Both must land — the row because a play
+    // the transport could not sound must still be recorded, the session
+    // because losing it would drop the queue on the next launch.
+    await container.read(playbackProvider.notifier).playQueue([song]);
+    await pumpEventQueue();
+
+    expect(await db.select(db.playEvents).get(), hasLength(1));
+    final session = await db.select(db.playbackSessions).getSingle();
+    expect(session.currentIndex, 0);
+    expect(session.queueJson, contains('s1'));
   });
 
   test('infinite playback appends random library tracks when queue reaches the end', () async {

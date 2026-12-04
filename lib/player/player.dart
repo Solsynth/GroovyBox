@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
+import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/lookup.dart';
@@ -227,6 +228,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   _PreloadedTrack? _preload;
   bool _preparingPreload = false;
   int _preloadEpoch = 0;
+
+  /// When the last preload attempt came back empty or failed. A short pause
+  /// before retrying keeps a slow library from being asked again on every
+  /// position tick until the track runs out.
+  DateTime? _preloadFailedAt;
+  static const _preloadRetryDelay = Duration(seconds: 3);
 
   /// True while the two decks overlap. Position ticks still belong to the old
   /// track; the timer below owns the hand-over until it finishes.
@@ -490,6 +497,14 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       debugPrint('[Playback] could not apply audio tuning: $error');
     }
     try {
+      // Keep the audio device open across file changes on this deck. Closing
+      // and reopening it between two tracks is a moment of silence, which is
+      // exactly what the seamless hand-over and the crossfade must not have.
+      await platform.setProperty('gapless-audio', 'always');
+    } catch (error) {
+      debugPrint('[Playback] could not set gapless-audio: $error');
+    }
+    try {
       // media_kit defaults network-timeout to 5s, which is tight for large
       // lossless streams (e.g. FLAC) over Subsonic/Jellyfin.
       await platform.setProperty('network-timeout', '30');
@@ -532,12 +547,25 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// Starts loading the next track once the current one is close enough to its
   /// end. Called from the position tick; opening is network work and is not
   /// awaited by the tick.
+  ///
+  /// Everything slow happens here — the preferred-library lookup, the stream
+  /// mint, the deck's open — so the hand-over itself has nothing left to wait
+  /// for. The lead is generous on purpose: a preload that lands early is free,
+  /// while one that lands late hands the end of the track to the ordinary
+  /// open and its network wait, which is the audible gap this whole mechanism
+  /// exists to prevent. A failed attempt is retried only after a pause, so a
+  /// source that answers slowly is not hammered once per position tick.
   void _schedulePreload() {
     final tuning = ref.read(playerTuningControllerProvider);
     if (!tuning.wantsPreload || _appleMode || _crossfading) return;
     if (state.duration <= Duration.zero || !state.playing) return;
+    final failedAt = _preloadFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < _preloadRetryDelay) {
+      return;
+    }
     final remaining = state.duration - state.position;
-    final lead = Duration(seconds: (tuning.crossfadeSeconds + 8).ceil());
+    final lead = Duration(seconds: (tuning.crossfadeSeconds + 15).ceil());
     if (remaining > lead) return;
     unawaited(_preparePreload());
   }
@@ -553,6 +581,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     final epoch = _preloadEpoch;
 
     _preparingPreload = true;
+    var loaded = false;
     try {
       final source = await _resolvePreloadSource(row);
       if (source == null) return;
@@ -584,10 +613,33 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         player: player,
         duration: duration,
       );
+      loaded = true;
+      _preloadFailedAt = null;
+      // The hand-over rebuilds the dock and the player around the new track,
+      // and its cover fetched only then would arrive over the network in the
+      // middle of the transition. Warm it while the current one still plays.
+      final cache = ref.read(artworkCacheProvider);
+      final artId = source.song.artId;
+      if (cache != null && artId != null) {
+        unawaited(
+          cache.resolve(
+            source.song.sourceId,
+            artId,
+            size: 600,
+            uri: () =>
+                ref.read(librarySourceByIdProvider)[source.song.sourceId]
+                    ?.artworkUri(artId, size: 600),
+          ),
+        );
+      }
     } catch (error) {
       debugPrint('[Playback] could not preload next track: $error');
     } finally {
       _preparingPreload = false;
+      // A read that came back empty counts as a failure too: the lookups and
+      // the mint are network and catalog work, and an unanswered request
+      // retried every tick would keep them busy until the track ends.
+      if (!loaded) _preloadFailedAt = DateTime.now();
     }
   }
 
@@ -805,6 +857,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _preload = null;
     _preloadEpoch++;
     try {
+      // The deck was silenced for the load; bring it to the master level
+      // before its first sample. Restoring the volume after play() would race
+      // the start and leave the track's first moments inaudible.
+      await preload.player.setVolume(state.volume);
       await preload.player.play();
     } catch (error) {
       debugPrint('[Playback] preloaded track could not start: $error');
@@ -1408,12 +1464,17 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (state.playbackFailed) {
       state = state.copyWith(playbackFailed: false);
     }
-    // The play is recorded before the stream opens, so a source that has been
-    // removed still leaves the row that says the user tried to play it. A
-    // station is not a track — it has no length and no title of its own, and
-    // the row that matters is the one the platform player reports for the
-    // track it generates — so it opens no play of its own.
-    if (!song.isRadio) await _tracker.start(song);
+    // Unawaited: the row is written at its own pace while the stream opens,
+    // so a database write never delays the first sample — whether or not
+    // seamless playback is on, since this is the path every skip and every
+    // ordinary track change takes. The tracker applies its writes in call
+    // order, so a failed open's discard still lands on this row, and a
+    // source that has been removed still leaves the row that says the user
+    // tried to play it. A station is not a track — it has no length and no
+    // title of its own, and the row that matters is the one the platform
+    // player reports for the track it generates — so it opens no play of
+    // its own.
+    if (!song.isRadio) unawaited(_tracker.start(song));
     final sources = ref.read(librarySourceByIdProvider);
     var source = sources[song.sourceId];
     var toPlay = song;
@@ -2103,9 +2164,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // An overlap is already on its way to the next track; the crossfade timer
     // owns that hand-over and closes the play when it promotes the new deck.
     if (_crossfading) return;
-    // Written before the repeat branch, which may start the track over and
-    // reset the play this row describes.
-    await _tracker.finish();
+    // Written at its own pace, whether or not a preloaded deck takes over:
+    // with seamless playback off there is no deck to promote, and this used
+    // to wait for the write anyway, putting a database round-trip between
+    // every ordinary track change. The tracker applies its writes in call
+    // order, so the finish lands before the next track's start whichever
+    // hand-over follows.
+    unawaited(_tracker.finish());
     // A preloaded track is already decoded and paused at its first sample, so
     // this is the hand-over that has no network wait and no audible gap.
     if (await _promotePreloaded()) return;
@@ -2206,7 +2271,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     }
   }
 
-  void _saveSession() {
+  /// Persists the queue and its position, best effort.
+  ///
+  /// The write is awaited inside the try: a session save runs concurrently
+  /// with the play-history writes, and an unawaited failure here would escape
+  /// as an unhandled async error instead of the silent miss this method
+  /// promises.
+  Future<void> _saveSession() async {
     final catalog = _catalog;
     final current = _lastState;
     if (catalog == null || current.queue.isEmpty) return;
@@ -2214,7 +2285,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       final queueJson = jsonEncode([
         for (final song in current.queue) song.toJson(),
       ]);
-      catalog.savePlaybackSession(
+      await catalog.savePlaybackSession(
         queueJson: queueJson,
         currentIndex: current.currentIndex,
         positionMs: current.position.inMilliseconds,
