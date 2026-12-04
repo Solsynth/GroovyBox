@@ -254,6 +254,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Timer? _crossfadeTimer;
   int _crossfadeRun = 0;
 
+  /// True while the sleep timer is drawing the volume down. The fade writes
+  /// the deck's level on purpose, and without this guard the deck's volume
+  /// stream would adopt the fading value as the user's chosen master.
+  bool _sleepFading = false;
+
   /// The media session this transport reports to. The handler is built in
   /// `main`, before this container, so it is looked up here instead of being
   /// constructed with the notifier.
@@ -336,6 +341,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       final filtersChanged =
           previous == null ||
           previous.balance != next.balance ||
+          previous.normalizeLoudness != next.normalizeLoudness ||
           !listEquals(previous.equalizerGains, next.equalizerGains);
       if (filtersChanged) {
         unawaited(_applyTuningTo(_player));
@@ -455,9 +461,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       }),
       player.stream.volume.listen((volume) {
         if (!isActive()) return;
-        // A crossfade moves this deck's level on purpose; adopting the ramp as
-        // the user's chosen volume would leave the next track quiet.
-        if (_crossfading) return;
+        // A crossfade or a sleep fade moves this deck's level on purpose;
+        // adopting the ramp as the user's chosen volume would leave the next
+        // track quiet.
+        if (_crossfading || _sleepFading) return;
         state = state.copyWith(volume: volume);
       }),
     ]);
@@ -507,7 +514,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     try {
       await platform.setProperty(
         'af',
-        equalizerFilterChain(tuning.equalizerGains) ?? '',
+        audioFilterChain(
+          equalizerGains: tuning.equalizerGains,
+          normalizeLoudness: tuning.normalizeLoudness,
+        ) ?? '',
       );
       await platform.setProperty('balance', tuning.balance.toStringAsFixed(3));
     } catch (error) {
@@ -809,8 +819,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           ? 1.0
           : (elapsed.inMilliseconds / length.inMilliseconds).clamp(0.0, 1.0);
       final master = state.volume;
-      unawaited(old.setVolume(master * (1 - progress)));
-      unawaited(player.setVolume(master * progress));
+      // Equal-power rather than linear: a quarter-turn of the sine and cosine
+      // keeps the two curves' summed energy flat across the overlap, where a
+      // linear pair sags several decibels at the halfway point.
+      final angle = progress * (math.pi / 2);
+      unawaited(old.setVolume(master * math.cos(angle)));
+      unawaited(player.setVolume(master * math.sin(angle)));
       if (progress >= 1) finish();
     });
   }
@@ -1385,6 +1399,31 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // picked up from the state on its next tick.
     if (_appleMode || _crossfading) return;
     await _player.setVolume(volume);
+  }
+
+  /// The sleep timer's fade: scales the level of the sounding deck by
+  /// [factor] without touching the master volume the state keeps, so the
+  /// timer can draw the level down a second at a time and hand it straight
+  /// back afterwards. A paused transport, an overlap or the platform player
+  /// has nothing to attenuate — the timer's pause at the end still lands.
+  Future<void> applySleepFade(double factor) async {
+    if (_appleMode || _crossfading) return;
+    _sleepFading = factor < 1;
+    if (!_sleepFading) {
+      await _player.setVolume(state.volume);
+      return;
+    }
+    await _player.setVolume(state.volume * factor);
+  }
+
+  /// The sleep timer's end: pause where the track stands and give the deck
+  /// its master volume back, so the next play is at the level the user chose.
+  Future<void> finishSleep() async {
+    _sleepFading = false;
+    await pause();
+    if (!_appleMode && !_crossfading) {
+      await _player.setVolume(state.volume);
+    }
   }
 
   /// Plays another library's copy of the song that is already playing.

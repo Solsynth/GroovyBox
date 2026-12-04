@@ -59,6 +59,8 @@
   "settingsSeamlessPlaybackSubtitle": "在上一首还在播放时预加载下一首，队列继续时无需等待网络。关闭后，曲目之间会保留一段固定的间隔。",
   "settingsCrossfade": "交叉淡入淡出",
   "settingsCrossfadeSubtitle": "下一首与当前歌曲结尾重叠的时长。",
+  "settingsNormalizeLoudness": "响度均衡",
+  "settingsNormalizeLoudnessSubtitle": "让安静的曲目和响亮的曲目保持一致的音量。与均衡器一样，仅对流媒体播放的曲目生效。",
   "settingsCrossfadeOff": "关闭",
   "settingsCrossfadeSeconds": "{} 秒",
   "settingsAudioBalance": "声道平衡",
@@ -416,6 +418,16 @@
   "friendsListeningTitle": "好友正在听",
   "playerShare": "分享",
   "playerMore": "更多",
+  "playerSleepTimer": "定时停止",
+  "playerSleepTimerRemaining": {
+    "one": "{} 分钟后停止播放 — 点按取消",
+    "other": "{} 分钟后停止播放 — 点按取消"
+  },
+  "playerSleepTimerMinutes": {
+    "one": "{} 分钟",
+    "other": "{} 分钟"
+  },
+  "playerSleepTimerOff": "关闭",
   "playerPlayNow": "立即播放",
   "playerPlayNext": "下一首播放",
   "playerAddToQueue": "添加到队列",

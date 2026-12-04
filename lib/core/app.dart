@@ -90,6 +90,7 @@ const _kDynamicColorKey = 'app_dynamic_color';
 const _kPreferredPlaybackSourceKey = 'app_preferred_playback_source';
 const _kSeamlessPlaybackKey = 'app_seamless_playback';
 const _kCrossfadeSecondsKey = 'app_crossfade_seconds';
+const _kNormalizeLoudnessKey = 'app_normalize_loudness';
 const _kAudioBalanceKey = 'app_audio_balance';
 const _kEqualizerPresetKey = 'app_equalizer_preset';
 const _kEqualizerGainsKey = 'app_equalizer_gains';
@@ -291,6 +292,11 @@ class PlayerTuning {
   /// the tracks apart and lets [seamless] do the hand-over at the end.
   final double crossfadeSeconds;
 
+  /// Level every track to one loudness as it plays, so a quiet recording and
+  /// a loud one sound equally far away. The equalizer and this share the
+  /// same libmpv filter chain; this one sits at its end.
+  final bool normalizeLoudness;
+
   /// Left/right balance, from -1 (left only) through 0 (centre) to 1 (right).
   final double balance;
 
@@ -302,6 +308,7 @@ class PlayerTuning {
   const PlayerTuning({
     this.seamless = true,
     this.crossfadeSeconds = 0,
+    this.normalizeLoudness = false,
     this.balance = 0,
     this.equalizerPreset = EqualizerPreset.flat,
     this.equalizerGains = kFlatEqualizerGains,
@@ -310,12 +317,14 @@ class PlayerTuning {
   PlayerTuning copyWith({
     bool? seamless,
     double? crossfadeSeconds,
+    bool? normalizeLoudness,
     double? balance,
     EqualizerPreset? equalizerPreset,
     List<double>? equalizerGains,
   }) => PlayerTuning(
     seamless: seamless ?? this.seamless,
     crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
+    normalizeLoudness: normalizeLoudness ?? this.normalizeLoudness,
     balance: balance ?? this.balance,
     equalizerPreset: equalizerPreset ?? this.equalizerPreset,
     equalizerGains: equalizerGains ?? this.equalizerGains,
@@ -344,6 +353,7 @@ class PlayerTuningController extends Notifier<PlayerTuning> {
       crossfadeSeconds: (prefs.getDouble(_kCrossfadeSecondsKey) ?? 0)
           .clamp(0, 12)
           .toDouble(),
+      normalizeLoudness: prefs.getBool(_kNormalizeLoudnessKey) ?? false,
       balance: (prefs.getDouble(_kAudioBalanceKey) ?? 0)
           .clamp(-1, 1)
           .toDouble(),
@@ -367,6 +377,13 @@ class PlayerTuningController extends Notifier<PlayerTuning> {
     await ref
         .read(sharedPreferencesProvider)
         .setDouble(_kCrossfadeSecondsKey, clean);
+  }
+
+  Future<void> setNormalizeLoudness(bool enabled) async {
+    state = state.copyWith(normalizeLoudness: enabled);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_kNormalizeLoudnessKey, enabled);
   }
 
   Future<void> setBalance(double balance) async {

@@ -17,6 +17,7 @@ import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
+import 'package:groovy_box/player/sleep_timer.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
@@ -2063,8 +2064,102 @@ class _TrackMoreMenu extends ConsumerWidget {
         ),
         TrackDownloadMenuItem(song: song, hostContext: context),
         const Divider(height: 1),
+        _SleepTimerMenuItem(hostContext: context),
         _SongActionsMenuItems(hostContext: context),
       ],
+    );
+  }
+}
+
+/// Arms and retires the sleep timer, as a menu item: the pick when nothing is
+/// armed, the countdown — a tap cancels it — when one is.
+class _SleepTimerMenuItem extends ConsumerWidget {
+  /// The context of the widget hosting the menu, as [_SongActionsMenuItems]
+  /// takes it: the item's own element is deactivated the frame the menu
+  /// closes, and the pick sheet has to outlive that.
+  final BuildContext hostContext;
+
+  const _SleepTimerMenuItem({required this.hostContext});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final timer = ref.watch(sleepTimerProvider);
+    final notifier = ref.read(sleepTimerProvider.notifier);
+    if (timer == null) {
+      return MenuItemButton(
+        leadingIcon: const Icon(Symbols.bedtime_rounded),
+        onPressed: () => _SleepTimerSheet.show(hostContext),
+        child: Text('playerSleepTimer'.tr()),
+      );
+    }
+    // A minute still counts in its first second: the label never reads zero
+    // while the fade is under way.
+    final minutes = (timer.remaining.inSeconds / 60).ceil().clamp(1, 600);
+    return MenuItemButton(
+      leadingIcon: const Icon(Symbols.bedtime_rounded),
+      onPressed: () => notifier.cancel(),
+      child: Text('playerSleepTimerRemaining'.plural(minutes)),
+    );
+  }
+}
+
+/// The durations the sleep timer offers, in minutes. A sleep timer is set and
+/// forgotten; a picker that asks for a custom number is a form, not a switch.
+const _kSleepTimerChoices = [15, 30, 45, 60, 90];
+
+class _SleepTimerSheet extends ConsumerWidget {
+  const _SleepTimerSheet();
+
+  static void show(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => const _SleepTimerSheet(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final timer = ref.watch(sleepTimerProvider);
+    final notifier = ref.read(sleepTimerProvider.notifier);
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'playerSleepTimer'.tr(),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+          ),
+          for (final minutes in _kSleepTimerChoices)
+            ListTile(
+              leading: const Icon(Symbols.bedtime_rounded),
+              title: Text('playerSleepTimerMinutes'.plural(minutes)),
+              trailing: timer?.minutes == minutes
+                  ? const Icon(Symbols.check_rounded)
+                  : null,
+              onTap: () {
+                Navigator.of(context).pop();
+                notifier.start(minutes);
+              },
+            ),
+          if (timer != null)
+            ListTile(
+              leading: const Icon(Symbols.close_rounded),
+              title: Text('playerSleepTimerOff'.tr()),
+              onTap: () {
+                Navigator.of(context).pop();
+                notifier.cancel();
+              },
+            ),
+          const SizedBox(height: 16),
+        ],
+      ),
     );
   }
 }

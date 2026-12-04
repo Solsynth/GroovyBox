@@ -8,47 +8,14 @@ part of 'player.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Owns the one [Player] for the app's lifetime and translates its streams
-/// into [PlaybackState].
-///
-/// Exposed as `playbackProvider` (the state) and
-/// `playbackProvider.notifier` (the transport).
-///
-/// Kept out of the widget tree on purpose: the audio session outlives the dock,
-/// the player page, and any route pushed above them.
-///
-/// Streams are remote URLs, so a track is opened with its own library's signed
-/// stream URL rather than a local path. Nothing is downloaded first.
 /// The transport. Created lazily and kept alive for the whole session.
 
 @ProviderFor(Playback)
 final playbackProvider = PlaybackProvider._();
 
-/// Owns the one [Player] for the app's lifetime and translates its streams
-/// into [PlaybackState].
-///
-/// Exposed as `playbackProvider` (the state) and
-/// `playbackProvider.notifier` (the transport).
-///
-/// Kept out of the widget tree on purpose: the audio session outlives the dock,
-/// the player page, and any route pushed above them.
-///
-/// Streams are remote URLs, so a track is opened with its own library's signed
-/// stream URL rather than a local path. Nothing is downloaded first.
 /// The transport. Created lazily and kept alive for the whole session.
 final class PlaybackProvider
     extends $NotifierProvider<Playback, PlaybackState> {
-  /// Owns the one [Player] for the app's lifetime and translates its streams
-  /// into [PlaybackState].
-  ///
-  /// Exposed as `playbackProvider` (the state) and
-  /// `playbackProvider.notifier` (the transport).
-  ///
-  /// Kept out of the widget tree on purpose: the audio session outlives the dock,
-  /// the player page, and any route pushed above them.
-  ///
-  /// Streams are remote URLs, so a track is opened with its own library's signed
-  /// stream URL rather than a local path. Nothing is downloaded first.
   /// The transport. Created lazily and kept alive for the whole session.
   PlaybackProvider._()
     : super(
@@ -77,19 +44,8 @@ final class PlaybackProvider
   }
 }
 
-String _$playbackHash() => r'f84750ae1fce09932982fd66e0d827486d54a7d1';
+String _$playbackHash() => r'ca9d718fc58d9f6df7aacc37332a34886b6b2092';
 
-/// Owns the one [Player] for the app's lifetime and translates its streams
-/// into [PlaybackState].
-///
-/// Exposed as `playbackProvider` (the state) and
-/// `playbackProvider.notifier` (the transport).
-///
-/// Kept out of the widget tree on purpose: the audio session outlives the dock,
-/// the player page, and any route pushed above them.
-///
-/// Streams are remote URLs, so a track is opened with its own library's signed
-/// stream URL rather than a local path. Nothing is downloaded first.
 /// The transport. Created lazily and kept alive for the whole session.
 
 abstract class _$Playback extends $Notifier<PlaybackState> {

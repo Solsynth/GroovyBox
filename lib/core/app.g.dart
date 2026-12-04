@@ -694,7 +694,7 @@ final class PlayerTuningControllerProvider
 }
 
 String _$playerTuningControllerHash() =>
-    r'7e265645715a2e980baea27802905ab22323ff3b';
+    r'f9604a0393e4169565f3c254fbf442fcea526a06';
 
 /// Reads and writes [PlayerTuning].
 

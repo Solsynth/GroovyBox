@@ -363,6 +363,14 @@ class _AudioTuningSection extends ConsumerWidget {
             divisions: 20,
             onChanged: (value) => notifier.setBalance(value),
           ),
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: tuning.normalizeLoudness,
+            onChanged: (value) => notifier.setNormalizeLoudness(value),
+            secondary: const Icon(Symbols.volume_up_rounded),
+            title: Text('settingsNormalizeLoudness'.tr()),
+            subtitle: Text('settingsNormalizeLoudnessSubtitle'.tr()),
+          ),
           ListTile(
             contentPadding: _rowPadding,
             leading: const Icon(Symbols.graphic_eq_rounded),

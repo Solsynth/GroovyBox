@@ -45,7 +45,7 @@ final class DownloadsControllerProvider
 }
 
 String _$downloadsControllerHash() =>
-    r'ed2f680b81b4c35268168a7ecb871fb5617f9c0f';
+    r'909ba0d304b1a0e8fbad3b13e2b5ed7d7bd2aedc';
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 

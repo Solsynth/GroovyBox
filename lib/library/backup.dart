@@ -84,6 +84,9 @@ class BackupService {
       'crossfadeSeconds': _ref
           .read(playerTuningControllerProvider)
           .crossfadeSeconds,
+      'normalizeLoudness': _ref
+          .read(playerTuningControllerProvider)
+          .normalizeLoudness,
       'audioBalance': _ref.read(playerTuningControllerProvider).balance,
       'equalizerPreset': _ref
           .read(playerTuningControllerProvider)
@@ -207,6 +210,11 @@ class BackupService {
       if (settings['crossfadeSeconds'] is num) {
         await tuning.setCrossfade(
           (settings['crossfadeSeconds'] as num).toDouble(),
+        );
+      }
+      if (settings['normalizeLoudness'] is bool) {
+        await tuning.setNormalizeLoudness(
+          settings['normalizeLoudness'] as bool,
         );
       }
       if (settings['audioBalance'] is num) {

@@ -72,21 +72,47 @@ const Map<EqualizerPreset, List<double>> kEqualizerPresets = {
 List<double> equalizerGainsFor(EqualizerPreset preset) =>
     kEqualizerPresets[preset] ?? kFlatEqualizerGains;
 
+/// The loudness the normalizer levels every track toward, in LUFS — the
+/// target most streaming services normalize to, and quiet enough to leave
+/// headroom for the equalizer's boosts.
+const kLoudnessTarget = -16.0;
+
 /// The libmpv audio-filter chain for [gains], or null when every band is flat.
 ///
 /// `lavfi` is how libmpv exposes libavfilter's `equalizer`; one octave per band
 /// is what makes neighbouring sliders overlap the way a hardware EQ's do. The
 /// empty answer matters: installing a chain of zero-gain filters would still
 /// put a resampler in the path.
-String? equalizerFilterChain(List<double> gains) {
+String? equalizerFilterChain(List<double> gains) =>
+    audioFilterChain(equalizerGains: gains, normalizeLoudness: false);
+
+/// The full libmpv `af` chain for a tuning: the equalizer curve first, and the
+/// loudness normalizer last, so every track arrives at the same level whatever
+/// the curve did to it on the way through. Null when neither is active, which
+/// keeps the resampler out of the path entirely.
+String? audioFilterChain({
+  required List<double> equalizerGains,
+  required bool normalizeLoudness,
+}) {
   final filters = <String>[];
   for (var index = 0; index < kEqualizerBandFrequencies.length; index++) {
-    final gain = index < gains.length ? gains[index] : 0.0;
+    final gain = index < equalizerGains.length
+        ? equalizerGains[index]
+        : 0.0;
     // A tenth of a decibel is below what anyone can hear, and skipping it
     // keeps the chain shorter.
     if (gain.abs() < 0.1) continue;
     final frequency = kEqualizerBandFrequencies[index].toStringAsFixed(0);
     filters.add('equalizer=f=$frequency:t=o:w=1:g=${gain.toStringAsFixed(1)}');
+  }
+  if (normalizeLoudness) {
+    // Dynamic mode: a stream has no second pass to analyse with, so the
+    // filter measures as it plays — the only levelling a streamed track can
+    // get, and the reason quiet intros stay quiet while the loud parts are
+    // pulled down.
+    filters.add(
+      'loudnorm=I=$kLoudnessTarget:TP=-1.5:LRA=11',
+    );
   }
   if (filters.isEmpty) return null;
   return 'lavfi=[${filters.join(',')}]';

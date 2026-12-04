@@ -60,6 +60,8 @@
   "settingsSeamlessPlaybackSubtitle": "Load the next track while the current one is still playing, so the queue runs on without waiting for the network. Off, a fixed pause is kept between tracks.",
   "settingsCrossfade": "Crossfade",
   "settingsCrossfadeSubtitle": "How long the next track overlaps the end of the current one.",
+  "settingsNormalizeLoudness": "Normalize loudness",
+  "settingsNormalizeLoudnessSubtitle": "Play quiet and loud tracks at a steady level, the way a mixed queue should sound. Streamed tracks only, like the equalizer.",
   "settingsCrossfadeOff": "Off",
   "settingsCrossfadeSeconds": "{} s",
   "settingsAudioBalance": "Audio balance",
@@ -417,6 +419,16 @@
   "friendsListeningTitle": "Friends are listening",
   "playerShare": "Share",
   "playerMore": "More",
+  "playerSleepTimer": "Sleep timer",
+  "playerSleepTimerRemaining": {
+    "one": "Sleeping in {} minute — tap to cancel",
+    "other": "Sleeping in {} minutes — tap to cancel"
+  },
+  "playerSleepTimerMinutes": {
+    "one": "{} minute",
+    "other": "{} minutes"
+  },
+  "playerSleepTimerOff": "Turn off",
   "playerPlayNow": "Play now",
   "playerPlayNext": "Play next",
   "playerAddToQueue": "Add to queue",

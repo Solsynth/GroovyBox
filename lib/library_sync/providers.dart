@@ -272,6 +272,7 @@ Map<String, dynamic> _readSettings(Ref ref) {
     'infinitePlayback': ref.read(infinitePlaybackEnabledProvider),
     'seamlessPlayback': tuning.seamless,
     'crossfadeSeconds': tuning.crossfadeSeconds,
+    'normalizeLoudness': tuning.normalizeLoudness,
     'audioBalance': tuning.balance,
     'equalizerPreset': tuning.equalizerPreset.name,
     'equalizerGains': tuning.equalizerGains,
@@ -324,6 +325,8 @@ Future<void> _applySettings(Ref ref, Map<String, dynamic> values) async {
   if (seamless is bool) await tuning.setSeamless(seamless);
   final crossfade = values['crossfadeSeconds'];
   if (crossfade is num) await tuning.setCrossfade(crossfade.toDouble());
+  final normalize = values['normalizeLoudness'];
+  if (normalize is bool) await tuning.setNormalizeLoudness(normalize);
   final balance = values['audioBalance'];
   if (balance is num) await tuning.setBalance(balance.toDouble());
   EqualizerPreset? preset;

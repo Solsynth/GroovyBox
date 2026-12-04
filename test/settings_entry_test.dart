@@ -233,12 +233,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // The three together are one card: a transition switch, the two faders,
-    // and the equalizer behind its own sheet.
+    // The four together are one card: a transition switch, the two faders,
+    // the loudness normalizer, and the equalizer behind its own sheet.
     expect(seamless, findsOneWidget);
     expect(find.text('Crossfade'), findsOneWidget);
     expect(find.text('Audio balance'), findsOneWidget);
+    expect(find.text('Normalize loudness'), findsOneWidget);
     expect(find.text('Equalizer'), findsOneWidget);
+
+    // The card grew with the normalizer row, so the equalizer's tile has to
+    // be brought up out from under the floating chrome before it can be
+    // tapped.
+    await tester.scrollUntilVisible(
+      find.text('Equalizer'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Equalizer'));
     await tester.pumpAndSettle();
