@@ -472,7 +472,16 @@ class LibrarySyncEngine {
     final createdAt = DateTime.tryParse(track.createdAt) ?? DateTime.now();
     final updatedAt = DateTime.tryParse(track.updatedAt) ?? createdAt;
 
-    final matched = await database.findMatchingTrack(identity);
+    final matched = await database.findMatchingTrack(identity) ??
+        // The server's fingerprint can be staler than its own metadata: it is
+        // cut when the track is created and credit updates never rewrite it.
+        // Match on it too, or the insert below collides with the very row
+        // this track already is, and the pull dies on the constraint.
+        (track.fingerprint.isEmpty
+            ? null
+            : await (database.select(database.tracks)
+                  ..where((row) => row.fingerprint.equals(track.fingerprint)))
+                .getSingleOrNull());
     if (matched == null) {
       await database
           .into(database.tracks)

@@ -8,6 +8,7 @@ import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/lyrics_store.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/library_sync/client.dart';
 import 'package:groovy_box/library_sync/engine.dart';
 import 'package:groovy_box/library_sync/store.dart';
@@ -378,6 +379,44 @@ void main() {
     );
     final links = await deviceB.db.select(deviceB.db.trackLinks).get();
     expect(links.where((link) => link.sourceId == kLocalSourceId), isEmpty);
+  });
+
+  test('a stale fingerprint still matches the row it already is', () async {
+    // The server's fingerprint is cut when the track is created and a later
+    // credit update never rewrites it. This record's artist has moved on, so
+    // the fingerprint its own metadata now computes no longer matches the one
+    // it is stored under — the pull must still land on the existing row.
+    await deviceA.catalog.adopt(
+      const LibrarySong(
+        sourceId: 'subsonic-1',
+        id: 'song-1',
+        title: 'Show The Time',
+        artist: '油性鏡音リン鏡音レン',
+        album: 'Show The Time - Single',
+        duration: Duration(seconds: 159),
+      ),
+    );
+    await deviceA.run();
+    await deviceB.run();
+
+    final fingerprint =
+        (await deviceB.db.select(deviceB.db.tracks).get()).single.fingerprint;
+    final record = server.tracks[fingerprint]!;
+    expect(record['fingerprint'], isNot(trackFingerprint(
+      title: 'Show The Time',
+      artist: 'Yousay333',
+      duration: const Duration(seconds: 159),
+    )));
+    record['artist'] = 'Yousay333';
+    record['updated_at'] = DateTime.utc(2030, 1, 1).toIso8601String();
+
+    final result = await deviceB.run();
+
+    expect(result.error, isNull, reason: result.error);
+    final tracks = await deviceB.db.select(deviceB.db.tracks).get();
+    expect(tracks, hasLength(1));
+    expect(tracks.single.fingerprint, fingerprint);
+    expect(tracks.single.artist, 'Yousay333');
   });
 
   test('a removed track is deleted locally and cascades', () async {

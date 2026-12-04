@@ -294,6 +294,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   bool _currentTrackErrored = false;
   bool _isFetchingInfinite = false;
 
+  /// Whether the filter chain has already been dropped once because libmpv
+  /// could not build it. One fallback per tuning: a fresh chain from the
+  /// settings page deserves a fresh chance, and a build that cannot make this
+  /// chain cannot make it twice, so retrying on every error would loop.
+  bool _unfilteredFallback = false;
+
   /// Set while the current track is played by the platform's own player
   /// (Apple Music). The media-kit player is idle then, and every transport
   /// call has to go to [_apple] instead.
@@ -344,6 +350,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           previous.normalizeLoudness != next.normalizeLoudness ||
           !listEquals(previous.equalizerGains, next.equalizerGains);
       if (filtersChanged) {
+        _unfilteredFallback = false;
         unawaited(_applyTuningTo(_player));
         final spare = _sparePlayer;
         if (spare != null) unawaited(_applyTuningTo(spare));
@@ -457,6 +464,17 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           return;
         }
         if (!isActive()) return;
+        // libmpv logs this when the audio filter chain cannot be built — a
+        // bundled build can simply lack a libavfilter the chain names, and one
+        // missing filter kills the whole chain. The property write itself
+        // never reports it (mpv keeps the old chain and returns success), so
+        // the error stream is the only word of it. Playing unfiltered beats
+        // failing the track.
+        if (_errorIsFilterInitFailure(error) && !_unfilteredFallback) {
+          _unfilteredFallback = true;
+          unawaited(_retryUnfiltered());
+          return;
+        }
         _onCurrentTrackFailed();
       }),
       player.stream.volume.listen((volume) {
@@ -492,6 +510,54 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       playbackFailed: true,
     );
     _publish();
+  }
+
+  /// Whether [error] is mpv's word for an audio filter chain that could not
+  /// be initialized.
+  bool _errorIsFilterInitFailure(Object error) =>
+      error.toString().toLowerCase().contains(
+        'audio filter initialized failed',
+      );
+
+  /// Drops the audio filter chain and reopens the current track without it.
+  ///
+  /// The chain stays dropped until the next tuning change: the settings page
+  /// resets the fallback, so the user's next deliberate curve is tried again
+  /// rather than silently skipped.
+  Future<void> _retryUnfiltered() async {
+    debugPrint(
+      '[Playback] audio filter chain failed to initialize; playing unfiltered',
+    );
+    await _dropFilterChain(_player);
+    final spare = _sparePlayer;
+    if (spare != null) await _dropFilterChain(spare);
+    if (state.current == null) return;
+
+    final resumePosition = state.position;
+    // A failed open leaves the current track unopened for the transport's
+    // purposes, whatever `_hasOpenedCurrent` says — the same path a play of a
+    // failed track takes.
+    _hasOpenedCurrent = false;
+    if (!await _openCurrent()) return;
+    if (resumePosition > Duration.zero) await _player.seek(resumePosition);
+    if (state.playing) unawaited(play());
+  }
+
+  /// Removes the audio filter chain from [player], best effort, leaving the
+  /// balance alone — it is not part of the failing chain.
+  Future<void> _dropFilterChain(Player player) async {
+    final Object? platform;
+    try {
+      platform = player.platform;
+    } catch (_) {
+      return;
+    }
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty('af', '');
+    } catch (error) {
+      debugPrint('[Playback] could not clear audio tuning: $error');
+    }
   }
 
   /// Installs the equalizer and balance on a deck, best effort.
