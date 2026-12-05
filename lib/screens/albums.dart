@@ -12,6 +12,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
+import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -64,102 +65,107 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                 ),
               )
               .value;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: SolRadius.cardRadius,
-        child: Padding(
-          padding: const EdgeInsets.all(SolSpace.xs),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: AnimatedScale(
-                    scale: _hovered ? 1.02 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(SolRadius.md),
-                        boxShadow: _hovered
-                            ? [
-                                BoxShadow(
-                                  color: theme.colorScheme.shadow.withValues(
-                                    alpha: 0.18,
+    return CollectionContextMenu(
+      sections: () => buildAlbumMenuSections(context, widget.album),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: SolRadius.cardRadius,
+          child: Padding(
+            padding: const EdgeInsets.all(SolSpace.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: AnimatedScale(
+                      scale: _hovered ? 1.02 : 1,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(SolRadius.md),
+                          boxShadow: _hovered
+                              ? [
+                                  BoxShadow(
+                                    color: theme.colorScheme.shadow.withValues(
+                                      alpha: 0.18,
+                                    ),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 8),
                                   ),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 8),
+                                ]
+                              : null,
+                        ),
+                        child:
+                            (!hasOwnArt &&
+                                fallbackUrl != null &&
+                                fallbackUrl.isNotEmpty)
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(
+                                  SolRadius.md,
                                 ),
-                              ]
-                            : null,
-                      ),
-                      child:
-                          (!hasOwnArt &&
-                              fallbackUrl != null &&
-                              fallbackUrl.isNotEmpty)
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(SolRadius.md),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  ColoredBox(
-                                    color: theme
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                    child: Center(
-                                      child: Icon(
-                                        Symbols.album,
-                                        size: 48,
-                                        color: theme
-                                            .colorScheme
-                                            .onSurfaceVariant
-                                            .withValues(alpha: 0.7),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ColoredBox(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      child: Center(
+                                        child: Icon(
+                                          Symbols.album,
+                                          size: 48,
+                                          color: theme
+                                              .colorScheme
+                                              .onSurfaceVariant
+                                              .withValues(alpha: 0.7),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  CachedNetworkImage(
-                                    url: fallbackUrl,
-                                    pixelSize: AlbumCard.coverPixels,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) =>
-                                        const SizedBox.shrink(),
-                                  ),
-                                ],
+                                    CachedNetworkImage(
+                                      url: fallbackUrl,
+                                      pixelSize: AlbumCard.coverPixels,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) =>
+                                          const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : LibraryArtwork(
+                                sourceId: widget.album.sourceId,
+                                artId: widget.album.artId,
+                                pixelSize: AlbumCard.coverPixels,
+                                radius: SolRadius.md,
+                                fallbackIcon: Symbols.album,
                               ),
-                            )
-                          : LibraryArtwork(
-                              sourceId: widget.album.sourceId,
-                              artId: widget.album.artId,
-                              pixelSize: AlbumCard.coverPixels,
-                              radius: SolRadius.md,
-                              fallbackIcon: Symbols.album,
-                            ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: SolSpace.sm),
-              Text(
-                widget.album.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: SolSpace.sm),
+                Text(
+                  widget.album.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              Text(
-                widget.album.artist ?? 'commonUnknownArtist'.tr(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                Text(
+                  widget.album.artist ?? 'commonUnknownArtist'.tr(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

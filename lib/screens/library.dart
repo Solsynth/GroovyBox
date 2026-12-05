@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/catalog.dart';
+import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_card.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
+import 'package:groovy_box/widgets/collection_favourite.dart';
+import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
@@ -207,7 +213,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 }
 
-
 /// An album-less library is a message, not a hole.
 class _EmptyAlbums extends StatelessWidget {
   const _EmptyAlbums();
@@ -224,7 +229,6 @@ class _EmptyAlbums extends StatelessWidget {
     );
   }
 }
-
 
 /// Where a playlist lives, in one row's terms.
 ///
@@ -397,9 +401,256 @@ class CloudFavouritesEntry extends PlaylistEntry {
   IconData get icon => Symbols.favorite_rounded;
 
   @override
-  void open(BuildContext context) => context.router.push(
-    const SolinkFavouritesRoute(),
+  void open(BuildContext context) =>
+      context.router.push(const SolinkFavouritesRoute());
+}
+
+/// The tracks a playlist row names, read through whichever layer owns it.
+///
+/// A device list is its entries, a server list its own read, and a cloud list
+/// the detail read resolved against the connected libraries — the same three
+/// answers its page gives, so a card's "Play" and the page's button start the
+/// same run.
+Future<List<LibrarySong>> _playlistEntrySongs(
+  ProviderContainer container,
+  PlaylistEntry entry,
+) async => switch (entry) {
+  OwnedPlaylistEntry(:final playlist) => [
+    for (final row in await container.read(
+      ownedPlaylistEntriesProvider(playlist.id).future,
+    ))
+      row.song,
+  ],
+  ServerPlaylistEntry(:final playlist) => container.read(
+    playlistSongsProvider((sourceId: playlist.sourceId, id: playlist.id))
+        .future,
+  ),
+  CloudPlaylistEntry(:final playlist) => _cloudPlaylistSongs(
+    container,
+    playlist,
+  ),
+  CloudFavouritesEntry() => const <LibrarySong>[],
+};
+
+Future<List<LibrarySong>> _cloudPlaylistSongs(
+  ProviderContainer container,
+  PulsarPlaylist playlist,
+) async {
+  final detail = await container.read(
+    pulsarPlaylistDetailProvider(playlist.id).future,
   );
+  final songs = await container.read(
+    pulsarPlaylistSongsProvider(detail).future,
+  );
+  return [for (final song in songs) ?song];
+}
+
+/// The heart a playlist row can carry. A device playlist is the app's own row
+/// and has no account-side collection to like; a server's and Solink's do.
+CollectionFavourite? _playlistFavourite(PlaylistEntry entry) => switch (entry) {
+  ServerPlaylistEntry(:final playlist) => serverPlaylistFavourite(playlist),
+  CloudPlaylistEntry(:final playlist) => solinkPlaylistFavourite(
+    playlist,
+    cover: entry.cover,
+  ),
+  _ => null,
+};
+
+/// The context menu for one playlist row.
+///
+/// Playback asks the same loader its page does. Rename and delete are offered
+/// only where the app owns the write — a device list or the account's cloud —
+/// and a server's playlist stays read-only, exactly as its page is.
+List<List<CollectionMenuItem>> buildPlaylistMenuSections(
+  BuildContext context,
+  PlaylistEntry entry,
+) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final playback = container.read(playbackProvider.notifier);
+  final favourite = _playlistFavourite(entry);
+  final favourited = favourite == null
+      ? false
+      : (container
+                .read(collectionFavouriteStateProvider(favourite.key))
+                .value ??
+            false);
+  final canEdit = entry is OwnedPlaylistEntry || entry is CloudPlaylistEntry;
+
+  void run(Future<void> Function() action) {
+    unawaited(runCollectionMenuAction(context, action));
+  }
+
+  Future<void> play({bool shuffle = false}) async {
+    final songs = await _playlistEntrySongs(container, entry);
+    if (songs.isEmpty) return;
+    await playback.playQueue(songs);
+    if (shuffle) await playback.setShuffle(true);
+  }
+
+  Future<void> playNext() async {
+    final songs = await _playlistEntrySongs(container, entry);
+    if (songs.isEmpty) return;
+    await playback.playNext(songs);
+  }
+
+  Future<void> addToQueue() async {
+    final songs = await _playlistEntrySongs(container, entry);
+    if (songs.isEmpty) return;
+    await playback.addToQueue(songs);
+  }
+
+  Future<void> addToPlaylist() async {
+    final songs = await _playlistEntrySongs(container, entry);
+    if (!context.mounted) return;
+    await addCollectionToPlaylist(context, songs);
+  }
+
+  Future<void> download() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final songs = [
+      for (final song in await _playlistEntrySongs(container, entry))
+        if (!song.isRadio) song,
+    ];
+    if (songs.isEmpty) return;
+    final added = await container
+        .read(downloadsControllerProvider.notifier)
+        .downloadAll(songs);
+    if (!context.mounted) return;
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          added == 0
+              ? 'downloadsNothingNew'.tr()
+              : 'downloadsAdded'.plural(added),
+        ),
+      ),
+    );
+  }
+
+  Future<void> rename() async {
+    final name = await askPlaylistName(
+      context,
+      title: 'ownedPlaylistRenameTitle'.tr(),
+      initial: entry.name,
+      confirmLabelKey: 'commonSave',
+    );
+    if (name == null || name == entry.name) return;
+    switch (entry) {
+      case OwnedPlaylistEntry(:final playlist):
+        await container
+            .read(ownedPlaylistsProvider.notifier)
+            .rename(playlist.id, name);
+      case CloudPlaylistEntry(:final playlist):
+        await container
+            .read(pulsarPlaylistsProvider.notifier)
+            .rename(playlist.id, name);
+      default:
+        return;
+    }
+  }
+
+  Future<void> delete() async {
+    final cloud = entry is CloudPlaylistEntry;
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          (cloud ? 'pulsarPlaylistDeleteTitle' : 'ownedPlaylistDeleteTitle')
+              .tr(),
+        ),
+        content: Text(
+          (cloud ? 'pulsarPlaylistDeleteMessage' : 'ownedPlaylistDeleteMessage')
+              .tr(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('commonCancel'.tr()),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('commonDelete'.tr()),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true) return;
+    switch (entry) {
+      case OwnedPlaylistEntry(:final playlist):
+        await container
+            .read(ownedPlaylistsProvider.notifier)
+            .delete(playlist.id);
+      case CloudPlaylistEntry(:final playlist):
+        await container.read(pulsarPlaylistsProvider.notifier).delete(playlist);
+      default:
+        return;
+    }
+  }
+
+  return [
+    [
+      CollectionMenuItem(
+        label: 'commonPlay'.tr(),
+        icon: Symbols.play_arrow_rounded,
+        onSelected: () => run(play),
+      ),
+      CollectionMenuItem(
+        label: 'libraryShuffle'.tr(),
+        icon: Symbols.shuffle_rounded,
+        onSelected: () => run(() => play(shuffle: true)),
+      ),
+      CollectionMenuItem(
+        label: 'playerPlayNext'.tr(),
+        icon: Symbols.skip_next_rounded,
+        onSelected: () => run(playNext),
+      ),
+      CollectionMenuItem(
+        label: 'playerAddToQueue'.tr(),
+        icon: Symbols.queue_music_rounded,
+        onSelected: () => run(addToQueue),
+      ),
+    ],
+    [
+      CollectionMenuItem(
+        label: 'playerAddToPlaylist'.tr(),
+        icon: Symbols.playlist_add_rounded,
+        onSelected: () => run(addToPlaylist),
+      ),
+      if (favourite != null)
+        CollectionMenuItem(
+          label: favourited
+              ? 'collectionFavourited'.tr()
+              : 'collectionFavourite'.tr(),
+          icon: favourited
+              ? Symbols.favorite_rounded
+              : Symbols.favorite_border_rounded,
+          onSelected: () =>
+              run(() => toggleCollectionFavourite(context, favourite)),
+        ),
+      CollectionMenuItem(
+        label: 'downloadsDownloadAll'.tr(),
+        icon: Symbols.download_rounded,
+        onSelected: () => run(download),
+      ),
+    ],
+    [
+      CollectionMenuItem(
+        label: 'ownedPlaylistRename'.tr(),
+        icon: Symbols.edit_rounded,
+        onSelected: canEdit ? () => run(rename) : null,
+      ),
+      CollectionMenuItem(
+        label: 'commonDelete'.tr(),
+        icon: Symbols.delete_rounded,
+        destructive: true,
+        onSelected: canEdit ? () => run(delete) : null,
+      ),
+    ],
+  ];
 }
 
 /// One playlist, as a row: cover, name, and what is in it.
@@ -418,7 +669,7 @@ class PlaylistCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final art = entry.artworkUrl;
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: SolSpace.md, vertical: 2),
       child: Material(
         type: MaterialType.transparency,
@@ -495,6 +746,14 @@ class PlaylistCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+    // The account's hearts are the favourites list itself: it has no playable
+    // tracks of its own and nothing to rename, so it opens like any other row
+    // without a menu.
+    if (entry is CloudFavouritesEntry) return row;
+    return CollectionContextMenu(
+      sections: () => buildPlaylistMenuSections(context, entry),
+      child: row,
     );
   }
 

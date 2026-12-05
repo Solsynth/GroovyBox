@@ -563,7 +563,6 @@ class SongTrackRow extends ConsumerWidget {
   final Widget? artwork;
   final String? trailing;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
 
   /// The collection the row is part of, so the menu's "Play now" starts the
   /// track in its own sequence rather than replacing the queue with one song.
@@ -594,7 +593,6 @@ class SongTrackRow extends ConsumerWidget {
     this.artwork,
     this.trailing,
     this.onTap,
-    this.onLongPress,
     this.queue,
     this.queueIndex,
     this.removeLabel,
@@ -630,7 +628,6 @@ class SongTrackRow extends ConsumerWidget {
           : null,
       selected: selected,
       onTap: onTap,
-      onLongPress: onLongPress,
     );
     if (!showMenu) return row;
     return SongContextMenu(song: song, config: config, child: row);

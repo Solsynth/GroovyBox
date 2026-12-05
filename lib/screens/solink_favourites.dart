@@ -22,6 +22,7 @@ import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:super_context_menu/super_context_menu.dart';
 
 /// The account's favourites, as Solink holds them, as a playlist page.
 ///
@@ -524,6 +525,9 @@ class _CloudFavouriteRow extends ConsumerWidget {
             : formatDuration(local.duration),
         artwork: artwork,
         onTap: onPlay,
+        // The context menu owns long-press. A row-level onLongPress would race
+        // it on touch and win on some platforms, leaving the menu unreachable;
+        // the removal it used to run is the menu's last item instead.
         showMenu: onLongPress != null,
         removeLabel: onLongPress == null
             ? null
@@ -533,13 +537,12 @@ class _CloudFavouriteRow extends ConsumerWidget {
     }
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: SolSpace.md, vertical: 2),
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           onTap: onPlay,
-          onLongPress: onLongPress,
           borderRadius: BorderRadius.circular(SolRadius.md),
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -578,6 +581,26 @@ class _CloudFavouriteRow extends ConsumerWidget {
           ),
         ),
       ),
+    );
+    final remove = onLongPress;
+    if (remove == null) return row;
+    // A row no library can name has no track to play or queue, but it is still
+    // a favourite: long-press opens the same native menu shape as a playable
+    // row, with the one command it can offer.
+    return ContextMenuWidget(
+      previewBuilder: (context, child) =>
+          Material(color: theme.colorScheme.surface, child: child),
+      menuProvider: (_) => Menu(
+        children: [
+          MenuAction(
+            title: 'libraryCloudFavouriteRemove'.tr(),
+            image: MenuImage.icon(Symbols.delete_rounded),
+            attributes: MenuActionAttributes(destructive: true),
+            callback: remove,
+          ),
+        ],
+      ),
+      child: row,
     );
   }
 }

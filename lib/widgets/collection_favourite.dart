@@ -10,6 +10,62 @@ import '../pulsar/models.dart';
 import '../pulsar/providers.dart';
 import 'common.dart';
 
+/// Flips [favourite]'s heart: the device's own record first, the fleet's copy
+/// after.
+///
+/// One write for every surface that can offer a collection heart — the hero
+/// button and the card menus — so a heart set from either agrees with the
+/// other. [context] is the anchor's (never a menu item's): a menu item is
+/// already gone when its callback runs, and the writes may outlive the card
+/// that opened the menu.
+Future<void> toggleCollectionFavourite(
+  BuildContext context,
+  CollectionFavourite favourite,
+) async {
+  if (!context.mounted) return;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final value =
+      !(container.read(collectionFavouriteStateProvider(favourite.key)).value ??
+          false);
+  Object? deviceError;
+  Object? fleetError;
+  await container.read(globalActivityProvider.notifier).track(
+    'activitySavingFavourite',
+    () async {
+      try {
+        await container
+            .read(collectionFavouritesProvider)
+            .set(favourite, value: value);
+      } catch (error) {
+        deviceError = error;
+      }
+      // Pushed here, not in the device's record: this is the layer allowed to
+      // know about Pulsar. A fleet that is down must not undo the tap — the
+      // device already agrees with the user. No session check here: the write
+      // checks the session itself, so a session still loading cannot silently
+      // drop the account's copy.
+      try {
+        await container
+            .read(pulsarFavouritesProvider.notifier)
+            .setCollection(favourite, value: value);
+      } catch (error) {
+        fleetError = error;
+      }
+    },
+  );
+  container
+    ..invalidate(collectionFavouriteStateProvider(favourite.key))
+    ..invalidate(deviceCollectionFavouriteStateProvider(favourite.key))
+    ..invalidate(solarCollectionFavouritesProvider);
+  final failure = deviceError ?? fleetError;
+  if (failure != null) {
+    messenger?.showSnackBar(
+      SnackBar(content: Text(describeServerError(failure))),
+    );
+  }
+}
+
 /// The heart on an album or a playlist page.
 ///
 /// The same rule as a track's heart: the device writes first, so the button
@@ -41,43 +97,11 @@ class _CollectionFavouriteButtonState
 
   Future<void> _toggle() async {
     if (_busy) return;
-    final value = !(ref.read(collectionFavouriteStateProvider(_key)).value ??
-        false);
     setState(() => _busy = true);
-    Object? fleetError;
     try {
-      await ref.read(globalActivityProvider.notifier).track(
-        'activitySavingFavourite',
-        () async {
-          await ref
-              .read(collectionFavouritesProvider)
-              .set(_favourite, value: value);
-          // Pushed here, not in the device's record: this is the layer allowed
-          // to know about Pulsar. A fleet that is down must not undo the tap —
-          // the device already agrees with the user. No session check here:
-          // the write checks the session itself, so a session still loading
-          // cannot silently drop the account's copy.
-          try {
-            await ref
-                .read(pulsarFavouritesProvider.notifier)
-                .setCollection(_favourite, value: value);
-          } catch (error) {
-            fleetError = error;
-          }
-        },
-      );
-      ref
-        ..invalidate(collectionFavouriteStateProvider(_key))
-        ..invalidate(deviceCollectionFavouriteStateProvider(_key))
-        ..invalidate(solarCollectionFavouritesProvider);
+      await toggleCollectionFavourite(context, _favourite);
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-    final failure = fleetError;
-    if (failure != null && mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(describeServerError(failure))),
-      );
     }
   }
 
@@ -86,7 +110,9 @@ class _CollectionFavouriteButtonState
     final favourited = ref.watch(collectionFavouriteStateProvider(_key)).value;
     final filled = favourited ?? false;
     return IconButton.filledTonal(
-      tooltip: filled ? 'collectionFavourited'.tr() : 'collectionFavourite'.tr(),
+      tooltip: filled
+          ? 'collectionFavourited'.tr()
+          : 'collectionFavourite'.tr(),
       isSelected: filled,
       onPressed: _busy ? null : _toggle,
       // The account has not answered yet: drawing an outline says "not a

@@ -11,6 +11,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -150,13 +151,13 @@ List<String> dashboardSectionOrder(
 }
 
 /// Horizontal shelf of playable songs, each a cover card.
-class SongShelf extends ConsumerWidget {
+class SongShelf extends StatelessWidget {
   final List<LibrarySong> songs;
 
   const SongShelf({super.key, required this.songs});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return SizedBox(
       height: 190,
       child: ListView.separated(
@@ -165,13 +166,7 @@ class SongShelf extends ConsumerWidget {
         itemCount: songs.length,
         separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
         itemBuilder: (context, index) {
-          final song = songs[index];
-          return SongCard(
-            song: song,
-            onTap: () => ref
-                .read(playbackProvider.notifier)
-                .playQueue(songs, startIndex: index),
-          );
+          return SongCard(song: songs[index], queue: songs, queueIndex: index);
         },
       ),
     );
@@ -223,52 +218,73 @@ class SmartShuffleShelf extends ConsumerWidget {
 
 class SongCard extends ConsumerWidget {
   final LibrarySong song;
-  final VoidCallback onTap;
 
-  const SongCard({super.key, required this.song, required this.onTap});
+  /// The shelf the card belongs to, so the menu's "Play now" starts the run
+  /// the card was drawn in rather than replacing the queue with one song.
+  final List<LibrarySong>? queue;
+  final int? queueIndex;
+
+  const SongCard({super.key, required this.song, this.queue, this.queueIndex});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final config = SongMenuConfig(queue: queue, queueIndex: queueIndex);
     return SizedBox(
       width: 140,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: SolRadius.cardRadius,
-        child: Padding(
-          padding: const EdgeInsets.all(SolSpace.xs),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              LibraryArtwork(
-                sourceId: song.sourceId,
-                artId: song.artId,
-                size: 132,
-                radius: SolRadius.md,
-              ),
-              const SizedBox(height: SolSpace.sm),
-              Text(
-                song.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+      child: SongContextMenu(
+        song: song,
+        config: config,
+        child: InkWell(
+          onTap: () => _play(ref),
+          borderRadius: SolRadius.cardRadius,
+          child: Padding(
+            padding: const EdgeInsets.all(SolSpace.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LibraryArtwork(
+                  sourceId: song.sourceId,
+                  artId: song.artId,
+                  size: 132,
+                  radius: SolRadius.md,
                 ),
-              ),
-              if (_subtitle(ref) case final subtitle?)
+                const SizedBox(height: SolSpace.sm),
                 Text(
-                  subtitle,
+                  song.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-            ],
+                if (_subtitle(ref) case final subtitle?)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// Starts the shelf at this card, or plays the track alone when it has no
+  /// shelf behind it.
+  void _play(WidgetRef ref) {
+    final list = queue;
+    final index = queueIndex;
+    if (list != null && index != null && index >= 0 && index < list.length) {
+      ref.read(playbackProvider.notifier).playQueue(list, startIndex: index);
+      return;
+    }
+    ref.read(playbackProvider.notifier).playQueue([song]);
   }
 
   /// The card's second line: the artist, else the album.

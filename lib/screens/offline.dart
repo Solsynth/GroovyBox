@@ -267,14 +267,16 @@ class _OfflineTrackRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TrackRow(
-      title: track.song.title,
+    return SongTrackRow(
+      song: track.song,
       subtitle: [
         track.song.artist ?? 'commonUnknownArtist'.tr(),
         downloadSizeLine(track),
       ].join('  ·  '),
       artwork: DownloadedArtwork(artPath: track.artPath, size: 40),
       trailing: formatDuration(track.song.duration),
+      queue: songs,
+      queueIndex: index,
       onTap: () => ref
           .read(playbackProvider.notifier)
           .playQueue(songs, startIndex: index),
@@ -363,8 +365,8 @@ class _OfflineAlbumSheet extends ConsumerWidget {
                 itemCount: album.tracks.length,
                 itemBuilder: (context, index) {
                   final track = album.tracks[index];
-                  return TrackRow(
-                    title: track.song.title,
+                  return SongTrackRow(
+                    song: track.song,
                     subtitle: [
                       track.song.artist ?? 'commonUnknownArtist'.tr(),
                       downloadSizeLine(track),
@@ -374,6 +376,8 @@ class _OfflineAlbumSheet extends ConsumerWidget {
                       size: 40,
                     ),
                     trailing: formatDuration(track.song.duration),
+                    queue: songs,
+                    queueIndex: index,
                     onTap: () {
                       ref
                           .read(playbackProvider.notifier)
