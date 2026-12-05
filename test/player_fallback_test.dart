@@ -14,12 +14,15 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _SilentPlayerStream extends Fake implements PlayerStream {
+  final positionController = StreamController<Duration>.broadcast();
+  final errorController = StreamController<String>.broadcast();
+
   @override
   Stream<bool> get playing => const Stream.empty();
   @override
   Stream<bool> get buffering => const Stream.empty();
   @override
-  Stream<Duration> get position => const Stream.empty();
+  Stream<Duration> get position => positionController.stream;
   @override
   Stream<Duration> get duration => const Stream.empty();
   @override
@@ -27,7 +30,12 @@ class _SilentPlayerStream extends Fake implements PlayerStream {
   @override
   Stream<double> get volume => const Stream.empty();
   @override
-  Stream<String> get error => const Stream.empty();
+  Stream<String> get error => errorController.stream;
+
+  void close() {
+    unawaited(positionController.close());
+    unawaited(errorController.close());
+  }
 }
 
 class _FakePlayer extends Fake implements Player {
@@ -37,8 +45,11 @@ class _FakePlayer extends Fake implements Player {
   /// The HTTP headers each open carried, in the same order.
   final openedHeaders = <Map<String, String>?>[];
 
+  int stopCalls = 0;
+  final _stream = _SilentPlayerStream();
+
   @override
-  PlayerStream get stream => _SilentPlayerStream();
+  PlayerStream get stream => _stream;
 
   @override
   Future<void> open(Playable playable, {bool? play = true}) async {
@@ -52,7 +63,9 @@ class _FakePlayer extends Fake implements Player {
   @override
   Future<void> pause() async {}
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    stopCalls++;
+  }
   @override
   Future<void> seek(Duration position) async {}
   @override
@@ -60,7 +73,9 @@ class _FakePlayer extends Fake implements Player {
   @override
   Future<void> setPlaylistMode(PlaylistMode mode) async {}
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    _stream.close();
+  }
 }
 
 /// A library that mints its URLs, as NetEase's bridge does: the paywall
@@ -546,5 +561,51 @@ void main() {
     final state = container.read(playbackProvider);
     expect(state.queue.single.id, 'next');
     expect(state.current?.id, 'next');
+  });
+
+  test('fatal media error stops the player and ignores trailing position ticks', () async {
+    final container = await containerFor([_MintingSource('ne')]);
+    await container.read(playbackProvider.notifier).playQueue([_wanted]);
+
+    player._stream.positionController.add(const Duration(seconds: 5));
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(playbackProvider).position, const Duration(seconds: 5));
+
+    final stopsBefore = player.stopCalls;
+    player._stream.errorController.add(
+      'Failed to open https://ne.example.com/101.mp3.',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(playbackProvider).playbackFailed, isTrue);
+    expect(container.read(playbackProvider).playing, isFalse);
+    expect(player.stopCalls, stopsBefore + 1);
+
+    // Trailing position ticks after a track fails must not mutate state.
+    var emissions = 0;
+    container.listen(playbackProvider, (_, _) => emissions++);
+    player._stream.positionController.add(const Duration(seconds: 6));
+    player._stream.positionController.add(const Duration(seconds: 7));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(emissions, 0);
+    expect(container.read(playbackProvider).position, const Duration(seconds: 5));
+  });
+
+  test('recoverable per-frame decode error does not fail playback', () async {
+    final container = await containerFor([_MintingSource('ne')]);
+    await container.read(playbackProvider.notifier).playQueue([_wanted]);
+
+    final stopsBefore = player.stopCalls;
+    player._stream.errorController.add('Error decoding audio.');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(playbackProvider).playbackFailed, isFalse);
+    expect(player.stopCalls, stopsBefore);
+
+    // Playback continues normally after mpv skips the bad packet.
+    player._stream.positionController.add(const Duration(seconds: 3));
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(playbackProvider).position, const Duration(seconds: 3));
   });
 }

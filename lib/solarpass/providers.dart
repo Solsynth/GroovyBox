@@ -359,6 +359,7 @@ class SolarpassScrobbler {
   Timer? _pauseDebounceTimer;
   Timer? _presenceTimer;
   String? _lastScrobbledKey;
+  bool _presenceActive = false;
   bool _disposed = false;
   bool _flushing = false;
   AppLifecycleListener? _lifecycle;
@@ -438,10 +439,13 @@ class SolarpassScrobbler {
     if (!config.scrobbleEnabled) return;
 
     if (next.playbackFailed) {
-      // Playback failed (e.g. unsupported format or stream error): discard the
-      // active listen without committing so it never enters scrobble history.
-      _discardPendingScrobble();
-      unawaited(_clearPresence());
+      if (prev?.playbackFailed != true) {
+        // Playback failed (e.g. unsupported format or stream error): discard
+        // the active listen without committing so it never enters scrobble
+        // history.
+        _discardPendingScrobble();
+        unawaited(_clearPresence());
+      }
       return;
     }
 
@@ -734,6 +738,7 @@ class SolarpassScrobbler {
     final artUri = sources[song.sourceId]?.artworkUri(song.artId);
 
     try {
+      _presenceActive = true;
       await client.setPresenceActivity(
         session: session,
         title: song.title,
@@ -782,6 +787,8 @@ class SolarpassScrobbler {
     _ref
         .read(solarpassScrobbleStatusProvider.notifier)
         .update(isScrobbling: false, currentTrack: null);
+    if (!_presenceActive) return;
+    _presenceActive = false;
     if (!_ref.read(networkStatusProvider)) return;
     final session = await _ref
         .read(solarpassSessionProvider.notifier)

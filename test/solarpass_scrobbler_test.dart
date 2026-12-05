@@ -33,6 +33,12 @@ class _FakePlayback extends Playback {
   }
 
   void hold() => state = state.copyWith(playing: false);
+
+  void fail() => state = state.copyWith(playing: false, playbackFailed: true);
+
+  void tick(Duration position) => state = state.copyWith(position: position);
+
+  void clearQueue() => state = const PlaybackState();
 }
 
 class _FakeSession extends SolarpassSessionNotifier {
@@ -48,6 +54,7 @@ class _FakeSession extends SolarpassSessionNotifier {
 class _RecordingClient extends SolarpassClient {
   final presence = <String>[];
   final scrobbles = <({String title, Duration listened})>[];
+  int clearedPresence = 0;
 
   @override
   Future<void> setPresenceActivity({
@@ -76,6 +83,11 @@ class _RecordingClient extends SolarpassClient {
     DateTime? playedAt,
   }) async {
     scrobbles.add((title: title, listened: listened ?? Duration.zero));
+  }
+
+  @override
+  Future<void> clearPresenceActivity({required OAuthSession session}) async {
+    clearedPresence++;
   }
 }
 
@@ -308,6 +320,44 @@ void main() {
       expect(client.scrobbles, hasLength(1));
       expect(client.scrobbles.single.title, 'Song 1');
       expect(PendingScrobbleStore(prefs).load(), isEmpty);
+    });
+  });
+
+  test('playback failure ends an active presence session only once', () {
+    fakeAsync((async) {
+      start();
+
+      playback.startTrack(_song('1'));
+      async.elapse(const Duration(seconds: 5));
+      expect(client.presence, ['Song 1']);
+
+      playback.fail();
+      async.flushMicrotasks();
+      for (var i = 1; i <= 10; i++) {
+        playback.tick(Duration(seconds: 5 + i));
+        async.flushMicrotasks();
+      }
+
+      expect(client.clearedPresence, 1);
+      expect(client.scrobbles, isEmpty);
+    });
+  });
+
+  test('idle or failed updates without active presence do not end session', () {
+    fakeAsync((async) {
+      start();
+
+      playback.startTrack(_song('1'));
+      // Fail before the presence debounce fires.
+      async.elapse(const Duration(seconds: 1));
+      playback.fail();
+      playback.tick(const Duration(seconds: 2));
+      playback.clearQueue();
+      playback.tick(const Duration(seconds: 3));
+      async.flushMicrotasks();
+
+      expect(client.presence, isEmpty);
+      expect(client.clearedPresence, 0);
     });
   });
 }

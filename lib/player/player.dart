@@ -420,22 +420,24 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       // media-kit's streams are only meaningful when it is the one playing.
       player.stream.playing.listen((playing) {
         if (!isActive()) return;
-        if (_currentTrackErrored && playing) return;
+        if (_currentTrackErrored) return;
         state = state.copyWith(playing: playing);
         _publish();
       }),
       player.stream.buffering.listen((buffering) {
         if (!isActive()) return;
-        if (_currentTrackErrored && buffering) return;
+        if (_currentTrackErrored) return;
         state = state.copyWith(buffering: buffering);
         _publish();
       }),
       player.stream.position.listen((position) {
         if (!isActive()) return;
+        if (_currentTrackErrored) return;
         _onPosition(position);
       }),
       player.stream.duration.listen((duration) {
         if (!isActive()) return;
+        if (_currentTrackErrored) return;
         state = state.copyWith(duration: duration);
         _publish();
       }),
@@ -459,6 +461,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         // worse, an immediate `completed` event that skips the track and
         // scrobbles it).
         debugPrint('[Playback] media error: $error');
+        if (_errorIsRecoverableDecode(error)) return;
         if (identical(player, _sparePlayer)) {
           _discardPreload();
           return;
@@ -499,6 +502,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (_currentTrackErrored) return;
     _currentTrackErrored = true;
     _hasOpenedCurrent = false;
+    unawaited(_player.stop());
     if (state.position == Duration.zero) {
       unawaited(_tracker.discard());
     } else {
@@ -518,6 +522,14 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       error.toString().toLowerCase().contains(
         'audio filter initialized failed',
       );
+
+  /// Whether [error] is libmpv's per-packet audio decode error, which FFmpeg
+  /// recovers from by skipping the bad frame (for example a malformed leading
+  /// frame or stray metadata bytes in a FLAC/MP3 stream). A track that cannot
+  /// decode any samples still fails via [player.stream.completed] at position
+  /// zero.
+  bool _errorIsRecoverableDecode(Object error) =>
+      error.toString().toLowerCase().contains('error decoding audio');
 
   /// Drops the audio filter chain and reopens the current track without it.
   ///
