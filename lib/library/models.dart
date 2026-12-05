@@ -377,9 +377,14 @@ class PreviewOnlyException extends LibraryException {
 /// One shelf a source curates for the landing page.
 ///
 /// The page renders a shelf as a horizontal run of cards; [songs] are what it
-/// shows and plays, and [title] is the source's own name for the run ("专属推荐
-/// 歌单", "Heavy Rotation"). It is deliberately the same card shape as the
-/// merged shelves, so Apple Music's curation does not look like a second app.
+/// shows and plays, [albums] are the records the account recommends, and
+/// [title] is the source's own name for the run ("专属推荐歌单", "Heavy
+/// Rotation"). It is deliberately the same card shapes as the merged shelves,
+/// so Apple Music's curation does not look like a second app.
+///
+/// A shelf can hold either kind or both: Apple answers a container of albums
+/// as often as one of tracks, and dropping the albums left "Recommended for
+/// you" looking shorter than the account's own Music app.
 class LandingShelf {
   final String title;
   final String sourceId;
@@ -388,13 +393,18 @@ class LandingShelf {
   /// tracks: the same run is then also reachable as a queue.
   final List<LibrarySong> songs;
 
+  /// Records the source recommends. Their covers open the album page rather
+  /// than starting a queue, so they are kept apart from [songs].
+  final List<LibraryAlbum> albums;
+
   const LandingShelf({
     required this.title,
     required this.sourceId,
-    required this.songs,
+    this.songs = const [],
+    this.albums = const [],
   });
 
-  bool get isEmpty => songs.isEmpty;
+  bool get isEmpty => songs.isEmpty && albums.isEmpty;
 }
 
 /// What an account-backed source says about itself, in the row that manages

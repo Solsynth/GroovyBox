@@ -603,10 +603,10 @@ class AppleMusicSource extends LibrarySource
   /// play.
   ///
   /// A container listing `stations` gets the stations it suggests, which play
-  /// the same way a song does here ([_station]); one listing albums or
-  /// playlists reads them out of the catalog. Both are only attempted for the
-  /// kinds [LandingShelf] can hold, so a "recently played" container mixing
-  /// all three still yields something.
+  /// the same way a song does here ([_station]); one listing albums reads them
+  /// out as covers that open the record. Both are only attempted for the kinds
+  /// [LandingShelf] can hold, so a "recently played" container mixing tracks
+  /// and albums still yields something — and now yields both halves.
   Future<LandingShelf?> _shelfFor(Map<String, dynamic> container) async {
     final attributes = _attributes(container);
     final title = _displayTitle(attributes['title']);
@@ -621,6 +621,7 @@ class AppleMusicSource extends LibrarySource
     try {
       final items = await _data(href, query: {'limit': 12});
       final songs = <LibrarySong>[];
+      final albums = <LibraryAlbum>[];
       for (final item in items) {
         switch (item['type']) {
           case 'stations':
@@ -628,13 +629,16 @@ class AppleMusicSource extends LibrarySource
           case 'songs' || 'library-songs':
             songs.add(_song(item));
           case 'albums' || 'library-albums':
-            // An album in a mix is not a track; its own page is the useful
-            // thing, so the shelf stays to what plays in one tap.
-            continue;
+            albums.add(_album(item));
         }
       }
-      if (songs.isEmpty) return null;
-      return LandingShelf(title: title, sourceId: id, songs: songs);
+      if (songs.isEmpty && albums.isEmpty) return null;
+      return LandingShelf(
+        title: title,
+        sourceId: id,
+        songs: songs,
+        albums: albums,
+      );
     } on LibraryException {
       // One unreadable recommendation must not blank the rest of the page.
       return null;

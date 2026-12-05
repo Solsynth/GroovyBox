@@ -284,8 +284,18 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         curatedShelf.title,
       );
       if (curatedKey == key) {
+        final albums = curatedShelf.albums;
+        if (albums.isNotEmpty) warmAlbumCovers(ref, albums);
         return [
-          SliverToBoxAdapter(child: SongShelf(songs: curatedShelf.songs)),
+          if (curatedShelf.songs.isNotEmpty)
+            SliverToBoxAdapter(child: SongShelf(songs: curatedShelf.songs)),
+          if (albums.isNotEmpty)
+            SliverToBoxAdapter(
+              child: AlbumShelf(
+                albums: albums,
+                onOpen: (album) => _openAlbum(context, album),
+              ),
+            ),
         ];
       }
     }

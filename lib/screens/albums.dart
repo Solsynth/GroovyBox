@@ -9,10 +9,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
-import 'package:groovy_box/widgets/artwork.dart';
-import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
-import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -24,167 +21,10 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Shared album cover card, used by the library grid.
-///
-/// The cover lifts on hover instead of drawing a border: on a grid of
-/// artwork, a hairline around every tile is noise, and motion is the cheapest
-/// way to say "this is a target".
-class AlbumCard extends ConsumerStatefulWidget {
-  final LibraryAlbum album;
-  final VoidCallback onTap;
-
-  /// Pixels every album tile asks for.
-  ///
-  /// The grid caps a tile at 200 logical pixels, so 640 stays sharp through a
-  /// 3x screen — and, because every album grid asks for the same size,
-  /// [warmAlbumCovers] can warm exactly the entry the tile will read instead
-  /// of guessing from each window's layout.
-  static const int coverPixels = 640;
-
-  const AlbumCard({super.key, required this.album, required this.onTap});
-
-  @override
-  ConsumerState<AlbumCard> createState() => _AlbumCardState();
-}
-
-class _AlbumCardState extends ConsumerState<AlbumCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final hasOwnArt =
-        widget.album.artId != null && widget.album.artId!.isNotEmpty;
-    final fallbackUrl = hasOwnArt
-        ? null
-        : ref
-              .watch(
-                albumFallbackArtworkProvider(
-                  title: widget.album.name,
-                  artist: widget.album.artist,
-                ),
-              )
-              .value;
-    return CollectionContextMenu(
-      sections: () => buildAlbumMenuSections(context, widget.album),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: SolRadius.cardRadius,
-          child: Padding(
-            padding: const EdgeInsets.all(SolSpace.xs),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: AnimatedScale(
-                      scale: _hovered ? 1.02 : 1,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(SolRadius.md),
-                          boxShadow: _hovered
-                              ? [
-                                  BoxShadow(
-                                    color: theme.colorScheme.shadow.withValues(
-                                      alpha: 0.18,
-                                    ),
-                                    blurRadius: 18,
-                                    offset: const Offset(0, 8),
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child:
-                            (!hasOwnArt &&
-                                fallbackUrl != null &&
-                                fallbackUrl.isNotEmpty)
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(
-                                  SolRadius.md,
-                                ),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    ColoredBox(
-                                      color: theme
-                                          .colorScheme
-                                          .surfaceContainerHighest,
-                                      child: Center(
-                                        child: Icon(
-                                          Symbols.album,
-                                          size: 48,
-                                          color: theme
-                                              .colorScheme
-                                              .onSurfaceVariant
-                                              .withValues(alpha: 0.7),
-                                        ),
-                                      ),
-                                    ),
-                                    CachedNetworkImage(
-                                      url: fallbackUrl,
-                                      pixelSize: AlbumCard.coverPixels,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          const SizedBox.shrink(),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : LibraryArtwork(
-                                sourceId: widget.album.sourceId,
-                                artId: widget.album.artId,
-                                pixelSize: AlbumCard.coverPixels,
-                                radius: SolRadius.md,
-                                fallbackIcon: Symbols.album,
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: SolSpace.sm),
-                Text(
-                  widget.album.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  widget.album.artist ?? 'commonUnknownArtist'.tr(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Starts fetching the covers of an album grid before its tiles are built.
-///
-/// The grid is lazy, so only the visible rows would otherwise ask the cache.
-/// The page already holds the whole list, and warming it at [AlbumCard]'s own
-/// pixel size means a scroll finds files rather than placeholders.
-void warmAlbumCovers(WidgetRef ref, Iterable<LibraryAlbum> albums) {
-  warmArtwork(
-    ref,
-    albums.map((album) => (sourceId: album.sourceId, artId: album.artId)),
-    size: AlbumCard.coverPixels,
-  );
-}
+/// The album tile is a shared widget now: the dashboard's album shelves draw
+/// the same card, so it lives with the other shelves and this page re-exports
+/// it for the collection screens that already import this file.
+export 'package:groovy_box/widgets/album_card.dart';
 
 /// One album's track list, with a play-all header.
 ///

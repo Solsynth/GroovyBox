@@ -9,6 +9,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/album_card.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
@@ -167,6 +168,41 @@ class SongShelf extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
         itemBuilder: (context, index) {
           return SongCard(song: songs[index], queue: songs, queueIndex: index);
+        },
+      ),
+    );
+  }
+}
+
+/// Horizontal shelf of albums the account recommends.
+///
+/// Apple answers a recommendation container with records as often as with
+/// tracks; they open their own page rather than a queue, so they get the same
+/// cover card the collection grid uses instead of [SongCard].
+class AlbumShelf extends StatelessWidget {
+  final List<LibraryAlbum> albums;
+  final void Function(LibraryAlbum album) onOpen;
+
+  const AlbumShelf({super.key, required this.albums, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      // Tall enough for the square cover, the two lines under it and the
+      // card's own padding: a shelf that clips its artist line is a shelf that
+      // cannot be read.
+      height: 224,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: albums.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+        itemBuilder: (context, index) {
+          final album = albums[index];
+          return SizedBox(
+            width: 176,
+            child: AlbumCard(album: album, onTap: () => onOpen(album)),
+          );
         },
       ),
     );

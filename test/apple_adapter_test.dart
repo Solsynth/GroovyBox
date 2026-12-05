@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/apple_kit.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/snapshot_cache.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/apple_player.dart';
 import 'package:music_kit/music_kit.dart';
@@ -167,6 +168,7 @@ class _FakeApple {
       '/v1/me/library/playlists' => _playlists(),
       '/v1/me/recommendations' => _recommendations(),
       '/v1/me/recommendations/mix-1/contents' => _mixContents(),
+      '/v1/me/recommendations/mix-2/contents' => _albumMixContents(),
       '/v1/me/storefront' => _storefront(),
       '/v1/me/history/heavy-rotation' => _heavyRotation(),
       final p when p.startsWith('/v1/catalog/') && p.endsWith('/search') =>
@@ -205,9 +207,7 @@ class _FakeApple {
     recentlyAddedQueries.add(query);
     if (query['offset'] == '10') {
       return {
-        'data': [
-          _albumResource('l.3', 'Pony', added: '2022-08-01T00:00:00Z'),
-        ],
+        'data': [_albumResource('l.3', 'Pony', added: '2022-08-01T00:00:00Z')],
       };
     }
     return {
@@ -294,6 +294,15 @@ class _FakeApple {
           },
         },
       },
+    ],
+  };
+
+  /// A "recently played" container mixes the two kinds: the record is a cover
+  /// that opens its page, the track plays in one tap.
+  Map<String, dynamic> _albumMixContents() => {
+    'data': [
+      _albumResource('l.1', 'Bronco'),
+      _songResource('i.1', 'Daytona Sand'),
     ],
   };
 
@@ -707,21 +716,26 @@ void main() {
   });
 
   test(
-    'recommendations become shelves, and stations survive a round trip',
+    'recommendations become shelves, with albums and stations both kept',
     () async {
       final source = AppleMusicSource(connected());
       final shelves = await source.landingShelves();
 
-      // Only the container whose contents are stations yields a shelf; the
-      // album one points at an endpoint this fake does not serve.
-      expect(shelves, hasLength(1));
-      final shelf = shelves.single;
-      expect(shelf.title, 'Stations for you');
-      expect(shelf.songs.single.isRadio, isTrue);
+      // Both containers answer: one is stations, the other mixes an album
+      // with a track.
+      expect(shelves, hasLength(2));
+      final stations = shelves.firstWhere((s) => s.title == 'Stations for you');
+      expect(stations.songs.single.isRadio, isTrue);
+      expect(stations.albums, isEmpty);
+
+      final recent = shelves.firstWhere((s) => s.title == 'Recent');
+      expect(recent.songs.single.title, 'Daytona Sand');
+      expect(recent.albums.single.name, 'Bronco');
+      expect(recent.albums.single.artist, 'Orville Peck');
 
       // A station is written to the saved session and read back, so everything
       // the platform player needs has to survive JSON.
-      final restored = LibrarySong.fromJson(shelf.songs.single.toJson());
+      final restored = LibrarySong.fromJson(stations.songs.single.toJson());
       expect(restored.isRadio, isTrue);
       expect(restored.radioUrl, 'https://music.apple.com/cn/station/x/ra.1');
       final resource = source.platformResource(restored);
@@ -730,6 +744,14 @@ void main() {
         (resource['attributes'] as Map)['playParams'],
         containsPair('kind', 'radioStation'),
       );
+
+      // The shelf snapshot carries the album covers too, so the dashboard can
+      // paint them before the account answers again.
+      final snapshot = SnapshotShelfJson.fromSnapshotJson(
+        recent.toSnapshotJson(),
+      );
+      expect(snapshot.albums.single.name, 'Bronco');
+      expect(snapshot.songs.single.title, 'Daytona Sand');
     },
   );
 

@@ -148,4 +148,36 @@ void main() {
     expect(find.textContaining('604'), findsNothing);
     expect(find.textContaining('libraryAccountLabel'.tr()), findsNothing);
   });
+
+  testWidgets('an account album recommendation becomes its own shelf', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _AccountSource(null, [
+        LandingShelf(
+          title: 'Recommended albums',
+          sourceId: 'apple-1',
+          albums: [
+            LibraryAlbum(
+              sourceId: 'apple-1',
+              id: 'l.1',
+              name: 'Bronco',
+              artist: 'Orville Peck',
+              artId: 'art.1',
+              duration: Duration.zero,
+            ),
+          ],
+        ),
+      ]),
+      const ExploreScreen(),
+    );
+
+    // The record is a cover that opens its page, not a card that starts a
+    // queue: the shelf header names it and the tile carries the album.
+    expect(find.text('Recommended albums'), findsOneWidget);
+    expect(find.text('Bronco'), findsOneWidget);
+    expect(find.text('Orville Peck'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
