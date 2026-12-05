@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/responsive.dart';
@@ -27,6 +31,8 @@ import 'package:groovy_box/widgets/release_sheet.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:solsynth_express/api.dart';
 
 import 'plugins_section.dart';
@@ -1039,11 +1045,24 @@ class _LyricsSection extends ConsumerWidget {
 }
 
 /// Downloads and the saved answers, and the way to empty only the latter.
-class _OfflineSection extends ConsumerWidget {
+class _OfflineSection extends ConsumerStatefulWidget {
   const _OfflineSection();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_OfflineSection> createState() => _OfflineSectionState();
+}
+
+class _OfflineSectionState extends ConsumerState<_OfflineSection> {
+  bool _movingDownloads = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final supportsCustomDir = ref.watch(
+      customDownloadDirectorySupportedProvider,
+    );
+    final customDir = ref.watch(customDownloadDirectoryProvider);
+    final defaultDir = ref.watch(defaultDownloadDirectoryProvider);
+
     return _SettingsSection(
       title: 'settingsSectionOffline'.tr(),
       child: Column(
@@ -1067,6 +1086,36 @@ class _OfflineSection extends ConsumerWidget {
             trailing: const Icon(Symbols.chevron_right_rounded),
             onTap: () => context.router.push(const DownloadsRoute()),
           ),
+          if (supportsCustomDir)
+            ListTile(
+              contentPadding: _rowPadding,
+              leading: const Icon(Symbols.folder_rounded),
+              title: Text('settingsDownloadLocation'.tr()),
+              subtitle: Text(
+                _movingDownloads
+                    ? 'settingsDownloadLocationMoving'.tr()
+                    : customDir ?? 'settingsDownloadLocationDefault'.tr(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: _movingDownloads
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : customDir != null
+                  ? TextButton(
+                      onPressed: () => _applyLocation(null),
+                      child: Text('settingsDownloadLocationReset'.tr()),
+                    )
+                  : const Icon(Symbols.chevron_right_rounded),
+              onTap: _movingDownloads
+                  ? null
+                  : () => _chooseLocation(
+                      current: customDir ?? defaultDir,
+                      defaultDir: defaultDir,
+                    ),
+            ),
           ListTile(
             contentPadding: _rowPadding,
             leading: const Icon(Symbols.cloud_off_rounded),
@@ -1090,6 +1139,162 @@ class _OfflineSection extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _chooseLocation({
+    required String? current,
+    required String? defaultDir,
+  }) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      final externalDirs = await _androidExternalDownloadDirs();
+      if (!mounted) return;
+      if (externalDirs.isNotEmpty) {
+        final choice = await _showAndroidLocationSheet(
+          current: current,
+          defaultDir: defaultDir,
+          externalDirs: externalDirs,
+        );
+        if (!mounted || choice == null) return;
+        if (choice == _kPickCustomFolderSentinel) {
+          final picked = await FilePicker.pickDirectory(
+            dialogTitle: 'settingsDownloadLocationChoose'.tr(),
+          );
+          if (picked == null || !mounted) return;
+          await _applyLocation(_directoryPathFromUri(picked));
+          return;
+        }
+        await _applyLocation(choice == _kResetDefaultSentinel ? null : choice);
+        return;
+      }
+    }
+
+    final picked = await FilePicker.pickDirectory(
+      dialogTitle: 'settingsDownloadLocationChoose'.tr(),
+    );
+    if (picked == null || !mounted) return;
+    await _applyLocation(_directoryPathFromUri(picked));
+  }
+
+  static String _directoryPathFromUri(Uri uri) =>
+      uri.scheme == 'file' ? uri.toFilePath() : uri.toString();
+
+  static const _kResetDefaultSentinel = '__default__';
+  static const _kPickCustomFolderSentinel = '__custom__';
+
+  Future<List<String>> _androidExternalDownloadDirs() async {
+    try {
+      final dirs = await getExternalStorageDirectories(
+        type: StorageDirectory.music,
+      );
+      if (dirs == null) return const [];
+      return [for (final dir in dirs) p.join(dir.path, kDownloadDirectory)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<String?> _showAndroidLocationSheet({
+    required String? current,
+    required String? defaultDir,
+    required List<String> externalDirs,
+  }) {
+    final normalizedCurrent = current == null ? null : p.normalize(current);
+    final normalizedDefault = defaultDir == null
+        ? null
+        : p.normalize(defaultDir);
+    return showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                SolSpace.lg,
+                0,
+                SolSpace.lg,
+                SolSpace.sm,
+              ),
+              child: Text(
+                'settingsDownloadLocationChoose'.tr(),
+                style: Theme.of(
+                  sheetContext,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Symbols.smartphone_rounded),
+              title: Text('settingsDownloadLocationDefault'.tr()),
+              subtitle: defaultDir == null
+                  ? null
+                  : Text(
+                      defaultDir,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              trailing: normalizedCurrent == normalizedDefault
+                  ? const Icon(Symbols.check_rounded)
+                  : null,
+              onTap: () => Navigator.of(sheetContext).pop(_kResetDefaultSentinel),
+            ),
+            for (var i = 0; i < externalDirs.length; i++)
+              ListTile(
+                leading: Icon(
+                  i == 0
+                      ? Symbols.storage_rounded
+                      : Symbols.sd_storage_rounded,
+                ),
+                title: Text(
+                  i == 0
+                      ? 'settingsDownloadLocationExternal'.tr()
+                      : 'settingsDownloadLocationSdCard'.tr(),
+                ),
+                subtitle: Text(
+                  externalDirs[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: normalizedCurrent == p.normalize(externalDirs[i])
+                    ? const Icon(Symbols.check_rounded)
+                    : null,
+                onTap: () => Navigator.of(sheetContext).pop(externalDirs[i]),
+              ),
+            ListTile(
+              leading: const Icon(Symbols.folder_open_rounded),
+              title: Text('settingsDownloadLocationCustom'.tr()),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_kPickCustomFolderSentinel),
+            ),
+            const SizedBox(height: SolSpace.sm),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _applyLocation(String? path) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _movingDownloads = true);
+    try {
+      await ref
+          .read(downloadsControllerProvider.notifier)
+          .changeDownloadDirectory(path);
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('settingsDownloadLocationUpdated'.tr())),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text(describeDownloadError(error))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _movingDownloads = false);
+      }
+    }
   }
 
   /// Empties the saved answers. Downloads are untouched: they are the user's

@@ -3,11 +3,20 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/data/local/library_database.dart';
+import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/lyrics.dart';
+import 'package:groovy_box/library/lyrics_resolver.dart';
+import 'package:groovy_box/library/lyrics_store.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/subsonic_adapter.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// A server that hands out one track and one cover, and can go away.
 class _Server {
@@ -106,6 +115,29 @@ class _Server {
       );
       request.response.headers.contentType = ContentType('image', 'gif');
       request.response.add(bytes);
+      await request.response.close();
+      return;
+    }
+    if (path.endsWith('/rest/getLyricsBySongId')) {
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'subsonic-response': {
+            'status': 'ok',
+            'lyricsList': {
+              'structuredLyrics': [
+                {
+                  'synced': true,
+                  'lang': 'eng',
+                  'line': [
+                    {'start': 1000, 'value': 'Look at the stars'},
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      );
       await request.response.close();
       return;
     }
@@ -309,5 +341,149 @@ void main() {
       ),
       throwsA(isA<LibraryException>()),
     );
+  });
+
+  test('downloading a track also fetches and caches its lyrics for offline play', () async {
+    final catalog = LibraryCatalog(db);
+    final store = LyricsStore(db);
+    final source = SubsonicSource(server.config);
+    final resolver = LyricsResolver(
+      catalog: catalog,
+      store: store,
+      queries: () => const [],
+      sourceFor: (id) => id == 'home' ? source : null,
+    );
+    final withLyrics = DownloadService(
+      database: db,
+      directory: directory.path,
+      sources: () => {'home': source},
+      fetchLyrics: (song) => resolver.resolve(LyricsRequest.of(song)),
+    );
+
+    await withLyrics.download(_song);
+    await server.close();
+
+    final downloaded = (await withLyrics.all()).single.song;
+    final offlineResolver = LyricsResolver(
+      catalog: catalog,
+      store: store,
+      queries: () => const [],
+    );
+    final lyrics = await offlineResolver.resolve(LyricsRequest.of(downloaded));
+    expect(lyrics.synced, isTrue);
+    expect(lyrics.lines.map((line) => line.text), ['Look at the stars']);
+  });
+
+  test('a failing lyrics lookup still leaves a playable download', () async {
+    final withFailingLyrics = DownloadService(
+      database: db,
+      directory: directory.path,
+      sources: () => {'home': SubsonicSource(server.config)},
+      fetchLyrics: (_) async => throw Exception('lyrics service down'),
+    );
+
+    await withFailingLyrics.download(_song);
+
+    final path = await withFailingLyrics.downloadedFile(_song);
+    expect(path, isNotNull);
+    expect(await File(path!).readAsBytes(), _Server.audio);
+  });
+
+  test('syncDownloadedLyrics checks existing downloads and caches missing lyrics', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    // Download the track first without lyrics.
+    await service.download(_song);
+    expect(await LyricsStore(db).count(), 0);
+
+    final source = SubsonicSource(server.config);
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        networkStatusProvider.overrideWith(
+          () => NetworkStatus(initial: true, checkOnBuild: false),
+        ),
+        libraryDatabaseProvider.overrideWithValue(db),
+        defaultDownloadDirectoryProvider.overrideWithValue(directory.path),
+        librarySourcesProvider.overrideWithValue([source]),
+        lyricsResolverProvider.overrideWith(
+          (ref) async => LyricsResolver(
+            catalog: ref.watch(libraryCatalogProvider),
+            store: ref.watch(lyricsStoreProvider),
+            queries: () => const [],
+            sourceFor: (id) => id == 'home' ? source : null,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final first = await container
+        .read(downloadsControllerProvider.notifier)
+        .syncDownloadedLyrics();
+    expect(first.fetched, 1);
+    expect(first.alreadyStored, 0);
+    expect(await LyricsStore(db).count(), 1);
+
+    // Second pass skips tracks that already have stored lyrics.
+    final second = await container
+        .read(downloadsControllerProvider.notifier)
+        .syncDownloadedLyrics();
+    expect(second.fetched, 0);
+    expect(second.alreadyStored, 1);
+  });
+
+  test('changing the download directory moves audio and artwork and can reset', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await service.download(_song);
+    final oldAudio = await service.downloadedFile(_song);
+    final oldArtRel = (await db.downloadOf('home', 's1'))!.artPath!;
+    final oldArt = File('${directory.path}/$oldArtRel');
+    expect(await File(oldAudio!).exists(), isTrue);
+    expect(await oldArt.exists(), isTrue);
+
+    final customDir = await Directory.systemTemp.createTemp(
+      'groovybox-custom-dl',
+    );
+    addTearDown(() async {
+      if (await customDir.exists()) await customDir.delete(recursive: true);
+    });
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        networkStatusProvider.overrideWith(
+          () => NetworkStatus(initial: true, checkOnBuild: false),
+        ),
+        libraryDatabaseProvider.overrideWithValue(db),
+        defaultDownloadDirectoryProvider.overrideWithValue(directory.path),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container
+        .read(downloadsControllerProvider.notifier)
+        .changeDownloadDirectory(customDir.path);
+
+    expect(container.read(downloadDirectoryProvider), customDir.path);
+    expect(prefs.getString(kDownloadDirectoryPrefKey), customDir.path);
+    expect(await File(oldAudio).exists(), isFalse);
+    expect(await oldArt.exists(), isFalse);
+
+    final movedService = await container.read(downloadServiceProvider.future);
+    final movedAudio = await movedService!.downloadedFile(_song);
+    expect(movedAudio, startsWith(customDir.path));
+    expect(await File(movedAudio!).readAsBytes(), _Server.audio);
+    expect(await File('${customDir.path}/$oldArtRel').exists(), isTrue);
+
+    // Resetting moves files back to the default directory.
+    await container
+        .read(downloadsControllerProvider.notifier)
+        .changeDownloadDirectory(null);
+    expect(container.read(downloadDirectoryProvider), directory.path);
+    expect(prefs.getString(kDownloadDirectoryPrefKey), isNull);
+    expect(await File(oldAudio).exists(), isTrue);
+    expect(await oldArt.exists(), isTrue);
   });
 }

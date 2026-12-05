@@ -5,6 +5,10 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/lyrics.dart';
+import 'package:groovy_box/library/lyrics_query.dart';
+import 'package:groovy_box/library/lyrics_resolver.dart';
+import 'package:groovy_box/library/lyrics_store.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -18,6 +22,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Idle extends Playback {
   @override
   PlaybackState build() => const PlaybackState();
+}
+
+class _FixedLyricsQuery implements LyricsQuerySource {
+  @override
+  double get weight => 1.0;
+
+  @override
+  Future<LyricsLookup> findLyrics(LyricsRequest song) async => const LyricsLookup(
+    result: LyricsHit(
+      lyrics: Lyrics(
+        lines: [LyricLine(Duration(seconds: 1), 'Look at the stars')],
+        synced: true,
+      ),
+      origin: LyricsOrigin.lrclib,
+    ),
+    settled: true,
+  );
+
+  @override
+  Future<List<LyricsCandidate>?> searchLyrics(String query) async => const [];
 }
 
 void main() {
@@ -158,6 +182,66 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Nothing downloaded'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tapping download lyrics fetches missing lyrics for kept tracks', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final directory = Directory.systemTemp.createTempSync('groovybox-page-lrc');
+    addTearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+
+    await db.upsertDownload(
+      DownloadsCompanion.insert(
+        sourceId: 'home',
+        externalId: 's1',
+        path: 'yellow.mp3',
+        sizeBytes: 3 * 1024 * 1024,
+        title: 'Yellow',
+        artist: const Value('Coldplay'),
+        durationMs: const Value(266000),
+        downloadedAt: DateTime.now(),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          libraryDatabaseProvider.overrideWithValue(db),
+          librarySourcesProvider.overrideWithValue(const []),
+          downloadDirectoryProvider.overrideWithValue(directory.path),
+          playbackProvider.overrideWith(_Idle.new),
+          lyricsResolverProvider.overrideWith(
+            (ref) async => LyricsResolver(
+              catalog: ref.watch(libraryCatalogProvider),
+              store: ref.watch(lyricsStoreProvider),
+              queries: () => [_FixedLyricsQuery()],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const DownloadsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Download lyrics'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Downloaded lyrics for 1 track.'), findsOneWidget);
+    expect(await LyricsStore(db).count(), 1);
     expect(tester.takeException(), isNull);
   });
 }

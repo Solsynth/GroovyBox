@@ -225,7 +225,7 @@ Future<void> main() async {
       audioHandlerProvider.overrideWithValue(audioHandler),
       libraryDatabaseProvider.overrideWithValue(library),
       localLibraryPathProvider.overrideWithValue(localLibraryPath),
-      downloadDirectoryProvider.overrideWithValue(downloadPath),
+      defaultDownloadDirectoryProvider.overrideWithValue(downloadPath),
       artworkCacheDirectoryProvider.overrideWithValue(artCachePath),
       // The host half of the mini player's channel: created here so the
       // command handler is registered before the second engine launches.
@@ -244,6 +244,13 @@ Future<void> main() async {
         child: const GroovyBoxApp(),
       ),
     ),
+  );
+
+  // Check existing downloads for missing lyrics in the background. Also
+  // initializes the keepAlive controller so reconnecting later triggers a
+  // check automatically.
+  unawaited(
+    container.read(downloadsControllerProvider.notifier).syncDownloadedLyrics(),
   );
 
   // After `runApp` so the first frame is not waiting on the network, and

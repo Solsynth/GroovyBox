@@ -24,9 +24,11 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/app.dart';
 import '../core/connectivity.dart';
 import '../core/identity.dart';
 import '../data/local/library_database.dart';
+import 'lyrics.dart';
 import 'models.dart';
 import 'providers.dart';
 import 'source.dart';
@@ -39,6 +41,16 @@ const kDownloadDirectory = 'downloads';
 /// Holds files being written, so a half-finished download is never mistaken
 /// for a playable one and a crash leaves no audio outside the sweep.
 const kDownloadStagingDirectory = 'staging';
+
+/// Preference key for a user-chosen download folder on platforms that allow it.
+const kDownloadDirectoryPrefKey = 'app_download_directory';
+
+/// Whether this platform lets the user choose where downloads are kept.
+///
+/// Android, Linux, and Windows expose user-selectable storage folders; iOS and
+/// macOS stay in the app's own support container.
+bool get supportsCustomDownloadDirectory =>
+    !kIsWeb && (Platform.isAndroid || Platform.isLinux || Platform.isWindows);
 
 /// Marks the cover written beside a download when it travels as a song's art
 /// handle.
@@ -218,6 +230,7 @@ class DownloadService {
     required this.database,
     required this.directory,
     required this.sources,
+    this.fetchLyrics,
     Dio? dio,
   }) : _dio = dio ?? Dio();
 
@@ -229,6 +242,11 @@ class DownloadService {
   /// The connected sources, read per download rather than captured: a library
   /// connected mid-session can download without the service being rebuilt.
   final Map<String, LibrarySource> Function() sources;
+
+  /// Fetches and stores lyrics for a downloaded track so offline playback has
+  /// words without asking the network. Null in tests that exercise audio and
+  /// cover files alone.
+  final Future<Lyrics> Function(LibrarySong song)? fetchLyrics;
 
   final Dio _dio;
 
@@ -383,6 +401,23 @@ class DownloadService {
         artPath: Value.absentIfNull(artPath),
       ),
     );
+    await downloadLyrics(song);
+  }
+
+  /// Fetches and stores lyrics for [song] so offline playback has words.
+  ///
+  /// Returns true when non-empty lyrics are stored for the track. Best effort:
+  /// a missing lyric or a failed lookup still leaves a playable download.
+  Future<bool> downloadLyrics(LibrarySong song) async {
+    final fetch = fetchLyrics;
+    if (fetch == null) return false;
+    try {
+      final lyrics = await fetch(song);
+      return !lyrics.isEmpty;
+    } catch (error) {
+      debugPrint('[Downloads] Could not fetch lyrics for ${song.id}: $error');
+      return false;
+    }
   }
 
   /// Removes one track's bytes and its row.
@@ -395,7 +430,7 @@ class DownloadService {
     await database.removeDownload(song.sourceId, song.id);
   }
 
-  /// Removes every download, and sweeps files no row claims.
+  /// Empties the device of downloads, and sweeps files no row claims.
   Future<void> removeAll() async {
     for (final row in await database.allDownloads()) {
       await _deleteIfPresent(fileOf(row));
@@ -404,6 +439,72 @@ class DownloadService {
     }
     await database.clearDownloads();
     await sweep();
+  }
+
+  /// Moves every downloaded audio file and cover art from [directory] into
+  /// [targetDirectory], verifying write access first so a restricted folder
+  /// never orphans existing downloads.
+  ///
+  /// Non-download files in either directory are left untouched. Cross-device
+  /// moves (e.g. internal storage to SD card) fall back to copy-then-delete.
+  Future<void> migrateDirectory(String targetDirectory) async {
+    final sourcePath = p.normalize(directory);
+    final targetPath = p.normalize(targetDirectory);
+    if (sourcePath == targetPath) return;
+
+    await verifyWritableDirectory(targetPath);
+
+    final rows = await database.allDownloads();
+    final movedArt = <String>{};
+    for (final row in rows) {
+      await _moveFileIfPresent(
+        File(p.join(sourcePath, row.path)),
+        File(p.join(targetPath, row.path)),
+      );
+      final art = row.artPath;
+      if (art != null && movedArt.add(art)) {
+        await _moveFileIfPresent(
+          File(p.join(sourcePath, art)),
+          File(p.join(targetPath, art)),
+        );
+      }
+    }
+  }
+
+  /// Confirms [targetPath] can be created and written to before adopting it as
+  /// the download directory.
+  static Future<void> verifyWritableDirectory(String targetPath) async {
+    try {
+      final dir = await Directory(targetPath).create(recursive: true);
+      final probe = File(
+        p.join(
+          dir.path,
+          '.groovybox-write-check-${DateTime.now().microsecondsSinceEpoch}',
+        ),
+      );
+      await probe.writeAsBytes(const [0], flush: true);
+      await probe.delete();
+    } catch (_) {
+      throw const LibraryException(
+        'This folder cannot be written to.',
+        messageKey: 'downloadsStorageNotWritable',
+      );
+    }
+  }
+
+  static Future<void> _moveFileIfPresent(File source, File target) async {
+    if (!await source.exists()) return;
+    if (p.normalize(source.path) == p.normalize(target.path)) return;
+    await target.parent.create(recursive: true);
+    try {
+      await source.rename(target.path);
+    } on FileSystemException {
+      // Renaming across mount points (e.g. internal storage to SD card) fails
+      // with EXDEV; copy the bytes first and remove the old file only once the
+      // new copy is intact.
+      await source.copy(target.path);
+      await _deleteIfPresent(source);
+    }
   }
 
   /// Deletes files left behind by an interrupted download or a removed row.
@@ -536,11 +637,21 @@ class DownloadService {
 @Riverpod(keepAlive: true)
 class DownloadsController extends Notifier<Map<String, DownloadTask>> {
   @override
-  Map<String, DownloadTask> build() => const {};
+  Map<String, DownloadTask> build() {
+    ref.listen<bool>(networkStatusProvider, (previous, online) {
+      if (online && previous == false) {
+        unawaited(syncDownloadedLyrics());
+      }
+    });
+    return const {};
+  }
 
   /// The last queued run, so a second page asking for downloads joins the
   /// queue instead of opening its own connections beside it.
   Future<void> _tail = Future<void>.value();
+
+  /// Prevents overlapping background lyric checks on launch/reconnect.
+  bool _syncingLyrics = false;
 
   static String keyOf(LibrarySong song) => _downloadKey(song);
 
@@ -625,6 +736,7 @@ class DownloadsController extends Notifier<Map<String, DownloadTask>> {
             DownloadProgress(DownloadPhase.running, fraction: fraction),
           ),
         );
+        ref.invalidate(songLyricsProvider(LyricsRequest.of(song)));
         _update(song, const DownloadProgress(DownloadPhase.done));
         done++;
       } catch (error) {
@@ -725,11 +837,122 @@ class DownloadsController extends Notifier<Map<String, DownloadTask>> {
     };
   }
 
+  /// Checks every currently downloaded track and fetches lyrics for any that
+  /// do not already have stored words.
+  ///
+  /// Safe to call on launch and on reconnect: concurrent calls collapse into a
+  /// no-op, offline launches exit immediately, and tracks that already have
+  /// stored lyrics cost no network requests.
+  Future<({int fetched, int alreadyStored, int missing})>
+  syncDownloadedLyrics() async {
+    if (_syncingLyrics) {
+      return (fetched: 0, alreadyStored: 0, missing: 0);
+    }
+    if (!ref.read(networkStatusProvider)) {
+      return (fetched: 0, alreadyStored: 0, missing: 0);
+    }
+    final service = await ref.read(downloadServiceProvider.future);
+    if (service == null) {
+      return (fetched: 0, alreadyStored: 0, missing: 0);
+    }
+    _syncingLyrics = true;
+    try {
+      final tracks = await service.all();
+      if (tracks.isEmpty) {
+        return (fetched: 0, alreadyStored: 0, missing: 0);
+      }
+      return await downloadLyricsFor([for (final track in tracks) track.song]);
+    } finally {
+      _syncingLyrics = false;
+    }
+  }
+
+  /// Moves existing downloads into [targetDirectory] (or back to the default
+  /// directory when [targetDirectory] is null) and persists the new location.
+  Future<void> changeDownloadDirectory(String? targetDirectory) async {
+    if (state.values.any((task) => task.active)) {
+      throw const LibraryException(
+        'Wait for active downloads to finish before changing the folder.',
+        messageKey: 'downloadsStorageBusy',
+      );
+    }
+    final defaultDir = ref.read(defaultDownloadDirectoryProvider);
+    final normalizedTarget = targetDirectory?.trim();
+    final isReset =
+        normalizedTarget == null ||
+        normalizedTarget.isEmpty ||
+        (defaultDir != null &&
+            p.normalize(normalizedTarget) == p.normalize(defaultDir));
+    final destination = isReset ? defaultDir : normalizedTarget;
+    if (destination == null) return;
+
+    final service = await ref.read(downloadServiceProvider.future);
+    if (service != null) {
+      await service.migrateDirectory(destination);
+    } else {
+      await DownloadService.verifyWritableDirectory(destination);
+    }
+    await ref
+        .read(customDownloadDirectoryProvider.notifier)
+        .set(isReset ? null : destination);
+    _refreshReads();
+  }
+
+  /// Fetches lyrics for every song in [songs] that does not already have
+  /// stored words, sequentially so lyrics services are not flooded.
+  Future<({int fetched, int alreadyStored, int missing})> downloadLyricsFor(
+    List<LibrarySong> songs, {
+    void Function(int completed, int total)? onProgress,
+  }) async {
+    final service = await ref.read(downloadServiceProvider.future);
+    if (service == null || songs.isEmpty) {
+      return (fetched: 0, alreadyStored: 0, missing: 0);
+    }
+    if (!ref.read(networkStatusProvider)) {
+      return (fetched: 0, alreadyStored: 0, missing: songs.length);
+    }
+
+    final catalog = ref.read(libraryCatalogProvider);
+    final store = ref.read(lyricsStoreProvider);
+    var fetched = 0;
+    var alreadyStored = 0;
+    var missing = 0;
+
+    for (var i = 0; i < songs.length; i++) {
+      final song = songs[i];
+      final request = LyricsRequest.of(song);
+      var hadLyrics = false;
+      if (catalog != null && store != null) {
+        final trackId = await catalog.requestTrackId(request);
+        final stored = await store.read(trackId);
+        hadLyrics = stored != null && !stored.lyrics.isEmpty;
+      }
+      if (hadLyrics) {
+        alreadyStored++;
+      } else {
+        final ok = await service.downloadLyrics(song);
+        if (ok) {
+          fetched++;
+          ref.invalidate(songLyricsProvider(request));
+        } else {
+          missing++;
+        }
+      }
+      onProgress?.call(i + 1, songs.length);
+    }
+
+    if (fetched > 0) {
+      ref.invalidate(storedLyricsProvider);
+    }
+    return (fetched: fetched, alreadyStored: alreadyStored, missing: missing);
+  }
+
   void _refreshReads() {
     ref.invalidate(downloadedTracksProvider);
     ref.invalidate(downloadedAlbumsProvider);
     ref.invalidate(downloadTotalsProvider);
     ref.invalidate(libraryStatsProvider);
+    ref.invalidate(storedLyricsProvider);
     // Whether one track is on the device is a family: dropping the whole
     // family is one read per open menu, and a stale "Download" on a track
     // that is already here is the one wrong answer this control can give.
@@ -778,12 +1001,61 @@ Future<DownloadService?> downloadService(Ref ref) async {
     database: database,
     directory: directory,
     sources: () => ref.read(librarySourceByIdProvider),
+    fetchLyrics: (song) async {
+      final resolver = await ref.read(lyricsResolverProvider.future);
+      return resolver.resolve(LyricsRequest.of(song));
+    },
   );
 }
 
-/// Where downloads live, injected by `main` beside the local music directory.
+/// Whether this build/platform offers a user-chosen download folder.
+final customDownloadDirectorySupportedProvider = Provider<bool>(
+  (ref) => supportsCustomDownloadDirectory,
+);
+
+/// The app's default download directory, injected by `main`.
+final defaultDownloadDirectoryProvider = Provider<String?>((ref) => null);
+
+/// The user-chosen download directory persisted in preferences, or null when
+/// using [defaultDownloadDirectoryProvider].
+class CustomDownloadDirectory extends Notifier<String?> {
+  @override
+  String? build() {
+    try {
+      final saved = ref
+          .watch(sharedPreferencesProvider)
+          .getString(kDownloadDirectoryPrefKey)
+          ?.trim();
+      return saved == null || saved.isEmpty ? null : saved;
+    } on StateError {
+      return null;
+    }
+  }
+
+  Future<void> set(String? path) async {
+    final normalized = path?.trim();
+    final next = normalized == null || normalized.isEmpty ? null : normalized;
+    state = next;
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (next == null) {
+      await prefs.remove(kDownloadDirectoryPrefKey);
+    } else {
+      await prefs.setString(kDownloadDirectoryPrefKey, next);
+    }
+  }
+}
+
+final customDownloadDirectoryProvider =
+    NotifierProvider<CustomDownloadDirectory, String?>(
+      CustomDownloadDirectory.new,
+    );
+
+/// Where downloads live: the user's chosen folder when set, otherwise the
+/// default folder injected by `main` beside the local music directory.
 @Riverpod(keepAlive: true)
-String? downloadDirectory(Ref ref) => null;
+String? downloadDirectory(Ref ref) =>
+    ref.watch(customDownloadDirectoryProvider) ??
+    ref.watch(defaultDownloadDirectoryProvider);
 
 /// Every downloaded track, newest first.
 @Riverpod(keepAlive: true)

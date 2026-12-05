@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
@@ -29,6 +30,9 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
   final _selection = TrackSelection();
+  bool _downloadingLyrics = false;
+  int _lyricsDone = 0;
+  int _lyricsTotal = 0;
 
   @override
   void initState() {
@@ -95,6 +99,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                           child: _DownloadsHeader(
                             tracks: rows,
                             selection: _selection,
+                            downloadingLyrics: _downloadingLyrics,
+                            lyricsDone: _lyricsDone,
+                            lyricsTotal: _lyricsTotal,
+                            onDownloadLyrics: () => _downloadLyrics(rows),
                           ),
                         ),
                         SliverList.builder(
@@ -193,6 +201,49 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     messenger?.showSnackBar(
       SnackBar(content: Text('downloadsSelectionRemoved'.plural(songs.length))),
     );
+  }
+
+  Future<void> _downloadLyrics(List<DownloadedTrack> tracks) async {
+    if (_downloadingLyrics || tracks.isEmpty) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!ref.read(networkStatusProvider)) {
+      messenger?.showSnackBar(SnackBar(content: Text('downloadsOffline'.tr())));
+      return;
+    }
+    setState(() {
+      _downloadingLyrics = true;
+      _lyricsDone = 0;
+      _lyricsTotal = tracks.length;
+    });
+    try {
+      final result = await ref
+          .read(downloadsControllerProvider.notifier)
+          .downloadLyricsFor(
+            [for (final track in tracks) track.song],
+            onProgress: (completed, total) {
+              if (!mounted) return;
+              setState(() {
+                _lyricsDone = completed;
+                _lyricsTotal = total;
+              });
+            },
+          );
+      if (!mounted) return;
+      final message = result.fetched > 0
+          ? 'downloadsLyricsFetched'.plural(result.fetched)
+          : result.alreadyStored == tracks.length
+          ? 'downloadsLyricsAlreadyStored'.tr()
+          : 'downloadsLyricsNoneFound'.tr();
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloadingLyrics = false;
+          _lyricsDone = 0;
+          _lyricsTotal = 0;
+        });
+      }
+    }
   }
 
   Future<void> _confirmRemove(LibrarySong song) async {
@@ -397,8 +448,19 @@ class _DownloadQueueRow extends ConsumerWidget {
 class _DownloadsHeader extends StatelessWidget {
   final List<DownloadedTrack> tracks;
   final TrackSelection selection;
+  final bool downloadingLyrics;
+  final int lyricsDone;
+  final int lyricsTotal;
+  final VoidCallback onDownloadLyrics;
 
-  const _DownloadsHeader({required this.tracks, required this.selection});
+  const _DownloadsHeader({
+    required this.tracks,
+    required this.selection,
+    required this.downloadingLyrics,
+    required this.lyricsDone,
+    required this.lyricsTotal,
+    required this.onDownloadLyrics,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -427,16 +489,31 @@ class _DownloadsHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!selection.active)
+              if (!selection.active) ...[
+                IconButton(
+                  tooltip: 'downloadsLyricsAction'.tr(),
+                  onPressed: downloadingLyrics ? null : onDownloadLyrics,
+                  icon: downloadingLyrics
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Symbols.lyrics_rounded),
+                ),
                 SelectionToggleButton(selection: selection),
+              ],
             ],
           ),
           const SizedBox(height: SolSpace.xs),
           Text(
-            [
-              'downloadsCount'.plural(tracks.length),
-              formatBytes(bytes),
-            ].join('  ·  '),
+            downloadingLyrics
+                ? 'downloadsLyricsProgress'.tr(
+                    args: ['$lyricsDone', '$lyricsTotal'],
+                  )
+                : [
+                    'downloadsCount'.plural(tracks.length),
+                    formatBytes(bytes),
+                  ].join('  ·  '),
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
