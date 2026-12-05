@@ -10,9 +10,9 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
-import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
@@ -55,6 +55,8 @@ class PulsarPlaylistDetailScreen extends ConsumerStatefulWidget {
 class _PulsarPlaylistDetailScreenState
     extends ConsumerState<PulsarPlaylistDetailScreen> {
   final _selection = TrackSelection();
+  final _searchController = TextEditingController();
+  String _query = '';
 
   @override
   void initState() {
@@ -64,10 +66,29 @@ class _PulsarPlaylistDetailScreenState
 
   @override
   void dispose() {
+    _searchController.dispose();
     _selection
       ..removeListener(_onSelectionChanged)
       ..dispose();
     super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() => _query = '');
+  }
+
+  bool _matchesRow(PlaylistItem item, LibrarySong? song, String rawQuery) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (song != null && matchesPlaylistQuery(song, q)) return true;
+    final track = item.catalogItem;
+    if (track != null) {
+      if (track.title.toLowerCase().contains(q)) return true;
+      final sub = track.subtitle?.toLowerCase();
+      if (sub != null && sub.contains(q)) return true;
+    }
+    return false;
   }
 
   void _onSelectionChanged() {
@@ -335,7 +356,12 @@ class _PulsarPlaylistDetailScreenState
                         for (var i = 0; i < playlist.items.length; i++)
                           (playlist.items[i], list[i]),
                       ];
+                      final filteredRows = [
+                        for (final pair in rows)
+                          if (_matchesRow(pair.$1, pair.$2, _query)) pair,
+                      ];
                       final playable = [for (final (_, song) in rows) ?song];
+                      final totalDuration = totalPlaylistDuration(playable);
                       // The collection's own cover, or its first named track's
                       // when the cloud record has none: a playlist filled by
                       // uploading tracks never had an artwork_url of its own.
@@ -348,52 +374,42 @@ class _PulsarPlaylistDetailScreenState
                               .firstOrNull;
                       return [
                         SliverToBoxAdapter(
-                          child: CollectionHero(
+                          child: PlaylistHero(
                             artworkUrl: cover,
-                            source: 'settingsSectionSolarNetwork'.tr(),
                             title: playlist.name.isEmpty
                                 ? 'pulsarPlaylistKind'.tr()
                                 : playlist.name,
-                            eyebrow: 'pulsarPlaylistKind'.tr(),
-                            meta: [
+                            subtitle: [
                               if (creator != null && creator.isNotEmpty)
                                 creator,
                               if (playlist.description != null &&
                                   playlist.description!.isNotEmpty)
                                 playlist.description!,
+                            ].join('  ·  '),
+                            meta: [
+                              'settingsSectionSolarNetwork'.tr(),
                               'playlistsTrackCount'.plural(
                                 playlist.items.length,
                               ),
+                              if (totalDuration > Duration.zero)
+                                formatListeningTime(totalDuration),
                             ].join('  ·  '),
                             fallbackIcon: Symbols.cloud_rounded,
-                            // The hero keeps the collection's own actions; a
-                            // batch belongs to the bar over the rows.
-                            actions: [
-                              FilledButton.icon(
-                                onPressed: playable.isEmpty
-                                    ? null
-                                    : () => ref
-                                          .read(playbackProvider.notifier)
-                                          .playQueue(playable),
-                                icon: const Icon(
-                                  Symbols.play_arrow_rounded,
-                                  size: 20,
-                                ),
-                                label: Text('commonPlay'.tr()),
-                              ),
-                              IconButton.filledTonal(
-                                tooltip: 'libraryShuffle'.tr(),
-                                onPressed: playable.isEmpty
-                                    ? null
-                                    : () {
-                                        final notifier = ref.read(
-                                          playbackProvider.notifier,
-                                        );
-                                        notifier.playQueue(playable);
-                                        notifier.setShuffle(true);
-                                      },
-                                icon: const Icon(Symbols.shuffle_rounded),
-                              ),
+                            onPlay: playable.isEmpty
+                                ? null
+                                : () => ref
+                                      .read(playbackProvider.notifier)
+                                      .playQueue(playable),
+                            onShuffle: playable.isEmpty
+                                ? null
+                                : () {
+                                    final notifier = ref.read(
+                                      playbackProvider.notifier,
+                                    );
+                                    notifier.playQueue(playable);
+                                    notifier.setShuffle(true);
+                                  },
+                            secondaryActions: [
                               IconButton(
                                 tooltip: 'ownedPlaylistRename'.tr(),
                                 onPressed: () => _rename(playlist.name),
@@ -417,74 +433,117 @@ class _PulsarPlaylistDetailScreenState
                             ],
                           ),
                         ),
-                        SliverList.builder(
-                          itemCount: rows.length,
-                          itemBuilder: (context, index) {
-                            final (item, song) = rows[index];
-                            final track = item.catalogItem;
-                            void onTap() {
-                              if (_selection.active) {
-                                _selection.toggle(item.id);
-                                return;
-                              }
-                              if (song == null) return;
-                              ref
-                                  .read(playbackProvider.notifier)
-                                  .playQueue(
-                                    playable,
-                                    startIndex: playable.indexOf(song),
-                                  );
-                            }
-
-                            final artwork = SelectionCover(
-                              selection: _selection,
-                              rowKey: item.id,
-                              child: LibraryArtwork(
-                                sourceId: song?.sourceId,
-                                artId: song?.artId,
-                                size: 48,
-                                radius: SolRadius.xs,
-                                fallbackIcon: Symbols.cloud_rounded,
+                        SliverToBoxAdapter(
+                          child: PlaylistSearchBar(
+                            controller: _searchController,
+                            query: _query,
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                            totalCount: rows.length,
+                            matchedCount: filteredRows.length,
+                          ),
+                        ),
+                        if (filteredRows.isEmpty)
+                          SliverToBoxAdapter(
+                            child: EmptyState(
+                              compact: true,
+                              icon: Symbols.search_off_rounded,
+                              title: 'playlistSearchNoMatchesTitle'.tr(),
+                              message: 'playlistSearchNoMatchesMessage'.tr(),
+                              action: TextButton(
+                                onPressed: _clearSearch,
+                                child: Text('commonClear'.tr()),
                               ),
-                            );
-                            if (song == null || track == null) {
-                              return SongTrackRow(
-                                song: LibrarySong(
-                                  sourceId: '',
-                                  id: item.id,
-                                  title: track?.title ?? '',
-                                  artist: track?.subtitle,
-                                  duration: Duration(
-                                    seconds: track?.durationSeconds ?? 0,
-                                  ),
+                            ),
+                          )
+                        else ...[
+                          const SliverToBoxAdapter(
+                            child: PlaylistTrackTableHeader(),
+                          ),
+                          SliverList.builder(
+                            itemCount: filteredRows.length,
+                            itemBuilder: (context, index) {
+                              final (item, song) = filteredRows[index];
+                              final track = item.catalogItem;
+                              void onTap() {
+                                if (_selection.active) {
+                                  _selection.toggle(item.id);
+                                  return;
+                                }
+                                if (song == null) return;
+                                ref
+                                    .read(playbackProvider.notifier)
+                                    .playQueue(
+                                      playable,
+                                      startIndex: playable.indexOf(song),
+                                    );
+                              }
+
+                              final artwork = SelectionCover(
+                                selection: _selection,
+                                rowKey: item.id,
+                                child: LibraryArtwork(
+                                  sourceId: song?.sourceId,
+                                  artId: song?.artId,
+                                  size: 46,
+                                  radius: SolRadius.xs,
+                                  fallbackIcon: Symbols.cloud_rounded,
                                 ),
-                                artwork: artwork,
-                                subtitle: 'pulsarPlaylistUnmatched'.tr(),
-                                trailing: track?.durationSeconds == null
-                                    ? null
-                                    : formatDuration(
-                                        Duration(
-                                          seconds: track!.durationSeconds!,
+                              );
+                              final row = song == null || track == null
+                                  ? SongTrackRow(
+                                      song: LibrarySong(
+                                        sourceId: '',
+                                        id: item.id,
+                                        title: track?.title ?? '',
+                                        artist: track?.subtitle,
+                                        duration: Duration(
+                                          seconds: track?.durationSeconds ?? 0,
                                         ),
                                       ),
-                                onTap: onTap,
-                                showMenu: false,
+                                      artwork: artwork,
+                                      subtitle: 'pulsarPlaylistUnmatched'.tr(),
+                                      trailing: track?.durationSeconds == null
+                                          ? null
+                                          : formatDuration(
+                                              Duration(
+                                                seconds:
+                                                    track!.durationSeconds!,
+                                              ),
+                                            ),
+                                      onTap: onTap,
+                                      showMenu: false,
+                                    )
+                                  : SongTrackRow(
+                                      song: song,
+                                      subtitle: playlistTrackSubtitle(
+                                        ref,
+                                        song,
+                                      ),
+                                      trailing: formatDuration(song.duration),
+                                      artwork: artwork,
+                                      queue: playable,
+                                      queueIndex: playable.indexOf(song),
+                                      showMenu: !_selection.active,
+                                      removeLabel: 'playlistRemoveTrack'.tr(),
+                                      onRemove: () =>
+                                          _removeItem(playlist, item, song),
+                                      onTap: onTap,
+                                    );
+                              return PlaylistAnimatedRow(
+                                index: index,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    row,
+                                    if (index < filteredRows.length - 1)
+                                      const PlaylistTrackDivider(),
+                                  ],
+                                ),
                               );
-                            }
-                            return SongTrackRow(
-                              song: song,
-                              subtitle: songRowSubtitle(ref, song),
-                              trailing: formatDuration(song.duration),
-                              artwork: artwork,
-                              queue: playable,
-                              queueIndex: playable.indexOf(song),
-                              showMenu: !_selection.active,
-                              removeLabel: 'playlistRemoveTrack'.tr(),
-                              onRemove: () => _removeItem(playlist, item, song),
-                              onTap: onTap,
-                            );
-                          },
-                        ),
+                            },
+                          ),
+                        ],
                       ];
                     },
                     loading: () => const [

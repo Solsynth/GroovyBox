@@ -151,7 +151,8 @@ List<String> dashboardSectionOrder(
   return ordered;
 }
 
-/// Horizontal shelf of playable songs, each a cover card.
+/// Horizontal shelf of playable songs, each an Apple Music-style square cover
+/// card with hover lift, subtle border and play indicator.
 class SongShelf extends StatelessWidget {
   final List<LibrarySong> songs;
 
@@ -160,7 +161,7 @@ class SongShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 190,
+      height: 236,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
@@ -169,6 +170,178 @@ class SongShelf extends StatelessWidget {
         itemBuilder: (context, index) {
           return SongCard(song: songs[index], queue: songs, queueIndex: index);
         },
+      ),
+    );
+  }
+}
+
+/// Apple Music Home "Top Picks" shelf: tall portrait poster cards with
+/// full-bleed artwork, bottom gradient scrim, eyebrow label, bold title and
+/// subtitle overlaid inside the card.
+class FeaturedSongShelf extends StatelessWidget {
+  final List<LibrarySong> songs;
+  final String? eyebrow;
+
+  const FeaturedSongShelf({super.key, required this.songs, this.eyebrow});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 292,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: songs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+        itemBuilder: (context, index) {
+          return FeaturedPosterCard(
+            song: songs[index],
+            queue: songs,
+            queueIndex: index,
+            eyebrow: eyebrow,
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Apple Music Browse "New Releases / Top Songs" shelf: horizontally scrolled
+/// columns of up to three compact song rows, each with square artwork, title,
+/// artist and an inline `...` menu button.
+class CompactSongGridShelf extends StatelessWidget {
+  final List<LibrarySong> songs;
+
+  const CompactSongGridShelf({super.key, required this.songs});
+
+  static const int _rowsPerColumn = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final columnCount = (songs.length + _rowsPerColumn - 1) ~/ _rowsPerColumn;
+    final rowCount = songs.length < _rowsPerColumn
+        ? songs.length
+        : _rowsPerColumn;
+    // Each row is 60px tall plus 4px gap between rows.
+    final height = rowCount * 60.0 + (rowCount - 1) * 4.0 + SolSpace.xs;
+    return SizedBox(
+      height: height,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: columnCount,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.lg),
+        itemBuilder: (context, colIndex) {
+          final start = colIndex * _rowsPerColumn;
+          final end = (start + _rowsPerColumn).clamp(0, songs.length);
+          return SizedBox(
+            width: 304,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = start; i < end; i++) ...[
+                  if (i > start) const SizedBox(height: 4),
+                  _CompactSongTile(
+                    song: songs[i],
+                    queue: songs,
+                    queueIndex: i,
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CompactSongTile extends ConsumerWidget {
+  final LibrarySong song;
+  final List<LibrarySong> queue;
+  final int queueIndex;
+
+  const _CompactSongTile({
+    required this.song,
+    required this.queue,
+    required this.queueIndex,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final config = SongMenuConfig(queue: queue, queueIndex: queueIndex);
+    final subtitle = _songSubtitle(ref, song);
+    return SongContextMenu(
+      song: song,
+      config: config,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => ref
+              .read(playbackProvider.notifier)
+              .playQueue(queue, startIndex: queueIndex),
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          child: SizedBox(
+            height: 60,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SolSpace.xs,
+                vertical: 6,
+              ),
+              child: Row(
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(SolRadius.xs),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.28,
+                        ),
+                        width: 0.5,
+                      ),
+                    ),
+                    child: LibraryArtwork(
+                      sourceId: song.sourceId,
+                      artId: song.artId,
+                      size: 48,
+                      radius: SolRadius.xs,
+                    ),
+                  ),
+                  const SizedBox(width: SolSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (subtitle != null)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.25,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  SongMoreMenuButton(song: song, config: config),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -188,10 +361,9 @@ class AlbumShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      // Tall enough for the square cover, the two lines under it and the
-      // card's own padding: a shelf that clips its artist line is a shelf that
-      // cannot be read.
-      height: 224,
+      // Tall enough for the square cover, up to two title lines, artist line
+      // and the card's own padding.
+      height: 236,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
@@ -200,12 +372,201 @@ class AlbumShelf extends StatelessWidget {
         itemBuilder: (context, index) {
           final album = albums[index];
           return SizedBox(
-            width: 176,
+            width: 172,
             child: AlbumCard(album: album, onTap: () => onOpen(album)),
           );
         },
       ),
     );
+  }
+}
+
+/// Horizontal shelf of curated playlists or charts (e.g. NetEase personalised
+/// playlists and top charts), styled like Apple Music's square cover shelves.
+class PlaylistShelf extends StatelessWidget {
+  final List<LibraryPlaylist> playlists;
+  final void Function(LibraryPlaylist playlist) onOpen;
+
+  const PlaylistShelf({
+    super.key,
+    required this.playlists,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 236,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: playlists.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+        itemBuilder: (context, index) {
+          final playlist = playlists[index];
+          return _PlaylistCoverCard(
+            playlist: playlist,
+            onTap: () => onOpen(playlist),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PlaylistCoverCard extends StatefulWidget {
+  final LibraryPlaylist playlist;
+  final VoidCallback onTap;
+
+  const _PlaylistCoverCard({required this.playlist, required this.onTap});
+
+  @override
+  State<_PlaylistCoverCard> createState() => _PlaylistCoverCardState();
+}
+
+class _PlaylistCoverCardState extends State<_PlaylistCoverCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final playlist = widget.playlist;
+    final subtitle = _subtitle(playlist);
+    return SizedBox(
+      width: 168,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          hoverColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.all(SolSpace.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedScale(
+                  scale: _hovered ? 1.018 : 1,
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(SolRadius.sm),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.28,
+                        ),
+                        width: 0.5,
+                      ),
+                      boxShadow: _hovered
+                          ? [
+                              BoxShadow(
+                                color: theme.colorScheme.shadow.withValues(
+                                  alpha: 0.22,
+                                ),
+                                blurRadius: 18,
+                                offset: const Offset(0, 8),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(SolRadius.sm),
+                      child: SizedBox.square(
+                        dimension: 160,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            LibraryArtwork(
+                              sourceId: playlist.sourceId,
+                              artId: playlist.artId,
+                              size: 160,
+                              radius: 0,
+                              fallbackIcon: Symbols.queue_music_rounded,
+                            ),
+                            AnimatedOpacity(
+                              opacity: _hovered ? 1 : 0,
+                              duration: const Duration(milliseconds: 150),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      Colors.black.withValues(alpha: 0.26),
+                                    ],
+                                  ),
+                                ),
+                                child: Align(
+                                  alignment: Alignment.bottomLeft,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(SolSpace.sm),
+                                    child: Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.58,
+                                        ),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Symbols.play_arrow_rounded,
+                                        size: 18,
+                                        fill: 1,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                Text(
+                  playlist.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    height: 1.25,
+                  ),
+                ),
+                if (subtitle != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String? _subtitle(LibraryPlaylist playlist) {
+    if (playlist.owner != null && playlist.owner!.isNotEmpty) {
+      return playlist.owner;
+    }
+    if (playlist.songCount != null && playlist.songCount! > 0) {
+      return 'playlistsTrackCount'.plural(playlist.songCount!);
+    }
+    return null;
   }
 }
 
@@ -238,9 +599,9 @@ class SmartShuffleShelf extends ConsumerWidget {
                     ),
                   ),
                 )
-              : SongShelf(songs: plan.queue),
+              : FeaturedSongShelf(songs: plan.queue),
           loading: () => const SizedBox(
-            height: 190,
+            height: 292,
             child: Center(child: CircularProgressIndicator()),
           ),
           // A retry re-reads what the mix is drawn from; the plan follows.
@@ -252,7 +613,197 @@ class SmartShuffleShelf extends ConsumerWidget {
   }
 }
 
-class SongCard extends ConsumerWidget {
+/// Tall Apple Music Home poster card: full-bleed artwork with bottom gradient
+/// scrim, overline eyebrow, bold title and subtitle.
+class FeaturedPosterCard extends ConsumerStatefulWidget {
+  final LibrarySong song;
+  final List<LibrarySong>? queue;
+  final int? queueIndex;
+  final String? eyebrow;
+
+  const FeaturedPosterCard({
+    super.key,
+    required this.song,
+    this.queue,
+    this.queueIndex,
+    this.eyebrow,
+  });
+
+  @override
+  ConsumerState<FeaturedPosterCard> createState() => _FeaturedPosterCardState();
+}
+
+class _FeaturedPosterCardState extends ConsumerState<FeaturedPosterCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final song = widget.song;
+    final config = SongMenuConfig(
+      queue: widget.queue,
+      queueIndex: widget.queueIndex,
+    );
+    final subtitle = _songSubtitle(ref, song);
+    final eyebrow = widget.eyebrow ?? _featuredEyebrow(ref, song);
+
+    return SizedBox(
+      width: 212,
+      child: SongContextMenu(
+        song: song,
+        config: config,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: SolSpace.xs),
+            child: AnimatedScale(
+              scale: _hovered ? 1.018 : 1,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(SolRadius.md),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withValues(
+                      alpha: 0.25,
+                    ),
+                    width: 0.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: theme.colorScheme.shadow.withValues(
+                        alpha: _hovered ? 0.26 : 0.12,
+                      ),
+                      blurRadius: _hovered ? 22 : 10,
+                      offset: Offset(0, _hovered ? 10 : 4),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(SolRadius.md),
+                  child: Material(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    child: InkWell(
+                      onTap: () => _playSong(
+                        ref,
+                        song,
+                        widget.queue,
+                        widget.queueIndex,
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          LibraryArtwork(
+                            sourceId: song.sourceId,
+                            artId: song.artId,
+                            pixelSize: 640,
+                            radius: 0,
+                          ),
+                          // Bottom gradient scrim for legible Apple Music overlay.
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.35, 0.72, 1.0],
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black.withValues(alpha: 0.56),
+                                  Colors.black.withValues(alpha: 0.88),
+                                ],
+                              ),
+                            ),
+                          ),
+                          // Subtle hover play badge in top-right corner.
+                          Positioned(
+                            top: SolSpace.md,
+                            right: SolSpace.md,
+                            child: AnimatedOpacity(
+                              opacity: _hovered ? 1 : 0,
+                              duration: const Duration(milliseconds: 150),
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.54),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Symbols.play_arrow_rounded,
+                                  size: 20,
+                                  fill: 1,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                          // Overlaid bottom metadata.
+                          Positioned(
+                            left: SolSpace.lg,
+                            right: SolSpace.lg,
+                            bottom: SolSpace.lg,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (eyebrow != null && eyebrow.isNotEmpty) ...[
+                                  Text(
+                                    eyebrow,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.78,
+                                      ),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                ],
+                                Text(
+                                  song.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                if (subtitle != null &&
+                                    subtitle != eyebrow) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.82,
+                                      ),
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SongCard extends ConsumerStatefulWidget {
   final LibrarySong song;
 
   /// The shelf the card belongs to, so the menu's "Play now" starts the run
@@ -263,80 +814,191 @@ class SongCard extends ConsumerWidget {
   const SongCard({super.key, required this.song, this.queue, this.queueIndex});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SongCard> createState() => _SongCardState();
+}
+
+class _SongCardState extends ConsumerState<SongCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final config = SongMenuConfig(queue: queue, queueIndex: queueIndex);
+    final song = widget.song;
+    final config = SongMenuConfig(
+      queue: widget.queue,
+      queueIndex: widget.queueIndex,
+    );
+    final subtitle = _songSubtitle(ref, song);
     return SizedBox(
-      width: 140,
+      width: 168,
       child: SongContextMenu(
         song: song,
         config: config,
-        child: InkWell(
-          onTap: () => _play(ref),
-          borderRadius: SolRadius.cardRadius,
-          child: Padding(
-            padding: const EdgeInsets.all(SolSpace.xs),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LibraryArtwork(
-                  sourceId: song.sourceId,
-                  artId: song.artId,
-                  size: 132,
-                  radius: SolRadius.md,
-                ),
-                const SizedBox(height: SolSpace.sm),
-                Text(
-                  song.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (_subtitle(ref) case final subtitle?)
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: InkWell(
+            onTap: () => _playSong(ref, song, widget.queue, widget.queueIndex),
+            borderRadius: BorderRadius.circular(SolRadius.sm),
+            hoverColor: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.all(SolSpace.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AnimatedScale(
+                    scale: _hovered ? 1.018 : 1,
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(SolRadius.sm),
+                        border: Border.all(
+                          color: theme.colorScheme.outlineVariant.withValues(
+                            alpha: 0.28,
+                          ),
+                          width: 0.5,
+                        ),
+                        boxShadow: _hovered
+                            ? [
+                                BoxShadow(
+                                  color: theme.colorScheme.shadow.withValues(
+                                    alpha: 0.22,
+                                  ),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 8),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(SolRadius.sm),
+                        child: SizedBox.square(
+                          dimension: 160,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              LibraryArtwork(
+                                sourceId: song.sourceId,
+                                artId: song.artId,
+                                size: 160,
+                                radius: 0,
+                              ),
+                              AnimatedOpacity(
+                                opacity: _hovered ? 1 : 0,
+                                duration: const Duration(milliseconds: 150),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.transparent,
+                                        Colors.black.withValues(alpha: 0.26),
+                                      ],
+                                    ),
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(
+                                        SolSpace.sm,
+                                      ),
+                                      child: Container(
+                                        width: 30,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.58,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Symbols.play_arrow_rounded,
+                                          size: 18,
+                                          fill: 1,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-              ],
+                  const SizedBox(height: SolSpace.sm),
+                  Text(
+                    song.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
 
-  /// Starts the shelf at this card, or plays the track alone when it has no
-  /// shelf behind it.
-  void _play(WidgetRef ref) {
-    final list = queue;
-    final index = queueIndex;
-    if (list != null && index != null && index >= 0 && index < list.length) {
-      ref.read(playbackProvider.notifier).playQueue(list, startIndex: index);
-      return;
-    }
-    ref.read(playbackProvider.notifier).playQueue([song]);
+void _playSong(
+  WidgetRef ref,
+  LibrarySong song,
+  List<LibrarySong>? queue,
+  int? queueIndex,
+) {
+  if (queue != null &&
+      queueIndex != null &&
+      queueIndex >= 0 &&
+      queueIndex < queue.length) {
+    ref.read(playbackProvider.notifier).playQueue(queue, startIndex: queueIndex);
+    return;
   }
+  ref.read(playbackProvider.notifier).playQueue([song]);
+}
 
-  /// The card's second line: the artist, else the album.
-  ///
-  /// A station has neither — it is a run of tracks the player generates, not a
-  /// recording — so it is named after the library that provides it ("Apple
-  /// Music"), which is true and is what the card would otherwise lose.
-  /// Anything else without an artist shows only its title.
-  String? _subtitle(WidgetRef ref) {
-    final artist = song.artist;
-    if (artist != null && artist.isNotEmpty) return artist;
-    final album = song.album;
-    if (album != null && album.isNotEmpty) return album;
-    if (!song.isRadio) return null;
+String? _featuredEyebrow(WidgetRef ref, LibrarySong song) {
+  if (song.isRadio) {
     return ref.watch(librarySourceByIdProvider)[song.sourceId]?.displayName;
   }
+  if (song.album != null && song.album!.isNotEmpty) return song.album;
+  return ref.watch(librarySourceByIdProvider)[song.sourceId]?.displayName;
+}
+
+/// The card's second line: the artist, else the album.
+///
+/// A station has neither — it is a run of tracks the player generates, not a
+/// recording — so it is named after the library that provides it ("Apple
+/// Music"), which is true and is what the card would otherwise lose.
+/// Anything else without an artist shows only its title.
+String? _songSubtitle(WidgetRef ref, LibrarySong song) {
+  final artist = song.artist;
+  if (artist != null && artist.isNotEmpty) return artist;
+  final album = song.album;
+  if (album != null && album.isNotEmpty) return album;
+  if (!song.isRadio) return null;
+  return ref.watch(librarySourceByIdProvider)[song.sourceId]?.displayName;
 }
 
 class DashboardLoadingSliver extends StatelessWidget {

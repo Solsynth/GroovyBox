@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/router.gr.dart';
@@ -10,12 +12,16 @@ import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
-import 'package:groovy_box/widgets/section.dart';
-import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
-import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
+import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
+import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/sheet_scaffold.dart';
+import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -80,7 +86,8 @@ class ArtistDetailScreen extends ConsumerWidget {
   }
 }
 
-/// The artist page's body: hero, top tracks, albums.
+/// The artist page's body: Apple Music-inspired ambient hero, latest release &
+/// multi-column top songs, albums carousel, and artist metadata.
 class _Body extends ConsumerStatefulWidget {
   final String sourceId;
   final String artistId;
@@ -105,6 +112,16 @@ class _BodyState extends ConsumerState<_Body> {
   /// network for a list it already has.
   List<LibrarySong>? _topTracks;
 
+  /// Vertical scroll offset driving the ambient backdrop parallax without
+  /// rebuilding the page's sliver tree.
+  final _scrollOffset = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _scrollOffset.dispose();
+    super.dispose();
+  }
+
   /// The name the fleet is asked about. A library may spell an artist one
   /// way and MusicBrainz canonically another; the fleet resolves the name and
   /// caches the answer, so the page asks with what the library gave it.
@@ -113,19 +130,55 @@ class _BodyState extends ConsumerState<_Body> {
   static String? _artistOf(List<LibraryAlbum> albums) =>
       albums.map((album) => album.artist).whereType<String>().firstOrNull;
 
+  /// Picks the artist's most recent release by year, falling back to the first
+  /// listed album when no release years are available.
+  static LibraryAlbum? _latestAlbum(List<LibraryAlbum> albums) {
+    if (albums.isEmpty) return null;
+    LibraryAlbum? latest;
+    for (final album in albums) {
+      if (latest == null) {
+        latest = album;
+      } else if (album.year != null &&
+          (latest.year == null || album.year! > latest.year!)) {
+        latest = album;
+      }
+    }
+    return latest;
+  }
+
+  void _openAboutSheet(
+    BuildContext context,
+    String title,
+    PulsarEntityMetadata profile,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SheetScaffold(
+        titleText: title,
+        heightFactor: 0.72,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: SolSpace.xxl),
+          children: [
+            EntityFacts(metadata: profile),
+            EntityProse(metadata: profile),
+            EntityLinks(metadata: profile),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final albums = widget.albums;
-    final fallback = widget.name ?? 'artistsDetailTitleFallback'.tr();
     final artist = _name;
+    final wide = MediaQuery.sizeOf(context).width >= 768;
+
     // The artist's own picture, as the library that listed them draws it on
     // its card. Read from the list the page was opened from rather than
     // asked for again: it is already in memory, and a source that carries a
     // portrait here is the one case the fleet cannot answer for.
-    //
-    // A portrait the listing had none of was borrowed from the artist's own
-    // recordings, and the handle belongs to whichever library minted it — so
-    // the cover names its own source, and the page tells the hero.
     final listed = ref
         .watch(libraryArtistsProvider)
         .value
@@ -142,10 +195,6 @@ class _BodyState extends ConsumerState<_Body> {
         source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(widget.artistId)
         ? widget.artistId
         : null;
-    // The resolved record for this act (Apple Music first, merged with
-    // Pulsar/MusicBrainz). Watched by name, so a page opened for a different
-    // artist asks again; a failure answers null and the page keeps everything
-    // its own libraries already gave it.
     final profileState = artist == null
         ? const AsyncValue<PulsarEntityMetadata?>.data(null)
         : ref.watch(
@@ -156,212 +205,363 @@ class _BodyState extends ConsumerState<_Body> {
             ),
           );
     final profile = profileState.value;
+    final portraitUrl = profile?.artworkUrl ?? profile?.imageUrl;
     final topTracks = _topTracks ?? const <LibrarySong>[];
     if (_topTracks == null && albums.isNotEmpty) {
       ref
           .read(
-            // The same fallback the album page uses: a cloud account's first
-            // album often answers with no tracks, and the top tracks are the
-            // one part of this page that would then be missing.
             albumTracksProvider((
               album: (sourceId: albums.first.sourceId, id: albums.first.id),
               title: albums.first.name,
             )).future,
           )
           .then((songs) {
-            if (mounted) setState(() => _topTracks = songs.take(5).toList());
+            if (mounted) setState(() => _topTracks = songs.take(9).toList());
           });
     }
     warmAlbumCovers(ref, albums);
 
+    final latest = _latestAlbum(albums);
+    final displayTitle =
+        artist ?? widget.name ?? 'artistsDetailTitleFallback'.tr();
+    final heroSubtitle = [
+      if (profile?.subtitle != null && profile!.subtitle!.isNotEmpty)
+        profile.subtitle!,
+      if (profile?.lifespan != null) profile!.lifespan!,
+    ].join('  ·  ');
+
     return Scaffold(
-      body: ContentFrame(
-        child: RefreshIndicator(
-          onRefresh: () async =>
-              ref.read(libraryArtistsProvider.notifier).refresh(),
-          child: PageScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: BackButtonRow(onBack: () => context.router.maybePop()),
+      body: Stack(
+        children: [
+          // Ambient blurred artwork wash behind the artist hero, with subtle
+          // scroll-linked parallax and fade into the page surface.
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: wide ? 480 : 400,
+            child: ValueListenableBuilder<double>(
+              valueListenable: _scrollOffset,
+              builder: (context, offset, child) {
+                final clamped = offset.clamp(0.0, 360.0);
+                final opacity = (1.0 - (clamped / 360.0) * 0.65).clamp(
+                  0.0,
+                  1.0,
+                );
+                return Transform.translate(
+                  offset: Offset(0, -clamped * 0.25),
+                  child: Opacity(opacity: opacity, child: child),
+                );
+              },
+              child: _ArtistAmbientBackdrop(
+                sourceId: artSourceId,
+                artId: artId,
+                artworkUrl: portraitUrl,
               ),
-              SliverToBoxAdapter(
-                child: CollectionHero(
-                  sourceId: artSourceId,
-                  // The act's own portrait, never the first album's cover:
-                  // a sleeve is a record's face, and the artist page used to
-                  // open showing one of theirs as if it were a likeness. The
-                  // library's artist art is the fallback below, and the
-                  // fleet's portrait replaces it when there is one.
-                  artId: artId,
-                  artworkUrl: profile?.artworkUrl ?? profile?.imageUrl,
-                  title:
-                      artist ??
-                      widget.name ??
-                      'artistsDetailTitleFallback'.tr(),
-                  eyebrow: 'artistsEyebrow'.tr(),
-                  fallbackIcon: Symbols.artist,
-                  // What the act is, from the fleet: "group · United
-                  // Kingdom" reads as a description, and the library's own
-                  // name for the artist is already above it.
-                  meta: [
-                    if (profile?.subtitle != null &&
-                        profile!.subtitle!.isNotEmpty)
-                      profile.subtitle!
-                    else
-                      artist ?? fallback,
-                    if (profile?.lifespan != null) profile!.lifespan!,
-                  ].join('  ·  '),
-                  actions: [
-                    if (topTracks.isNotEmpty)
-                      FilledButton.icon(
-                        onPressed: () => ref
-                            .read(playbackProvider.notifier)
-                            .playQueue(topTracks),
-                        icon: const Icon(Symbols.play_arrow_rounded, size: 20),
-                        label: Text('artistsPlayTop'.tr()),
+            ),
+          ),
+          ContentFrame(
+            child: RefreshIndicator(
+              onRefresh: () async =>
+                  ref.read(libraryArtistsProvider.notifier).refresh(),
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.depth == 0 &&
+                      notification.metrics.axis == Axis.vertical) {
+                    _scrollOffset.value = notification.metrics.pixels;
+                  }
+                  return false;
+                },
+                child: PageScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: _ArtistTopBar(
+                        onBack: () => context.router.maybePop(),
                       ),
-                    if (topTracks.length > 1)
-                      IconButton.filledTonal(
-                        tooltip: 'libraryShuffle'.tr(),
-                        onPressed: () {
-                          final notifier = ref.read(playbackProvider.notifier);
-                          notifier.playQueue(topTracks);
-                          notifier.setShuffle(true);
-                        },
-                        icon: const Icon(Symbols.shuffle_rounded),
+                    ),
+                    SliverToBoxAdapter(
+                      child: _ArtistHero(
+                        sourceId: artSourceId,
+                        artId: artId,
+                        artworkUrl: portraitUrl,
+                        title: displayTitle,
+                        subtitle: heroSubtitle.isEmpty ? null : heroSubtitle,
+                        onPlay: topTracks.isEmpty
+                            ? null
+                            : () => ref
+                                  .read(playbackProvider.notifier)
+                                  .playQueue(topTracks),
+                        onShuffle: topTracks.length > 1
+                            ? () {
+                                final notifier = ref.read(
+                                  playbackProvider.notifier,
+                                );
+                                notifier.playQueue(topTracks);
+                                notifier.setShuffle(true);
+                              }
+                            : null,
+                        onInfo: profile?.prose != null
+                            ? () =>
+                                  _openAboutSheet(context, displayTitle, profile!)
+                            : null,
                       ),
+                    ),
+                    if (albums.isEmpty && topTracks.isEmpty)
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          compact: true,
+                          icon: Symbols.artist,
+                          title: 'artistsDetailEmptyTitle'.tr(),
+                          message: 'artistsDetailEmptyMessage'.tr(),
+                        ),
+                      )
+                    else ...[
+                      // Wide Apple Music bento row: Latest Release on the left,
+                      // multi-column Top Songs carousel on the right.
+                      if (wide && latest != null && topTracks.isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: FadeSlideEntrance(
+                            duration: const Duration(milliseconds: 440),
+                            delayFraction: 0.26,
+                            offsetY: 16,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                SolSpace.xxl,
+                                SolSpace.lg,
+                                SolSpace.xxl,
+                                SolSpace.sm,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 320,
+                                    child: _LatestReleaseSection(
+                                      album: latest,
+                                      onOpen: () => _openAlbum(context, latest),
+                                    ),
+                                  ),
+                                  const SizedBox(width: SolSpace.xxl),
+                                  Expanded(
+                                    child: _TopSongsSection(
+                                      songs: topTracks,
+                                      horizontalPadding: 0,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      else ...[
+                        if (latest != null)
+                          SliverToBoxAdapter(
+                            child: FadeSlideEntrance(
+                              duration: const Duration(milliseconds: 420),
+                              delayFraction: 0.24,
+                              offsetY: 14,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  SolSpace.xxl,
+                                  SolSpace.lg,
+                                  SolSpace.xxl,
+                                  0,
+                                ),
+                                child: _LatestReleaseSection(
+                                  album: latest,
+                                  onOpen: () => _openAlbum(context, latest),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (topTracks.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: FadeSlideEntrance(
+                              duration: const Duration(milliseconds: 460),
+                              delayFraction: 0.30,
+                              offsetY: 14,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  top: SolSpace.lg,
+                                ),
+                                child: _TopSongsSection(
+                                  songs: topTracks,
+                                  horizontalPadding: SolSpace.xxl,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (albums.isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: SectionHeader(
+                            title: 'artistsAlbums'.plural(albums.length),
+                          ),
+                        ),
+                      if (albums.isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: FadeSlideEntrance(
+                            duration: const Duration(milliseconds: 480),
+                            delayFraction: 0.34,
+                            offsetY: 16,
+                            child: SizedBox(
+                              height: 244,
+                              child: HoverHorizontalScrollList(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: SolSpace.xxl,
+                                ),
+                                separatorWidth: SolSpace.md,
+                                itemCount: albums.length,
+                                itemBuilder: (context, index) => SizedBox(
+                                  width: 172,
+                                  child: AlbumCard(
+                                    album: albums[index],
+                                    onTap: () =>
+                                        _openAlbum(context, albums[index]),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                    if (profile != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: SolSpace.lg),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              EntityFacts(metadata: profile),
+                              EntityProse(metadata: profile),
+                              EntityLinks(metadata: profile),
+                            ],
+                          ),
+                        ),
+                      )
+                    else if (profileState.isLoading && albums.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            SolSpace.xxl,
+                            SolSpace.md,
+                            SolSpace.xxl,
+                            SolSpace.sm,
+                          ),
+                          child: Text(
+                            'artistsBioLoading'.tr(),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                      ),
+                    if (profile != null && profile.albums.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: _Discography(
+                          albums: profile.albums,
+                          known: albums.map((album) => album.name).toSet(),
+                          total: profile.releaseGroupCount,
+                          artist: artist,
+                        ),
+                      ),
+                    if (artist != null)
+                      SliverToBoxAdapter(child: _FleetSection(name: artist)),
                   ],
                 ),
               ),
-              if (profile != null)
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      EntityFacts(metadata: profile),
-                      EntityProse(metadata: profile),
-                      // Under the prose, where the reader who wants more has
-                      // just finished reading: a link row after the page's
-                      // record lengths hangs off the last tile instead of
-                      // belonging to anything.
-                      EntityLinks(metadata: profile),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openAlbum(BuildContext context, LibraryAlbum album) {
+    context.router.push(
+      AlbumDetailRoute(
+        sourceId: album.sourceId,
+        albumId: album.id,
+        albumName: album.name,
+      ),
+    );
+  }
+}
+
+/// Blurred ambient artwork wash behind the artist hero that smoothly melts
+/// into the scaffold's surface color.
+class _ArtistAmbientBackdrop extends StatelessWidget {
+  final String? sourceId;
+  final String? artId;
+  final String? artworkUrl;
+
+  const _ArtistAmbientBackdrop({this.sourceId, this.artId, this.artworkUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasUrl = artworkUrl != null && artworkUrl!.isNotEmpty;
+    final hasArt = artId != null && artId!.isNotEmpty;
+
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hasUrl || hasArt)
+                ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 65, sigmaY: 65),
+                  child: Transform.scale(
+                    scale: 1.25,
+                    child: hasUrl
+                        ? CachedNetworkImage(
+                            url: artworkUrl!,
+                            pixelSize: 256,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          )
+                        : LibraryArtwork(
+                            sourceId: sourceId,
+                            artId: artId,
+                            radius: 0,
+                            pixelSize: 256,
+                            fallbackIcon: Symbols.person_rounded,
+                          ),
+                  ),
+                )
+              else
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -0.35),
+                      radius: 1.1,
+                      colors: [
+                        colorScheme.primary.withValues(alpha: 0.16),
+                        colorScheme.surface.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              // Vertical gradient scrim ensures legibility over bright covers
+              // and creates a seamless transition into the page background.
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.55, 1.0],
+                    colors: [
+                      colorScheme.surface.withValues(alpha: 0.36),
+                      colorScheme.surface.withValues(alpha: 0.72),
+                      colorScheme.surface,
                     ],
                   ),
-                )
-              else if (profileState.isLoading && albums.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      SolSpace.xxl,
-                      SolSpace.sm,
-                      SolSpace.xxl,
-                      SolSpace.sm,
-                    ),
-                    child: Text(
-                      'artistsBioLoading'.tr(),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
                 ),
-              if (albums.isEmpty && topTracks.isEmpty)
-                SliverToBoxAdapter(
-                  child: EmptyState(
-                    compact: true,
-                    icon: Symbols.artist,
-                    title: 'artistsDetailEmptyTitle'.tr(),
-                    message: 'artistsDetailEmptyMessage'.tr(),
-                  ),
-                )
-              else ...[
-                if (topTracks.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: SectionHeader(title: 'artistsTopTracks'.tr()),
-                  ),
-                if (topTracks.isNotEmpty)
-                  SliverList.builder(
-                    itemCount: topTracks.length,
-                    itemBuilder: (context, index) {
-                      final song = topTracks[index];
-                      return SongTrackRow(
-                        song: song,
-                        subtitle: song.album ?? 'commonUnknownArtist'.tr(),
-                        leading: Text(
-                          '${index + 1}',
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                        ),
-                        trailing: formatDuration(song.duration),
-                        queue: topTracks,
-                        queueIndex: index,
-                        onTap: () => ref
-                            .read(playbackProvider.notifier)
-                            .playQueue(topTracks, startIndex: index),
-                      );
-                    },
-                  ),
-                if (albums.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: SectionHeader(
-                      title: 'artistsAlbums'.plural(albums.length),
-                    ),
-                  ),
-                if (albums.isNotEmpty)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      SolSpace.xl,
-                      0,
-                      SolSpace.xl,
-                      0,
-                    ),
-                    sliver: SliverGrid.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 200,
-                            mainAxisSpacing: SolSpace.md,
-                            crossAxisSpacing: SolSpace.md,
-                            childAspectRatio: 0.72,
-                          ),
-                      itemCount: albums.length,
-                      itemBuilder: (context, index) => AlbumCard(
-                        album: albums[index],
-                        onTap: () => context.router.push(
-                          AlbumDetailRoute(
-                            sourceId: albums[index].sourceId,
-                            albumId: albums[index].id,
-                            albumName: albums[index].name,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-
-              if (profile != null && profile.albums.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: _Discography(
-                    albums: profile.albums,
-                    // What the artist page already lists, by title: the
-                    // fleet's discography is a completion, not a second copy.
-                    known: albums.map((album) => album.name).toSet(),
-                    total: profile.releaseGroupCount,
-                    // A fleet record is looked up by title and credit; the
-                    // name is what every connected library spells the act by.
-                    artist: artist,
-                  ),
-                ),
-              // Last: what the account holds beyond this device's libraries
-              // is a footnote to the artist, not a second discography.
-              if (artist != null)
-                SliverToBoxAdapter(child: _FleetSection(name: artist)),
+              ),
             ],
           ),
         ),
@@ -370,17 +570,615 @@ class _BodyState extends ConsumerState<_Body> {
   }
 }
 
+/// Top navigation row with a translucent circular back button matching Apple
+/// Music's artist page chrome.
+class _ArtistTopBar extends StatelessWidget {
+  final VoidCallback onBack;
+
+  const _ArtistTopBar({required this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.lg,
+        SolSpace.md,
+        SolSpace.lg,
+        0,
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'commonBack'.tr(),
+            onPressed: onBack,
+            style: IconButton.styleFrom(
+              backgroundColor: colorScheme.surfaceContainerHigh.withValues(
+                alpha: 0.55,
+              ),
+              foregroundColor: colorScheme.onSurface,
+              fixedSize: const Size(38, 38),
+            ),
+            icon: const Icon(Symbols.chevron_left_rounded, size: 22),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Centered Apple Music-style artist hero: large circular portrait, bold name,
+/// optional subtitle, and centered circular action buttons.
+class _ArtistHero extends StatelessWidget {
+  final String? sourceId;
+  final String? artId;
+  final String? artworkUrl;
+  final String title;
+  final String? subtitle;
+  final VoidCallback? onPlay;
+  final VoidCallback? onShuffle;
+  final VoidCallback? onInfo;
+
+  const _ArtistHero({
+    required this.title,
+    this.sourceId,
+    this.artId,
+    this.artworkUrl,
+    this.subtitle,
+    this.onPlay,
+    this.onShuffle,
+    this.onInfo,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 768;
+    final avatarSize = wide ? 152.0 : 128.0;
+    final hasUrl = artworkUrl != null && artworkUrl!.isNotEmpty;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.xxl,
+        SolSpace.sm,
+        SolSpace.xxl,
+        SolSpace.md,
+      ),
+      child: Column(
+        children: [
+          FadeSlideEntrance(
+            duration: const Duration(milliseconds: 380),
+            offsetY: 12,
+            beginScale: 0.9,
+            child: Container(
+              width: avatarSize,
+              height: avatarSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+                  width: 0.8,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: colorScheme.shadow.withValues(alpha: 0.28),
+                    blurRadius: 28,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
+              ),
+              child: ClipOval(
+                child: hasUrl
+                    ? CachedNetworkImage(
+                        url: artworkUrl!,
+                        size: avatarSize,
+                        fit: BoxFit.cover,
+                        placeholder: _avatarFallback(context, avatarSize),
+                        errorBuilder: (_, _, _) =>
+                            _avatarFallback(context, avatarSize),
+                      )
+                    : LibraryArtwork(
+                        sourceId: sourceId,
+                        artId: artId,
+                        size: avatarSize,
+                        radius: avatarSize / 2,
+                        fallbackIcon: Symbols.person_rounded,
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(height: SolSpace.lg),
+          FadeSlideEntrance(
+            duration: const Duration(milliseconds: 400),
+            delayFraction: 0.14,
+            offsetY: 12,
+            child: Column(
+              children: [
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      (wide
+                              ? theme.textTheme.displaySmall
+                              : theme.textTheme.headlineMedium)
+                          ?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            height: 1.12,
+                          ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: SolSpace.xs),
+                  Text(
+                    subtitle!,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (onPlay != null || onShuffle != null || onInfo != null) ...[
+            const SizedBox(height: SolSpace.lg),
+            FadeSlideEntrance(
+              duration: const Duration(milliseconds: 420),
+              delayFraction: 0.22,
+              offsetY: 10,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (onInfo != null) ...[
+                    _HeroCircleButton(
+                      tooltip: 'artistsInfoTooltip'.tr(),
+                      icon: Symbols.info_rounded,
+                      onPressed: onInfo,
+                    ),
+                    const SizedBox(width: SolSpace.lg),
+                  ],
+                  if (onPlay != null)
+                    InteractiveScale(
+                      hoverScale: 1.06,
+                      pressScale: 0.93,
+                      child: Tooltip(
+                        message: 'artistsPlayTop'.tr(),
+                        child: Material(
+                          color: colorScheme.onSurface,
+                          shape: const CircleBorder(),
+                          elevation: 4,
+                          shadowColor: colorScheme.shadow.withValues(
+                            alpha: 0.3,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onPlay,
+                            child: SizedBox(
+                              width: 56,
+                              height: 56,
+                              child: Icon(
+                                Symbols.play_arrow_rounded,
+                                size: 32,
+                                fill: 1,
+                                color: colorScheme.surface,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (onShuffle != null) ...[
+                    const SizedBox(width: SolSpace.lg),
+                    _HeroCircleButton(
+                      tooltip: 'libraryShuffle'.tr(),
+                      icon: Symbols.shuffle_rounded,
+                      onPressed: onShuffle,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _avatarFallback(BuildContext context, double size) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: colorScheme.surfaceContainerHigh,
+      child: Icon(
+        Symbols.person_rounded,
+        size: size * 0.42,
+        color: colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+class _HeroCircleButton extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  const _HeroCircleButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return InteractiveScale(
+      enabled: onPressed != null,
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          backgroundColor: colorScheme.surfaceContainerHigh.withValues(
+            alpha: 0.65,
+          ),
+          foregroundColor: colorScheme.onSurface,
+          fixedSize: const Size(42, 42),
+        ),
+        icon: Icon(icon, size: 20),
+      ),
+    );
+  }
+}
+
+/// Apple Music-style "Latest Release" showcase card with hover lift.
+class _LatestReleaseSection extends StatefulWidget {
+  final LibraryAlbum album;
+  final VoidCallback onOpen;
+
+  const _LatestReleaseSection({required this.album, required this.onOpen});
+
+  @override
+  State<_LatestReleaseSection> createState() => _LatestReleaseSectionState();
+}
+
+class _LatestReleaseSectionState extends State<_LatestReleaseSection> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final album = widget.album;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'artistsLatestRelease'.tr(),
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.2,
+          ),
+        ),
+        const SizedBox(height: SolSpace.md),
+        MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: InkWell(
+            onTap: widget.onOpen,
+            borderRadius: BorderRadius.circular(SolRadius.md),
+            hoverColor: Colors.transparent,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                AnimatedScale(
+                  scale: _hovered ? 1.025 : 1.0,
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(SolRadius.sm),
+                      border: Border.all(
+                        color: colorScheme.outlineVariant.withValues(
+                          alpha: 0.25,
+                        ),
+                        width: 0.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colorScheme.shadow.withValues(
+                            alpha: _hovered ? 0.3 : 0.18,
+                          ),
+                          blurRadius: _hovered ? 22 : 16,
+                          offset: Offset(0, _hovered ? 10 : 6),
+                        ),
+                      ],
+                    ),
+                    child: LibraryArtwork(
+                      sourceId: album.sourceId,
+                      artId: album.artId,
+                      size: 132,
+                      radius: SolRadius.sm,
+                      fallbackIcon: Symbols.album,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: SolSpace.lg),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (album.year != null) ...[
+                        Text(
+                          '${album.year}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                      ],
+                      Text(
+                        album.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                      if (album.songCount != null) ...[
+                        const SizedBox(height: SolSpace.xs),
+                        Text(
+                          'playlistsTrackCount'.plural(album.songCount!),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: SolSpace.sm),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: _hovered
+                              ? colorScheme.onSurface
+                              : colorScheme.surfaceContainerHigh.withValues(
+                                  alpha: 0.78,
+                                ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: AnimatedSlide(
+                          offset: _hovered
+                              ? const Offset(0.08, 0)
+                              : Offset.zero,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          child: Icon(
+                            Symbols.chevron_right_rounded,
+                            size: 20,
+                            color: _hovered
+                                ? colorScheme.surface
+                                : colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Apple Music-style "Top Songs" multi-column horizontal grid (3 songs per
+/// column).
+class _TopSongsSection extends StatelessWidget {
+  final List<LibrarySong> songs;
+  final double horizontalPadding;
+
+  const _TopSongsSection({
+    required this.songs,
+    required this.horizontalPadding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const rowsPerColumn = 3;
+    final columnCount = (songs.length + rowsPerColumn - 1) ~/ rowsPerColumn;
+    // Each row is ~60px tall (44px artwork + padding + hairline divider).
+    final visibleRows = songs.length < rowsPerColumn
+        ? songs.length
+        : rowsPerColumn;
+    final gridHeight = visibleRows * 62.0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          child: Text(
+            'artistsTopTracks'.tr(),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+            ),
+          ),
+        ),
+        const SizedBox(height: SolSpace.sm),
+        SizedBox(
+          height: gridHeight,
+          child: HoverHorizontalScrollList(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            separatorWidth: SolSpace.xl,
+            itemCount: columnCount,
+            itemBuilder: (context, colIndex) {
+              final start = colIndex * rowsPerColumn;
+              final end = (start + rowsPerColumn).clamp(0, songs.length);
+              return SizedBox(
+                width: 296,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = start; i < end; i++) ...[
+                      _CompactTopSongRow(
+                        song: songs[i],
+                        queue: songs,
+                        queueIndex: i,
+                      ),
+                      if (i < end - 1)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 56),
+                          child: Container(
+                            height: 0.5,
+                            color: theme.colorScheme.outlineVariant.withValues(
+                              alpha: 0.22,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One compact row inside the artist page's multi-column Top Songs grid.
+class _CompactTopSongRow extends ConsumerStatefulWidget {
+  final LibrarySong song;
+  final List<LibrarySong> queue;
+  final int queueIndex;
+
+  const _CompactTopSongRow({
+    required this.song,
+    required this.queue,
+    required this.queueIndex,
+  });
+
+  @override
+  ConsumerState<_CompactTopSongRow> createState() => _CompactTopSongRowState();
+}
+
+class _CompactTopSongRowState extends ConsumerState<_CompactTopSongRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final song = widget.song;
+    final selected = ref.watch(
+      playbackProvider.select((state) => state.isCurrentSong(song)),
+    );
+    final config = SongMenuConfig(
+      queue: widget.queue,
+      queueIndex: widget.queueIndex,
+    );
+    final subtitle = [
+      if (song.album != null && song.album!.isNotEmpty) song.album!,
+      if (song.year != null) '${song.year}',
+    ].join(' · ');
+
+    final row = MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => ref
+              .read(playbackProvider.notifier)
+              .playQueue(widget.queue, startIndex: widget.queueIndex),
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          hoverColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            height: 60,
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
+            decoration: BoxDecoration(
+              color: selected
+                  ? colorScheme.secondaryContainer.withValues(alpha: 0.55)
+                  : _hovered
+                  ? colorScheme.surfaceContainerHigh.withValues(alpha: 0.45)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(SolRadius.sm),
+            ),
+            child: Row(
+              children: [
+                LibraryArtwork(
+                  sourceId: song.sourceId,
+                  artId: song.artId,
+                  size: 44,
+                  radius: SolRadius.xs,
+                ),
+                const SizedBox(width: SolSpace.md),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.playing.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? colorScheme.onSecondaryContainer
+                              : colorScheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        subtitle.isEmpty
+                            ? (song.artist ?? 'commonUnknownArtist'.tr())
+                            : subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: selected
+                              ? colorScheme.onSecondaryContainer.withValues(
+                                  alpha: 0.8,
+                                )
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SongMoreMenuButton(song: song, config: config),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return SongContextMenu(song: song, config: config, child: row);
+  }
+}
+
 /// What the fleet holds for this artist that this device cannot see: the
 /// catalog entries the app pushed from every signed-in device.
-///
-/// Matched by the artist's display name in the music domain — Pulsar has no
-/// id the device's libraries share, and a name is exactly what the fleet
-/// dedupes on per domain. Only rows the app itself wrote are listed: the
-/// fleet also stores the MusicBrainz entities it resolved (the artist record
-/// credits the artist to themselves), and those are a second copy of the
-/// page rather than something the account holds. Everything here is additive:
-/// a miss, a sign-out or an unreachable fleet leaves the page as the device's
-/// own libraries drew it, never an error row.
 class _FleetSection extends ConsumerWidget {
   final String name;
 
@@ -427,8 +1225,6 @@ class _FleetSection extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  // The album, not the artist: this page is about the artist,
-                  // and the row is here to say which record the track is on.
                   subtitle: item.caption == null
                       ? null
                       : Text(
@@ -444,9 +1240,9 @@ class _FleetSection extends ConsumerWidget {
                           ),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
                               ),
                         ),
                 ),
@@ -454,8 +1250,6 @@ class _FleetSection extends ConsumerWidget {
           ),
         );
       },
-      // A fleet that is slow or down must not blank the artist page: the
-      // section simply stays out, and the page keeps its own libraries' body.
       loading: () => const SizedBox.shrink(),
       error: (_, _) => const SizedBox.shrink(),
     );
@@ -464,13 +1258,6 @@ class _FleetSection extends ConsumerWidget {
 
 /// The artist's records as the fleet knows them, completed against what this
 /// device's libraries already list.
-///
-/// The point is the gap: a server holding two of an artist's nine albums
-/// leaves the page looking like the artist made two. This section says the
-/// rest exist — a year, a title, a cover — and each tile can be opened when
-/// the record turns out to be reachable somewhere: another connected library
-/// or a store, found by [discoveredAlbumProvider] when the tile is tapped. A
-/// record nobody can play says so in place instead of opening an empty page.
 class _Discography extends StatelessWidget {
   final List<PulsarAlbumSummary> albums;
   final Set<String> known;
@@ -511,11 +1298,10 @@ class _Discography extends StatelessWidget {
         ),
         SizedBox(
           height: 200,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+          child: HoverHorizontalScrollList(
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
+            separatorWidth: SolSpace.md,
             itemCount: missing.length,
-            separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
             itemBuilder: (context, index) =>
                 _DiscographyTile(album: missing[index], artist: artist),
           ),
@@ -527,13 +1313,6 @@ class _Discography extends StatelessWidget {
 
 /// One record the fleet knows and the libraries here do not: cover, title,
 /// year, and a way in when the record can be found.
-///
-/// Tapping asks [discoveredAlbumProvider] where the record actually lives —
-/// the connected libraries first, a store second — and opens its album page
-/// from the answer. The lookup is on demand rather than on build because a
-/// discography is a list of records, and asking every library about all of
-/// them would cost the page its first paint for a question the reader may
-/// never ask.
 class _DiscographyTile extends ConsumerStatefulWidget {
   final PulsarAlbumSummary album;
   final String? artist;
@@ -594,7 +1373,7 @@ class _DiscographyTileState extends ConsumerState<_DiscographyTile> {
               child: AspectRatio(
                 aspectRatio: 1,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(SolRadius.md),
+                  borderRadius: BorderRadius.circular(SolRadius.sm),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -618,8 +1397,6 @@ class _DiscographyTileState extends ConsumerState<_DiscographyTile> {
                             ),
                           ),
                         ),
-                      // The lookup is a request per tile; while it runs the
-                      // cover says so instead of the row going dead.
                       if (_opening)
                         ColoredBox(
                           color: theme.colorScheme.scrim.withValues(

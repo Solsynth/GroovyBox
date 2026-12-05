@@ -52,17 +52,24 @@ class SectionHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final name = Text(
       title,
-      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+      style: theme.textTheme.titleLarge?.copyWith(
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+      ),
     );
     // The source line is a quiet second line, not a second title: it answers
     // "where is this from", while the name answers "what is this".
     final source = switch (subtitle) {
-      final source? => Text(
-        source,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+      final source? => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          source,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
       null => null,
@@ -72,10 +79,11 @@ class SectionHeader extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(child: name),
             if (onToggle != null) ...[
-              const SizedBox(width: SolSpace.xs),
+              const SizedBox(width: 2),
               AnimatedRotation(
                 turns: collapsed ? -0.25 : 0,
                 duration: const Duration(milliseconds: 180),
@@ -83,7 +91,9 @@ class SectionHeader extends StatelessWidget {
                 child: Icon(
                   Symbols.expand_more_rounded,
                   size: 20,
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: theme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.78,
+                  ),
                 ),
               ),
             ],
@@ -95,9 +105,9 @@ class SectionHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         SolSpace.xxl,
-        SolSpace.xl,
+        SolSpace.xxl,
         SolSpace.lg,
-        SolSpace.sm,
+        SolSpace.md,
       ),
       child: Row(
         children: [

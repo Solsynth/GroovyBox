@@ -21,6 +21,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -53,6 +54,15 @@ class LibraryScreen extends ConsumerStatefulWidget {
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
 }
 
+/// Which slice of the library is currently shown.
+enum _LibraryTab { all, albums, songs, artists, playlists }
+
+/// Sort order for albums in Library.
+enum _AlbumSort { recent, title, artist, year }
+
+/// Sort column for the Apple Music-style Songs table.
+enum _SongSort { title, time, artist, album, genre, favourite, plays }
+
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   /// Section ids double as the remembered fold state, so they name the shelf
   /// rather than its position: reordering the page never moves a fold.
@@ -64,132 +74,469 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   /// fold on one page must not move a shelf on the other.
   static const _page = 'library';
 
+  _LibraryTab _tab = _LibraryTab.all;
+  _AlbumSort _albumSort = _AlbumSort.recent;
+  _SongSort _songSort = _SongSort.artist;
+  bool _songSortAscending = true;
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  String get _headlineTitle => switch (_tab) {
+    _LibraryTab.all => 'tabAlbums'.tr(),
+    _LibraryTab.albums => 'libraryAlbums'.tr(),
+    _LibraryTab.songs => 'librarySongs'.tr(),
+    _LibraryTab.artists => 'libraryArtists'.tr(),
+    _LibraryTab.playlists => 'libraryPlaylists'.tr(),
+  };
+
+  String get _searchHint => switch (_tab) {
+    _LibraryTab.all => 'libraryFindInLibrary'.tr(),
+    _LibraryTab.albums => 'libraryFindInAlbums'.tr(),
+    _LibraryTab.songs => 'libraryFindInSongs'.tr(),
+    _LibraryTab.artists => 'libraryFindInArtists'.tr(),
+    _LibraryTab.playlists => 'libraryFindInPlaylists'.tr(),
+  };
+
+  List<LibraryAlbum> _filterAndSortAlbums(List<LibraryAlbum> list) {
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? List<LibraryAlbum>.of(list)
+        : [
+            for (final album in list)
+              if (album.name.toLowerCase().contains(q) ||
+                  (album.artist?.toLowerCase().contains(q) ?? false))
+                album,
+          ];
+    switch (_albumSort) {
+      case _AlbumSort.recent:
+        break;
+      case _AlbumSort.title:
+        filtered.sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
+      case _AlbumSort.artist:
+        filtered.sort((a, b) {
+          final byArtist = (a.artist ?? '').toLowerCase().compareTo(
+            (b.artist ?? '').toLowerCase(),
+          );
+          if (byArtist != 0) return byArtist;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+      case _AlbumSort.year:
+        filtered.sort((a, b) => (b.year ?? 0).compareTo(a.year ?? 0));
+    }
+    return filtered;
+  }
+
+  List<LibraryArtist> _filterArtists(List<LibraryArtist> list) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return list;
+    return [
+      for (final artist in list)
+        if (artist.name.toLowerCase().contains(q)) artist,
+    ];
+  }
+
+  List<LibrarySongEntry> _filterAndSortSongs(List<LibrarySongEntry> list) {
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? List<LibrarySongEntry>.of(list)
+        : [
+            for (final entry in list)
+              if (entry.song.title.toLowerCase().contains(q) ||
+                  (entry.song.artist?.toLowerCase().contains(q) ?? false) ||
+                  (entry.song.album?.toLowerCase().contains(q) ?? false) ||
+                  (entry.song.genre?.toLowerCase().contains(q) ?? false))
+                entry,
+          ];
+    final dir = _songSortAscending ? 1 : -1;
+    filtered.sort((a, b) {
+      final cmp = switch (_songSort) {
+        _SongSort.title => a.song.title.toLowerCase().compareTo(
+          b.song.title.toLowerCase(),
+        ),
+        _SongSort.time => a.song.duration.compareTo(b.song.duration),
+        _SongSort.artist => (a.song.artist ?? '').toLowerCase().compareTo(
+          (b.song.artist ?? '').toLowerCase(),
+        ),
+        _SongSort.album => (a.song.album ?? '').toLowerCase().compareTo(
+          (b.song.album ?? '').toLowerCase(),
+        ),
+        _SongSort.genre => (a.song.genre ?? '').toLowerCase().compareTo(
+          (b.song.genre ?? '').toLowerCase(),
+        ),
+        _SongSort.favourite => (b.favourite ? 1 : 0).compareTo(
+          a.favourite ? 1 : 0,
+        ),
+        _SongSort.plays => b.plays.compareTo(a.plays),
+      };
+      if (cmp != 0) return cmp * dir;
+      return a.song.title.toLowerCase().compareTo(b.song.title.toLowerCase());
+    });
+    return filtered;
+  }
+
+  void _toggleSongSort(_SongSort column) {
+    setState(() {
+      if (_songSort == column) {
+        _songSortAscending = !_songSortAscending;
+      } else {
+        _songSort = column;
+        _songSortAscending = true;
+      }
+    });
+  }
+
+  void _refresh() {
+    ref.read(recentAlbumsProvider.notifier).refresh();
+    ref.read(playlistsProvider.notifier).refresh();
+    ref.invalidate(librarySongsProvider);
+  }
+
   @override
   Widget build(BuildContext context) {
     final albums = ref.watch(recentAlbumsProvider);
     final artists = ref.watch(libraryArtistsProvider);
+    final songs = _tab == _LibraryTab.songs
+        ? ref.watch(librarySongsProvider)
+        : const AsyncValue<List<LibrarySongEntry>>.data([]);
 
     return Scaffold(
       body: RefreshIndicator(
         onRefresh: () async {
           await ref.read(recentAlbumsProvider.notifier).refresh();
           await ref.read(playlistsProvider.notifier).refresh();
+          ref.invalidate(librarySongsProvider);
         },
         child: ContentFrame(
           child: PageScrollView(
             slivers: [
-              // The page's name scrolls with the collection, and the refresh
-              // action lives beside it: nothing floats over the shelves.
+              // Apple Music-inspired top bar: title on the left, circular
+              // sort/filter button, pill search input and refresh on the right.
               SliverToBoxAdapter(
-                child: PageHeadline(
-                  title: 'tabAlbums'.tr(),
-                  trailing: IconButton(
-                    tooltip: 'commonRefresh'.tr(),
-                    onPressed: () {
-                      ref.read(recentAlbumsProvider.notifier).refresh();
-                      ref.read(playlistsProvider.notifier).refresh();
-                    },
-                    icon: const Icon(Symbols.refresh_rounded),
-                  ),
+                child: _LibraryTopBar(
+                  title: _headlineTitle,
+                  searchHint: _searchHint,
+                  searchController: _searchController,
+                  query: _query,
+                  onQueryChanged: (value) => setState(() => _query = value),
+                  onRefresh: _refresh,
+                  sortMenu: _buildSortMenu(context),
                 ),
               ),
-              FoldableSection(
-                page: _page,
-                id: _albums,
-                title: 'exploreRecentlyAdded'.tr(),
-                builder: () => albums.when(
-                  data: (list) {
-                    warmAlbumCovers(ref, list);
-                    return list.isEmpty
-                        ? const [_EmptyAlbums()]
-                        : [
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                SolSpace.xl,
-                                0,
-                                SolSpace.xl,
-                                0,
-                              ),
-                              sliver: SliverGrid.builder(
-                                gridDelegate:
-                                    const SliverGridDelegateWithMaxCrossAxisExtent(
-                                      maxCrossAxisExtent: 200,
-                                      mainAxisSpacing: SolSpace.md,
-                                      crossAxisSpacing: SolSpace.md,
-                                      childAspectRatio: 0.72,
-                                    ),
-                                itemCount: list.length,
-                                itemBuilder: (context, index) => AlbumCard(
-                                  album: list[index],
-                                  onTap: () => _openAlbum(context, list[index]),
-                                ),
-                              ),
-                            ),
-                          ];
-                  },
-                  loading: () => const [_LoadingSliver()],
-                  error: (error, _) => [
-                    _ErrorSliver(
-                      icon: Symbols.album,
-                      title: 'albumsLoadError'.tr(),
-                      error: error,
-                      onRetry: () =>
-                          ref.read(recentAlbumsProvider.notifier).refresh(),
-                    ),
-                  ],
+              SliverToBoxAdapter(
+                child: _LibraryCategoryBar(
+                  selected: _tab,
+                  onSelected: (tab) => setState(() => _tab = tab),
                 ),
               ),
-              FoldableSection(
-                page: _page,
-                id: _artists,
-                title: 'libraryArtists'.tr(),
-                builder: () => artists.when(
-                  data: (list) => list.isEmpty
-                      ? const []
-                      : [
-                          SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: 168,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: SolSpace.xl,
-                                ),
-                                itemCount: list.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: SolSpace.md),
-                                itemBuilder: (context, index) => SizedBox(
-                                  width: 132,
-                                  child: ArtistCard(
-                                    artist: list[index],
-                                    onTap: () =>
-                                        _openArtist(context, list[index]),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                  loading: () => const [],
-                  error: (_, _) => const [],
-                ),
-              ),
-              // One list of every playlist, wherever it lives: a device
-              // playlist, a server's and the account's cloud lists are the
-              // same kind of thing, and a reader asking "what lists do I
-              // have" should not have to look under three headers first.
-              FoldableSection(
-                page: _page,
-                id: _playlists,
-                title: 'libraryPlaylists'.tr(),
-                trailing: const _NewPlaylistButton(),
-                builder: () => const [_PlaylistRows()],
-              ),
+              ...switch (_tab) {
+                _LibraryTab.all => _buildAllSlivers(albums, artists),
+                _LibraryTab.albums => _buildAlbumsOnlySlivers(albums),
+                _LibraryTab.songs => _buildSongsSlivers(songs),
+                _LibraryTab.artists => _buildArtistsOnlySlivers(artists),
+                _LibraryTab.playlists => _buildPlaylistsOnlySlivers(),
+              },
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildSortMenu(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isSongs = _tab == _LibraryTab.songs;
+    return MenuAnchor(
+      menuChildren: isSongs
+          ? [
+              for (final col in _SongSort.values)
+                MenuItemButton(
+                  leadingIcon: Icon(
+                    _songSort == col
+                        ? (_songSortAscending
+                              ? Symbols.arrow_upward_rounded
+                              : Symbols.arrow_downward_rounded)
+                        : Symbols.sort_rounded,
+                    size: 18,
+                    color: _songSort == col
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => _toggleSongSort(col),
+                  child: Text(_songSortLabel(col)),
+                ),
+            ]
+          : [
+              for (final sort in _AlbumSort.values)
+                MenuItemButton(
+                  leadingIcon: Icon(
+                    _albumSort == sort
+                        ? Symbols.check_rounded
+                        : Symbols.sort_rounded,
+                    size: 18,
+                    color: _albumSort == sort
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => setState(() => _albumSort = sort),
+                  child: Text(_albumSortLabel(sort)),
+                ),
+            ],
+      builder: (context, controller, _) => Tooltip(
+        message: 'librarySort'.tr(),
+        child: Material(
+          color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.72),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () =>
+                controller.isOpen ? controller.close() : controller.open(),
+            child: SizedBox(
+              width: 36,
+              height: 36,
+              child: Icon(
+                Symbols.filter_list_rounded,
+                size: 18,
+                color: colorScheme.onSurface,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _albumSortLabel(_AlbumSort sort) => switch (sort) {
+    _AlbumSort.recent => 'exploreRecentlyAdded'.tr(),
+    _AlbumSort.title => 'librarySortTitle'.tr(),
+    _AlbumSort.artist => 'librarySortArtist'.tr(),
+    _AlbumSort.year => 'librarySortYear'.tr(),
+  };
+
+  String _songSortLabel(_SongSort sort) => switch (sort) {
+    _SongSort.title => 'libraryColumnTitle'.tr(),
+    _SongSort.time => 'libraryColumnTime'.tr(),
+    _SongSort.artist => 'libraryColumnArtist'.tr(),
+    _SongSort.album => 'libraryColumnAlbum'.tr(),
+    _SongSort.genre => 'libraryColumnGenre'.tr(),
+    _SongSort.favourite => 'libraryColumnFavourite'.tr(),
+    _SongSort.plays => 'libraryColumnPlays'.tr(),
+  };
+
+  List<Widget> _buildAllSlivers(
+    AsyncValue<List<LibraryAlbum>> albums,
+    AsyncValue<List<LibraryArtist>> artists,
+  ) {
+    return [
+      FoldableSection(
+        page: _page,
+        id: _albums,
+        title: 'exploreRecentlyAdded'.tr(),
+        builder: () => _albumGridSlivers(albums),
+      ),
+      FoldableSection(
+        page: _page,
+        id: _artists,
+        title: 'libraryArtists'.tr(),
+        builder: () => artists.when(
+          data: (list) {
+            final visible = _filterArtists(list);
+            if (visible.isEmpty) return const [];
+            return [
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 172,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: SolSpace.xl,
+                    ),
+                    itemCount: visible.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(width: SolSpace.md),
+                    itemBuilder: (context, index) => SizedBox(
+                      width: 136,
+                      child: ArtistCard(
+                        artist: visible[index],
+                        onTap: () => _openArtist(context, visible[index]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ];
+          },
+          loading: () => const [],
+          error: (_, _) => const [],
+        ),
+      ),
+      FoldableSection(
+        page: _page,
+        id: _playlists,
+        title: 'libraryPlaylists'.tr(),
+        trailing: const _NewPlaylistButton(),
+        builder: () => [_PlaylistRows(query: _query)],
+      ),
+    ];
+  }
+
+  List<Widget> _buildAlbumsOnlySlivers(AsyncValue<List<LibraryAlbum>> albums) {
+    return [
+      const SliverToBoxAdapter(child: SizedBox(height: SolSpace.md)),
+      ..._albumGridSlivers(albums),
+    ];
+  }
+
+  List<Widget> _albumGridSlivers(AsyncValue<List<LibraryAlbum>> albums) {
+    return albums.when(
+      data: (list) {
+        final visible = _filterAndSortAlbums(list);
+        warmAlbumCovers(ref, visible);
+        if (visible.isEmpty) return const [_EmptyAlbums()];
+        return [
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+            sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 204,
+                mainAxisSpacing: SolSpace.lg,
+                crossAxisSpacing: SolSpace.md,
+                childAspectRatio: 0.72,
+              ),
+              itemCount: visible.length,
+              itemBuilder: (context, index) => AlbumCard(
+                album: visible[index],
+                onTap: () => _openAlbum(context, visible[index]),
+              ),
+            ),
+          ),
+        ];
+      },
+      loading: () => const [_LoadingSliver()],
+      error: (error, _) => [
+        _ErrorSliver(
+          icon: Symbols.album,
+          title: 'albumsLoadError'.tr(),
+          error: error,
+          onRetry: () => ref.read(recentAlbumsProvider.notifier).refresh(),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildSongsSlivers(AsyncValue<List<LibrarySongEntry>> songs) {
+    return songs.when(
+      data: (list) {
+        final visible = _filterAndSortSongs(list);
+        if (visible.isEmpty) {
+          return [
+            SliverToBoxAdapter(
+              child: EmptyState(
+                compact: true,
+                icon: Symbols.music_note_rounded,
+                title: 'librarySongsEmptyTitle'.tr(),
+                message: 'librarySongsEmptyMessage'.tr(),
+              ),
+            ),
+          ];
+        }
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: SolSpace.sm)),
+          _SongsTableSliver(
+            entries: visible,
+            sortColumn: _songSort,
+            ascending: _songSortAscending,
+            onSort: _toggleSongSort,
+          ),
+        ];
+      },
+      loading: () => const [_LoadingSliver()],
+      error: (error, _) => [
+        _ErrorSliver(
+          icon: Symbols.music_note_rounded,
+          title: 'albumsLoadError'.tr(),
+          error: error,
+          onRetry: () => ref.invalidate(librarySongsProvider),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildArtistsOnlySlivers(
+    AsyncValue<List<LibraryArtist>> artists,
+  ) {
+    return artists.when(
+      data: (list) {
+        final visible = _filterArtists(list);
+        if (visible.isEmpty) {
+          return [
+            SliverToBoxAdapter(
+              child: EmptyState(
+                compact: true,
+                icon: Symbols.person_rounded,
+                title: 'artistsEmptyTitle'.tr(),
+                message: 'artistsEmptyMessage'.tr(),
+              ),
+            ),
+          ];
+        }
+        return [
+          const SliverToBoxAdapter(child: SizedBox(height: SolSpace.md)),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+            sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 180,
+                mainAxisSpacing: SolSpace.lg,
+                crossAxisSpacing: SolSpace.md,
+                childAspectRatio: 0.78,
+              ),
+              itemCount: visible.length,
+              itemBuilder: (context, index) => ArtistCard(
+                artist: visible[index],
+                onTap: () => _openArtist(context, visible[index]),
+              ),
+            ),
+          ),
+        ];
+      },
+      loading: () => const [_LoadingSliver()],
+      error: (error, _) => [
+        _ErrorSliver(
+          icon: Symbols.person_rounded,
+          title: 'artistsLoadError'.tr(),
+          error: error,
+          onRetry: () => ref.invalidate(libraryArtistsProvider),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildPlaylistsOnlySlivers() {
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SolSpace.xxl,
+            SolSpace.sm,
+            SolSpace.lg,
+            SolSpace.xs,
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [_NewPlaylistButton()],
+          ),
+        ),
+      ),
+      _PlaylistRows(query: _query),
+    ];
   }
 
   void _openAlbum(BuildContext context, LibraryAlbum album) {
@@ -208,6 +555,604 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         sourceId: artist.sourceId,
         artistId: artist.id,
         artistName: artist.name,
+      ),
+    );
+  }
+}
+
+/// Apple Music-inspired top bar for Library views: bold page title on the left,
+/// circular sort/filter button, pill search field ("Find in ...") and refresh
+/// on the right. Stacks cleanly into two rows on narrow viewports.
+class _LibraryTopBar extends StatelessWidget {
+  final String title;
+  final String searchHint;
+  final TextEditingController searchController;
+  final String query;
+  final ValueChanged<String> onQueryChanged;
+  final VoidCallback onRefresh;
+  final Widget sortMenu;
+
+  const _LibraryTopBar({
+    required this.title,
+    required this.searchHint,
+    required this.searchController,
+    required this.query,
+    required this.onQueryChanged,
+    required this.onRefresh,
+    required this.sortMenu,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 680;
+    final searchPill = _LibrarySearchPill(
+      controller: searchController,
+      hint: searchHint,
+      query: query,
+      onChanged: onQueryChanged,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.xxl,
+        SolSpace.xl,
+        SolSpace.xxl,
+        SolSpace.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+              ),
+              sortMenu,
+              if (wide) ...[
+                const SizedBox(width: SolSpace.sm),
+                SizedBox(width: 236, child: searchPill),
+              ],
+              const SizedBox(width: SolSpace.xs),
+              IconButton(
+                tooltip: 'commonRefresh'.tr(),
+                onPressed: onRefresh,
+                icon: const Icon(Symbols.refresh_rounded),
+              ),
+            ],
+          ),
+          if (!wide) ...[const SizedBox(height: SolSpace.sm), searchPill],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibrarySearchPill extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final String query;
+  final ValueChanged<String> onChanged;
+
+  const _LibrarySearchPill({
+    required this.controller,
+    required this.hint,
+    required this.query,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return SizedBox(
+      height: 36,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textAlignVertical: TextAlignVertical.center,
+        style: theme.textTheme.bodyMedium?.copyWith(fontSize: 13.5),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.72),
+          hintText: hint,
+          hintStyle: theme.textTheme.bodyMedium?.copyWith(
+            fontSize: 13.5,
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
+          ),
+          prefixIcon: Icon(
+            Symbols.search_rounded,
+            size: 18,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 36,
+            minHeight: 36,
+          ),
+          suffixIcon: query.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'commonClear'.tr(),
+                  padding: EdgeInsets.zero,
+                  iconSize: 16,
+                  onPressed: () {
+                    controller.clear();
+                    onChanged('');
+                  },
+                  icon: const Icon(Symbols.close_rounded),
+                ),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 32,
+            minHeight: 32,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.md,
+            vertical: 0,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+              width: 0.8,
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+              width: 0.8,
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(color: colorScheme.primary, width: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal category filter pills (All, Albums, Songs, Artists, Playlists).
+class _LibraryCategoryBar extends StatelessWidget {
+  final _LibraryTab selected;
+  final ValueChanged<_LibraryTab> onSelected;
+
+  const _LibraryCategoryBar({required this.selected, required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    final items = [
+      (_LibraryTab.all, 'libraryFilterAll'.tr(), Symbols.grid_view_rounded),
+      (_LibraryTab.albums, 'libraryAlbums'.tr(), Symbols.album_rounded),
+      (_LibraryTab.songs, 'librarySongs'.tr(), Symbols.music_note_rounded),
+      (_LibraryTab.artists, 'libraryArtists'.tr(), Symbols.person_rounded),
+      (
+        _LibraryTab.playlists,
+        'libraryPlaylists'.tr(),
+        Symbols.queue_music_rounded,
+      ),
+    ];
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.sm),
+        itemBuilder: (context, index) {
+          final (tab, label, icon) = items[index];
+          final active = tab == selected;
+          final colorScheme = Theme.of(context).colorScheme;
+          return ChoiceChip(
+            selected: active,
+            showCheckmark: false,
+            avatar: Icon(
+              icon,
+              size: 16,
+              color: active
+                  ? colorScheme.onSecondaryContainer
+                  : colorScheme.onSurfaceVariant,
+            ),
+            label: Text(label),
+            shape: const StadiumBorder(),
+            onSelected: (_) => onSelected(tab),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Apple Music-style Songs view: alternating zebra rows with sortable columns
+/// (`Title`, `...`, `Time`, `Artist`, `Album`, `Genre`, `★`, `Plays`) on wide
+/// viewports, and compact track rows on narrow phones.
+class _SongsTableSliver extends ConsumerWidget {
+  final List<LibrarySongEntry> entries;
+  final _SongSort sortColumn;
+  final bool ascending;
+  final ValueChanged<_SongSort> onSort;
+
+  const _SongsTableSliver({
+    required this.entries,
+    required this.sortColumn,
+    required this.ascending,
+    required this.onSort,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final queue = [for (final entry in entries) entry.song];
+
+    if (!wide) {
+      return SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          final song = entry.song;
+          return SongTrackRow(
+            song: song,
+            artwork: LibraryArtwork(
+              sourceId: song.sourceId,
+              artId: song.artId,
+              size: 44,
+              radius: SolRadius.xs,
+            ),
+            subtitle: [
+              if (song.artist != null && song.artist!.isNotEmpty) song.artist!,
+              if (song.album != null && song.album!.isNotEmpty) song.album!,
+            ].join(' · '),
+            trailing: formatDuration(song.duration),
+            queue: queue,
+            queueIndex: index,
+            onTap: () => ref
+                .read(playbackProvider.notifier)
+                .playQueue(queue, startIndex: index),
+          );
+        },
+      );
+    }
+
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: _SongsTableHeader(
+            sortColumn: sortColumn,
+            ascending: ascending,
+            onSort: onSort,
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+          sliver: SliverList.builder(
+            itemCount: entries.length,
+            itemBuilder: (context, index) => _SongsTableRow(
+              entry: entries[index],
+              index: index,
+              queue: queue,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SongsTableHeader extends StatelessWidget {
+  final _SongSort sortColumn;
+  final bool ascending;
+  final ValueChanged<_SongSort> onSort;
+
+  const _SongsTableHeader({
+    required this.sortColumn,
+    required this.ascending,
+    required this.onSort,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.xl,
+        SolSpace.xs,
+        SolSpace.xl,
+        SolSpace.xs,
+      ),
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.md),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+              width: 0.8,
+            ),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              flex: 4,
+              child: _HeaderCell(
+                label: 'libraryColumnTitle'.tr(),
+                active: sortColumn == _SongSort.title,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.title),
+              ),
+            ),
+            const SizedBox(width: 40),
+            SizedBox(
+              width: 60,
+              child: _HeaderCell(
+                label: 'libraryColumnTime'.tr(),
+                align: TextAlign.right,
+                active: sortColumn == _SongSort.time,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.time),
+              ),
+            ),
+            const SizedBox(width: SolSpace.md),
+            Expanded(
+              flex: 3,
+              child: _HeaderCell(
+                label: 'libraryColumnArtist'.tr(),
+                active: sortColumn == _SongSort.artist,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.artist),
+              ),
+            ),
+            const SizedBox(width: SolSpace.md),
+            Expanded(
+              flex: 3,
+              child: _HeaderCell(
+                label: 'libraryColumnAlbum'.tr(),
+                active: sortColumn == _SongSort.album,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.album),
+              ),
+            ),
+            const SizedBox(width: SolSpace.md),
+            Expanded(
+              flex: 2,
+              child: _HeaderCell(
+                label: 'libraryColumnGenre'.tr(),
+                active: sortColumn == _SongSort.genre,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.genre),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              child: InkWell(
+                onTap: () => onSort(_SongSort.favourite),
+                borderRadius: BorderRadius.circular(SolRadius.xs),
+                child: Center(
+                  child: Icon(
+                    Symbols.star_rounded,
+                    size: 16,
+                    fill: sortColumn == _SongSort.favourite ? 1 : 0,
+                    color: sortColumn == _SongSort.favourite
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 56,
+              child: _HeaderCell(
+                label: 'libraryColumnPlays'.tr(),
+                align: TextAlign.right,
+                active: sortColumn == _SongSort.plays,
+                ascending: ascending,
+                onTap: () => onSort(_SongSort.plays),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderCell extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool ascending;
+  final TextAlign align;
+  final VoidCallback onTap;
+
+  const _HeaderCell({
+    required this.label,
+    required this.active,
+    required this.ascending,
+    required this.onTap,
+    this.align = TextAlign.left,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: align,
+      style: theme.textTheme.labelMedium?.copyWith(
+        color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
+        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+      ),
+    );
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SolRadius.xs),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          mainAxisAlignment: align == TextAlign.right
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          children: [
+            Flexible(child: text),
+            if (active) ...[
+              const SizedBox(width: 2),
+              Icon(
+                ascending
+                    ? Symbols.keyboard_arrow_up_rounded
+                    : Symbols.keyboard_arrow_down_rounded,
+                size: 16,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SongsTableRow extends ConsumerWidget {
+  final LibrarySongEntry entry;
+  final int index;
+  final List<LibrarySong> queue;
+
+  const _SongsTableRow({
+    required this.entry,
+    required this.index,
+    required this.queue,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final song = entry.song;
+    final config = SongMenuConfig(queue: queue, queueIndex: index);
+    final mutedStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurfaceVariant,
+      fontSize: 13,
+    );
+    final primaryStyle = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 13.5,
+      fontWeight: FontWeight.w500,
+    );
+
+    return SongContextMenu(
+      song: song,
+      config: config,
+      child: Material(
+        color: index.isOdd
+            ? colorScheme.surfaceContainerLow.withValues(alpha: 0.72)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(SolRadius.xs),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => ref
+              .read(playbackProvider.notifier)
+              .playQueue(queue, startIndex: index),
+          child: SizedBox(
+            height: 38,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: SolSpace.md),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: primaryStyle,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 40,
+                    child: Center(
+                      child: SongMoreMenuButton(song: song, config: config),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 60,
+                    child: Text(
+                      song.duration > Duration.zero
+                          ? formatDuration(song.duration)
+                          : '',
+                      textAlign: TextAlign.right,
+                      style: mutedStyle?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: SolSpace.md),
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      song.artist ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: primaryStyle,
+                    ),
+                  ),
+                  const SizedBox(width: SolSpace.md),
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      song.album ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mutedStyle,
+                    ),
+                  ),
+                  const SizedBox(width: SolSpace.md),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      song.genre ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mutedStyle,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 40,
+                    child: Center(
+                      child: entry.favourite
+                          ? const Icon(
+                              Symbols.star_rounded,
+                              size: 16,
+                              fill: 1,
+                              color: Color(0xFFF5C518),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 56,
+                    child: Text(
+                      entry.plays > 0 ? '${entry.plays}' : '',
+                      textAlign: TextAlign.right,
+                      style: mutedStyle?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -770,7 +1715,9 @@ class PlaylistCard extends StatelessWidget {
 /// server; a server's follow in source order, and the account's Solink lists
 /// close it because they are the lists that follow the account.
 class _PlaylistRows extends ConsumerWidget {
-  const _PlaylistRows();
+  final String query;
+
+  const _PlaylistRows({this.query = ''});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -786,7 +1733,7 @@ class _PlaylistRows extends ConsumerWidget {
     final cloudList = cloud.value ?? const <PulsarPlaylist>[];
     final loadError = server.hasError && serverList.isEmpty;
 
-    final entries = <PlaylistEntry>[
+    final allEntries = <PlaylistEntry>[
       for (final playlist in ownedList) OwnedPlaylistEntry(playlist),
       for (final playlist in serverList)
         ServerPlaylistEntry(
@@ -815,6 +1762,16 @@ class _PlaylistRows extends ConsumerWidget {
                 .firstOrNull,
           ),
     ];
+
+    final q = query.trim().toLowerCase();
+    final entries = q.isEmpty
+        ? allEntries
+        : [
+            for (final entry in allEntries)
+              if (entry.name.toLowerCase().contains(q) ||
+                  entry.subtitle.toLowerCase().contains(q))
+                entry,
+          ];
 
     // A playlist's cover is known before its row is built: warm both kinds —
     // a library handle and a cloud list's own URL — so the list scrolls

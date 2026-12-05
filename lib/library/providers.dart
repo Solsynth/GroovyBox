@@ -1511,3 +1511,23 @@ Future<bool> favouriteState(Ref ref, LibrarySong song) async {
   final answer = await ref.watch(favouritesProvider).read(song);
   return answer ?? false;
 }
+
+/// Every playable song known to the local library database, enriched with
+/// favourite state and play counts for the Apple Music-style Library Songs
+/// table view.
+final librarySongsProvider = FutureProvider<List<LibrarySongEntry>>((
+  ref,
+) async {
+  final database = ref.watch(libraryDatabaseProvider);
+  if (database == null) return const [];
+  final rows = await database.shuffleCandidates();
+  return [
+    for (final row in rows)
+      LibrarySongEntry(
+        song: row.song,
+        favourite: row.favourite,
+        plays: row.plays,
+        lastPlayed: row.lastPlayed,
+      ),
+  ];
+});

@@ -389,6 +389,15 @@ class LandingShelf {
   final String title;
   final String sourceId;
 
+  /// Optional editorial reason or eyebrow label (e.g. Apple Music's
+  /// `attributes.reason.stringForDisplay`).
+  final String? reason;
+
+  /// Whether this shelf should be presented with Apple Music's tall portrait
+  /// poster cards (e.g. Top Picks / personal mixes / stations) rather than
+  /// standard square cards.
+  final bool featured;
+
   /// Filled when the shelf is a mix or a list rather than a plain set of
   /// tracks: the same run is then also reachable as a queue.
   final List<LibrarySong> songs;
@@ -397,14 +406,37 @@ class LandingShelf {
   /// than starting a queue, so they are kept apart from [songs].
   final List<LibraryAlbum> albums;
 
+  /// Playlists or charts the source recommends (e.g. NetEase personalised
+  /// playlists and top charts). Their covers open the playlist page.
+  final List<LibraryPlaylist> playlists;
+
   const LandingShelf({
     required this.title,
     required this.sourceId,
+    this.reason,
+    this.featured = false,
     this.songs = const [],
     this.albums = const [],
+    this.playlists = const [],
   });
 
-  bool get isEmpty => songs.isEmpty && albums.isEmpty;
+  bool get isEmpty => songs.isEmpty && albums.isEmpty && playlists.isEmpty;
+}
+
+/// One known library song enriched with local signals (favourite state, play
+/// count, and last played time) for the Apple Music-style Library Songs table.
+class LibrarySongEntry {
+  final LibrarySong song;
+  final bool favourite;
+  final int plays;
+  final DateTime? lastPlayed;
+
+  const LibrarySongEntry({
+    required this.song,
+    this.favourite = false,
+    this.plays = 0,
+    this.lastPlayed,
+  });
 }
 
 /// What an account-backed source says about itself, in the row that manages

@@ -691,31 +691,163 @@ class NeteaseSource extends LibrarySource
     // thing the service curates itself.
     final body = await _call('/personalized/newsong', query: {'limit': size});
     final result = body['result'];
-    return _songs(result is Map ? result['songs'] : null)..shuffle();
+    final songs = _personalizedNewSongs(result);
+    return songs..shuffle();
   }
 
-  /// The daily mix, as the landing page's own shelf.
+  /// Unwraps `/personalized/newsong`, where `result` is a list of wrapper
+  /// objects `{id, name, picUrl, song: {...}}` (while keeping support for the
+  /// older `{songs: [...]}` shape).
+  List<LibrarySong> _personalizedNewSongs(Object? result) {
+    if (result is Map) return _songs(result['songs']);
+    if (result is! List) return const [];
+    final out = <LibrarySong>[];
+    for (final entry in result) {
+      if (entry is! Map) continue;
+      final map = Map<String, dynamic>.from(entry);
+      final rawSong = map['song'];
+      if (rawSong is Map) {
+        final songMap = Map<String, dynamic>.from(rawSong);
+        final parsed = _song(songMap);
+        final fallbackPic = _picUrl(map);
+        out.add(
+          parsed.artId == null && fallbackPic != null
+              ? LibrarySong(
+                  sourceId: parsed.sourceId,
+                  id: parsed.id,
+                  title: parsed.title,
+                  artist: parsed.artist,
+                  artistId: parsed.artistId,
+                  album: parsed.album,
+                  albumId: parsed.albumId,
+                  artId: fallbackPic,
+                  duration: parsed.duration,
+                  track: parsed.track,
+                  discNumber: parsed.discNumber,
+                  year: parsed.year,
+                )
+              : parsed,
+        );
+      } else if (map['id'] != null) {
+        out.add(_song(map));
+      }
+    }
+    return out;
+  }
+
+  /// Curated shelves from NetEase Cloud Music:
+  /// 1. Daily recommendations (`/recommend/songs`) as featured poster cards
+  /// 2. Personalised playlists (`/recommend/resource`, falling back to
+  ///    `/personalized`)
+  /// 3. Personal FM (`/personal_fm`)
+  /// 4. New album releases (`/album/newest`)
+  /// 5. Official charts / toplists (`/toplist`)
+  ///
+  /// Each shelf is fetched in parallel and fails independently so a signed-out
+  /// or rate-limited endpoint never blanks the rest of the dashboard.
   @override
   Future<List<LandingShelf>> landingShelves() async {
-    final shelves = <LandingShelf>[];
+    final results = await Future.wait<LandingShelf?>([
+      _dailyRecommendationsShelf(),
+      _recommendedPlaylistsShelf(),
+      _personalFmShelf(),
+      _newAlbumsShelf(),
+      _topChartsShelf(),
+    ]);
+    return [
+      for (final shelf in results)
+        if (shelf != null && !shelf.isEmpty) shelf,
+    ];
+  }
+
+  Future<LandingShelf?> _dailyRecommendationsShelf() async {
     try {
       final daily = await _call('/recommend/songs');
       final data = daily['data'];
       final songs = _songs(data is Map ? data['dailySongs'] : null);
-      if (songs.isNotEmpty) {
-        shelves.add(
-          LandingShelf(
-            title: 'shelfNeteaseDaily'.tr(),
-            sourceId: id,
-            songs: songs,
-          ),
+      if (songs.isEmpty) return null;
+      return LandingShelf(
+        title: 'shelfNeteaseDaily'.tr(),
+        sourceId: id,
+        featured: true,
+        songs: songs,
+      );
+    } on LibraryException {
+      return null;
+    }
+  }
+
+  Future<LandingShelf?> _recommendedPlaylistsShelf() async {
+    try {
+      final body = await _call('/recommend/resource');
+      final playlists = _playlists(body['recommend']);
+      if (playlists.isNotEmpty) {
+        return LandingShelf(
+          title: 'shelfNeteasePlaylists'.tr(),
+          sourceId: id,
+          playlists: playlists.take(16).toList(),
         );
       }
     } on LibraryException {
-      // A signed-out recommendation must not blank the whole page; the other
-      // shelves still count.
+      // Fall back to the unauthenticated personalised playlists feed below.
     }
-    return shelves;
+    try {
+      final body = await _call('/personalized', query: {'limit': 16});
+      final playlists = _playlists(body['result']);
+      if (playlists.isEmpty) return null;
+      return LandingShelf(
+        title: 'shelfNeteasePlaylists'.tr(),
+        sourceId: id,
+        playlists: playlists,
+      );
+    } on LibraryException {
+      return null;
+    }
+  }
+
+  Future<LandingShelf?> _personalFmShelf() async {
+    try {
+      final body = await _call('/personal_fm');
+      final songs = _songs(body['data']);
+      if (songs.isEmpty) return null;
+      return LandingShelf(
+        title: 'shelfNeteasePersonalFm'.tr(),
+        sourceId: id,
+        songs: songs,
+      );
+    } on LibraryException {
+      return null;
+    }
+  }
+
+  Future<LandingShelf?> _newAlbumsShelf() async {
+    try {
+      final body = await _call('/album/newest');
+      final albums = _albums(body['albums']);
+      if (albums.isEmpty) return null;
+      return LandingShelf(
+        title: 'shelfNeteaseNewAlbums'.tr(),
+        sourceId: id,
+        albums: albums.take(16).toList(),
+      );
+    } on LibraryException {
+      return null;
+    }
+  }
+
+  Future<LandingShelf?> _topChartsShelf() async {
+    try {
+      final body = await _call('/toplist');
+      final charts = _playlists(body['list']);
+      if (charts.isEmpty) return null;
+      return LandingShelf(
+        title: 'shelfNeteaseCharts'.tr(),
+        sourceId: id,
+        playlists: charts.take(16).toList(),
+      );
+    } on LibraryException {
+      return null;
+    }
   }
 
   /// What the account has, for the row that manages this connection.
@@ -1299,17 +1431,28 @@ class NeteaseSource extends LibrarySource
         ]
       : const [];
 
-  LibraryPlaylist _playlist(Map<String, dynamic> json) => LibraryPlaylist(
-    sourceId: id,
-    id: '${json['id']}',
-    name: json['name'] as String? ?? 'Untitled playlist',
-    owner: json['creator'] is Map
-        ? ((json['creator'] as Map)['nickname'] as String?)
-        : null,
-    songCount: (json['trackCount'] as num?)?.toInt(),
-    duration: Duration.zero,
-    artId: _picUrl(json),
-  );
+  LibraryPlaylist _playlist(Map<String, dynamic> json) {
+    final creator = json['creator'];
+    final nickname = creator is Map ? (creator['nickname'] as String?) : null;
+    final updateFreq = json['updateFrequency'] as String?;
+    final copywriter = json['copywriter'] as String?;
+    final subtitle = (nickname != null && nickname.isNotEmpty)
+        ? nickname
+        : (updateFreq != null && updateFreq.isNotEmpty)
+        ? updateFreq
+        : (copywriter != null && copywriter.isNotEmpty)
+        ? copywriter
+        : null;
+    return LibraryPlaylist(
+      sourceId: id,
+      id: '${json['id']}',
+      name: json['name'] as String? ?? 'Untitled playlist',
+      owner: subtitle,
+      songCount: (json['trackCount'] as num?)?.toInt(),
+      duration: Duration.zero,
+      artId: _picUrl(json),
+    );
+  }
   List<LibraryPlaylist> _playlists(Object? raw) => raw is List
       ? [
           for (final item in raw)

@@ -65,6 +65,11 @@ class _FakeNetease {
   /// does.
   final Set<int> emptyLyricIds = {};
 
+  /// When true, serves the full NetEase curated shelf surface (recommended
+  /// playlists, Personal FM, new albums, top charts and personalised new
+  /// songs) matching NeteaseCloudMusicApiEnhanced.
+  bool richShelves = false;
+
   int _qrChecks = 0;
 
   static Future<_FakeNetease> start() async {
@@ -387,6 +392,101 @@ class _FakeNetease {
         );
       case '/personalized':
         response.write(jsonEncode({'code': 200, 'result': []}));
+      case '/recommend/resource':
+        if (!richShelves) {
+          response.statusCode = HttpStatus.notFound;
+          response.write(jsonEncode({'code': 404}));
+          break;
+        }
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'recommend': [
+              {
+                'id': 501,
+                'name': 'Late Night Drive',
+                'picUrl': 'https://p.example/pl.jpg',
+                'trackCount': 32,
+                'creator': {'nickname': 'Curator'},
+              },
+            ],
+          }),
+        );
+      case '/personal_fm':
+        if (!richShelves) {
+          response.statusCode = HttpStatus.notFound;
+          response.write(jsonEncode({'code': 404}));
+          break;
+        }
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'data': [_song(401, 'FM Signal')],
+          }),
+        );
+      case '/album/newest':
+        if (!richShelves) {
+          response.statusCode = HttpStatus.notFound;
+          response.write(jsonEncode({'code': 404}));
+          break;
+        }
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'albums': [
+              {
+                'id': 601,
+                'name': 'Fresh Press',
+                'size': 10,
+                'publishTime': 1792598400000,
+                'artist': {'id': 7, 'name': 'New Act'},
+                'picUrl': 'https://p.example/new.jpg',
+              },
+            ],
+          }),
+        );
+      case '/toplist':
+        if (!richShelves) {
+          response.statusCode = HttpStatus.notFound;
+          response.write(jsonEncode({'code': 404}));
+          break;
+        }
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'list': [
+              {
+                'id': 19723756,
+                'name': '飙升榜',
+                'coverImgUrl': 'https://p.example/top.jpg',
+                'trackCount': 100,
+                'updateFrequency': '每天更新',
+              },
+            ],
+          }),
+        );
+      case '/personalized/newsong':
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'result': [
+              {
+                'id': 701,
+                'name': 'Brand New Song',
+                'picUrl': 'http://p.example/ns.jpg',
+                'song': {
+                  'id': 701,
+                  'name': 'Brand New Song',
+                  'duration': 205000,
+                  'artists': [
+                    {'id': 8, 'name': 'Fresh Artist'},
+                  ],
+                  'album': {'id': 801, 'name': 'Single'},
+                },
+              },
+            ],
+          }),
+        );
       default:
         response.statusCode = HttpStatus.notFound;
         response.write(jsonEncode({'code': 404}));
@@ -1097,5 +1197,31 @@ void main() {
         ),
       ),
     );
+  });
+
+  test(
+    'curated landing shelves include daily, playlists, FM, new albums and charts',
+    () async {
+      server.richShelves = true;
+      addTearDown(() => server.richShelves = false);
+
+      final shelves = await signedIn().landingShelves();
+      expect(shelves, hasLength(5));
+      expect(shelves[0].featured, isTrue);
+      expect(shelves[0].songs.single.title, 'Daily Pick');
+      expect(shelves[1].playlists.single.name, 'Late Night Drive');
+      expect(shelves[2].songs.single.title, 'FM Signal');
+      expect(shelves[3].albums.single.name, 'Fresh Press');
+      expect(shelves[4].playlists.single.name, '飙升榜');
+      expect(shelves[4].playlists.single.owner, '每天更新');
+    },
+  );
+
+  test('randomSongs unwraps the /personalized/newsong list shape', () async {
+    final songs = await signedIn().randomSongs(size: 10);
+    expect(songs, hasLength(1));
+    expect(songs.single.title, 'Brand New Song');
+    expect(songs.single.artist, 'Fresh Artist');
+    expect(songs.single.artId, 'https://p.example/ns.jpg');
   });
 }

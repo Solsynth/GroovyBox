@@ -610,6 +610,7 @@ class AppleMusicSource extends LibrarySource
   Future<LandingShelf?> _shelfFor(Map<String, dynamic> container) async {
     final attributes = _attributes(container);
     final title = _displayTitle(attributes['title']);
+    final reason = _displayTitle(attributes['reason']);
     final types = attributes['resourceTypes'];
     if (title == null || types is! List) return null;
 
@@ -633,9 +634,14 @@ class AppleMusicSource extends LibrarySource
         }
       }
       if (songs.isEmpty && albums.isEmpty) return null;
+      final isFeatured =
+          attributes['isGroupRecommendation'] == true ||
+          types.contains('stations');
       return LandingShelf(
         title: title,
         sourceId: id,
+        reason: reason,
+        featured: isFeatured,
         songs: songs,
         albums: albums,
       );

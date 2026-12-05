@@ -7,9 +7,9 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
-import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/section.dart';
@@ -51,6 +51,8 @@ class OwnedPlaylistDetailScreen extends ConsumerStatefulWidget {
 class _OwnedPlaylistDetailScreenState
     extends ConsumerState<OwnedPlaylistDetailScreen> {
   final _selection = TrackSelection();
+  final _searchController = TextEditingController();
+  String _query = '';
 
   @override
   void initState() {
@@ -60,10 +62,16 @@ class _OwnedPlaylistDetailScreenState
 
   @override
   void dispose() {
+    _searchController.dispose();
     _selection
       ..removeListener(_onSelectionChanged)
       ..dispose();
     super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() => _query = '');
   }
 
   void _onSelectionChanged() {
@@ -251,50 +259,40 @@ class _OwnedPlaylistDetailScreenState
                     ];
                   }
                   final trackList = [for (final e in rows) e.song];
+                  final filtered = [
+                    for (final e in rows)
+                      if (matchesPlaylistQuery(e.song, _query)) e,
+                  ];
+                  final totalDuration = totalPlaylistDuration(trackList);
                   return [
                     SliverToBoxAdapter(
-                      child: CollectionHero(
+                      child: PlaylistHero(
                         sourceId: playlist?.artId?.sourceId,
                         artId: playlist?.artId?.artId,
                         fallbackIcon: Symbols.playlist_play,
-                        source: playlistSourceName(kLocalSourceId, ref),
                         title:
                             playlist?.name ??
                             widget.playlistName ??
                             'playlistsDetailTitleFallback'.tr(),
-                        eyebrow: 'ownedPlaylistKind'.tr(),
+                        subtitle: playlistSourceName(kLocalSourceId, ref),
                         meta: [
+                          'playlistsTrackCount'.plural(rows.length),
+                          if (totalDuration > Duration.zero)
+                            formatListeningTime(totalDuration),
                           if (playlist != null)
                             'ownedPlaylistEdited'.tr(
                               args: [formatRelativeTime(playlist.updatedAt)],
                             ),
                         ].join('  ·  '),
-                        // The hero is about the collection, so it keeps the
-                        // collection's actions. What happens to several rows
-                        // at once is a different question, answered by the
-                        // bar that floats over them.
-                        actions: [
-                          FilledButton.icon(
-                            onPressed: () => ref
-                                .read(playbackProvider.notifier)
-                                .playQueue(trackList),
-                            icon: const Icon(
-                              Symbols.play_arrow_rounded,
-                              size: 20,
-                            ),
-                            label: Text('commonPlay'.tr()),
-                          ),
-                          IconButton.filledTonal(
-                            tooltip: 'libraryShuffle'.tr(),
-                            onPressed: () {
-                              final notifier = ref.read(
-                                playbackProvider.notifier,
-                              );
-                              notifier.playQueue(trackList);
-                              notifier.setShuffle(true);
-                            },
-                            icon: const Icon(Symbols.shuffle_rounded),
-                          ),
+                        onPlay: () => ref
+                            .read(playbackProvider.notifier)
+                            .playQueue(trackList),
+                        onShuffle: () {
+                          final notifier = ref.read(playbackProvider.notifier);
+                          notifier.playQueue(trackList);
+                          notifier.setShuffle(true);
+                        },
+                        secondaryActions: [
                           // Editing lives beside the thing it edits, not
                           // in a bar above it: rename, delete and the
                           // cloud push all act on this one playlist.
@@ -321,61 +319,100 @@ class _OwnedPlaylistDetailScreenState
                         ],
                       ),
                     ),
-                    SliverList.builder(
-                      itemCount: rows.length,
-                      itemBuilder: (context, index) {
-                        final entry = rows[index];
-                        final song = entry.song;
-                        final key = '${entry.entryId}';
-                        return SongTrackRow(
-                          song: song,
-                          subtitle: songRowSubtitle(ref, song),
-                          // The row's shape does not change with the mode:
-                          // the position keeps its slot and the cover takes
-                          // the tick.
-                          leading: Text(
-                            '${entry.position + 1}',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                          artwork: SelectionCover(
-                            selection: _selection,
-                            rowKey: key,
-                            child: LibraryArtwork(
-                              sourceId: song.sourceId,
-                              artId: song.artId,
-                              size: 48,
-                              radius: SolRadius.xs,
-                            ),
-                          ),
-                          trailing: formatDuration(song.duration),
-                          queue: trackList,
-                          queueIndex: entry.position,
-                          showMenu: !_selection.active,
-                          removeLabel: 'playlistRemoveTrack'.tr(),
-                          onRemove: () => _removeEntry(entry),
-                          onTap: () {
-                            if (_selection.active) {
-                              _selection.toggle(key);
-                              return;
-                            }
-                            ref
-                                .read(playbackProvider.notifier)
-                                .playQueue(
-                                  trackList,
-                                  startIndex: entry.position,
-                                );
-                          },
-                        );
-                      },
+                    SliverToBoxAdapter(
+                      child: PlaylistSearchBar(
+                        controller: _searchController,
+                        query: _query,
+                        onChanged: (value) => setState(() => _query = value),
+                        totalCount: rows.length,
+                        matchedCount: filtered.length,
+                      ),
                     ),
+                    if (filtered.isEmpty)
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          compact: true,
+                          icon: Symbols.search_off_rounded,
+                          title: 'playlistSearchNoMatchesTitle'.tr(),
+                          message: 'playlistSearchNoMatchesMessage'.tr(),
+                          action: TextButton(
+                            onPressed: _clearSearch,
+                            child: Text('commonClear'.tr()),
+                          ),
+                        ),
+                      )
+                    else ...[
+                      const SliverToBoxAdapter(
+                        child: PlaylistTrackTableHeader(),
+                      ),
+                      SliverList.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) {
+                          final entry = filtered[index];
+                          final song = entry.song;
+                          final key = '${entry.entryId}';
+                          return PlaylistAnimatedRow(
+                            index: index,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SongTrackRow(
+                                  song: song,
+                                  subtitle: playlistTrackSubtitle(ref, song),
+                                  // The row's shape does not change with the mode:
+                                  // the position keeps its slot and the cover takes
+                                  // the tick.
+                                  leading: Text(
+                                    '${entry.position + 1}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                  ),
+                                  artwork: SelectionCover(
+                                    selection: _selection,
+                                    rowKey: key,
+                                    child: LibraryArtwork(
+                                      sourceId: song.sourceId,
+                                      artId: song.artId,
+                                      size: 46,
+                                      radius: SolRadius.xs,
+                                    ),
+                                  ),
+                                  trailing: formatDuration(song.duration),
+                                  queue: trackList,
+                                  queueIndex: entry.position,
+                                  showMenu: !_selection.active,
+                                  removeLabel: 'playlistRemoveTrack'.tr(),
+                                  onRemove: () => _removeEntry(entry),
+                                  onTap: () {
+                                    if (_selection.active) {
+                                      _selection.toggle(key);
+                                      return;
+                                    }
+                                    ref
+                                        .read(playbackProvider.notifier)
+                                        .playQueue(
+                                          trackList,
+                                          startIndex: entry.position,
+                                        );
+                                  },
+                                ),
+                                if (index < filtered.length - 1)
+                                  const PlaylistTrackDivider(indent: 112),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ];
                 },
                 loading: () => const [

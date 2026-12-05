@@ -57,7 +57,8 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
         onExit: (_) => setState(() => _hovered = false),
         child: InkWell(
           onTap: widget.onTap,
-          borderRadius: SolRadius.cardRadius,
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          hoverColor: Colors.transparent,
           child: Padding(
             padding: const EdgeInsets.all(SolSpace.xs),
             child: Column(
@@ -67,17 +68,23 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: AnimatedScale(
-                      scale: _hovered ? 1.02 : 1,
+                      scale: _hovered ? 1.018 : 1,
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(SolRadius.md),
+                          borderRadius: BorderRadius.circular(SolRadius.sm),
+                          border: Border.all(
+                            color: theme.colorScheme.outlineVariant.withValues(
+                              alpha: 0.28,
+                            ),
+                            width: 0.5,
+                          ),
                           boxShadow: _hovered
                               ? [
                                   BoxShadow(
                                     color: theme.colorScheme.shadow.withValues(
-                                      alpha: 0.18,
+                                      alpha: 0.22,
                                     ),
                                     blurRadius: 18,
                                     offset: const Offset(0, 8),
@@ -85,49 +92,85 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                                 ]
                               : null,
                         ),
-                        child:
-                            (!hasOwnArt &&
-                                fallbackUrl != null &&
-                                fallbackUrl.isNotEmpty)
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(
-                                  SolRadius.md,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(SolRadius.sm),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (!hasOwnArt &&
+                                  fallbackUrl != null &&
+                                  fallbackUrl.isNotEmpty) ...[
+                                ColoredBox(
+                                  color:
+                                      theme.colorScheme.surfaceContainerHighest,
+                                  child: Center(
+                                    child: Icon(
+                                      Symbols.album,
+                                      size: 48,
+                                      color: theme.colorScheme.onSurfaceVariant
+                                          .withValues(alpha: 0.7),
+                                    ),
+                                  ),
                                 ),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    ColoredBox(
-                                      color: theme
-                                          .colorScheme
-                                          .surfaceContainerHighest,
-                                      child: Center(
-                                        child: Icon(
-                                          Symbols.album,
-                                          size: 48,
-                                          color: theme
-                                              .colorScheme
-                                              .onSurfaceVariant
-                                              .withValues(alpha: 0.7),
+                                CachedNetworkImage(
+                                  url: fallbackUrl,
+                                  pixelSize: AlbumCard.coverPixels,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      const SizedBox.shrink(),
+                                ),
+                              ] else
+                                LibraryArtwork(
+                                  sourceId: widget.album.sourceId,
+                                  artId: widget.album.artId,
+                                  pixelSize: AlbumCard.coverPixels,
+                                  radius: 0,
+                                  fallbackIcon: Symbols.album,
+                                ),
+                              // Subtle Apple Music hover scrim + play indicator.
+                              AnimatedOpacity(
+                                opacity: _hovered ? 1 : 0,
+                                duration: const Duration(milliseconds: 150),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.transparent,
+                                        Colors.black.withValues(alpha: 0.26),
+                                      ],
+                                    ),
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.bottomLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(
+                                        SolSpace.sm,
+                                      ),
+                                      child: Container(
+                                        width: 30,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.58,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Symbols.play_arrow_rounded,
+                                          size: 18,
+                                          fill: 1,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ),
-                                    CachedNetworkImage(
-                                      url: fallbackUrl,
-                                      pixelSize: AlbumCard.coverPixels,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) =>
-                                          const SizedBox.shrink(),
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              )
-                            : LibraryArtwork(
-                                sourceId: widget.album.sourceId,
-                                artId: widget.album.artId,
-                                pixelSize: AlbumCard.coverPixels,
-                                radius: SolRadius.md,
-                                fallbackIcon: Symbols.album,
                               ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -135,18 +178,21 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                 const SizedBox(height: SolSpace.sm),
                 Text(
                   widget.album.name,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
+                    height: 1.25,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   widget.album.artist ?? 'commonUnknownArtist'.tr(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.25,
                   ),
                 ),
               ],

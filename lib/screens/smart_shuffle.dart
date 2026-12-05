@@ -145,7 +145,7 @@ class _ShuffleHero extends StatelessWidget {
           Text(
             'shuffleSubtitle'.plural(
               plan.queue.length,
-              args: ['${genres + moods}'],
+              args: ['${plan.queue.length}', '${genres + moods}'],
             ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,

@@ -253,14 +253,21 @@ extension SnapshotShelfJson on LandingShelf {
   Map<String, dynamic> toSnapshotJson() => {
     'title': title,
     'sourceId': sourceId,
+    if (reason != null) 'reason': reason,
+    if (featured) 'featured': true,
     'songs': [for (final song in songs) song.toJson()],
     'albums': [for (final album in albums) album.toSnapshotJson()],
+    'playlists': [
+      for (final playlist in playlists) playlist.toSnapshotJson(),
+    ],
   };
 
   static LandingShelf fromSnapshotJson(Map<String, dynamic> json) =>
       LandingShelf(
         title: json['title'] as String,
         sourceId: json['sourceId'] as String,
+        reason: json['reason'] as String?,
+        featured: json['featured'] == true,
         songs: [
           for (final entry in (json['songs'] as List?) ?? const [])
             if (entry is Map)
@@ -270,6 +277,13 @@ extension SnapshotShelfJson on LandingShelf {
           for (final entry in (json['albums'] as List?) ?? const [])
             if (entry is Map)
               SnapshotAlbumJson.fromSnapshotJson(
+                Map<String, dynamic>.from(entry),
+              ),
+        ],
+        playlists: [
+          for (final entry in (json['playlists'] as List?) ?? const [])
+            if (entry is Map)
+              SnapshotPlaylistJson.fromSnapshotJson(
                 Map<String, dynamic>.from(entry),
               ),
         ],

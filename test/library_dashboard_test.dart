@@ -180,4 +180,34 @@ void main() {
     expect(find.text('Orville Peck'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a curated playlist shelf renders on the explore dashboard', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _AccountSource(null, [
+        LandingShelf(
+          title: 'Top charts',
+          sourceId: 'apple-1',
+          playlists: const [
+            LibraryPlaylist(
+              sourceId: 'apple-1',
+              id: '19723756',
+              name: '飙升榜',
+              owner: '每天更新',
+              songCount: 100,
+              duration: Duration.zero,
+            ),
+          ],
+        ),
+      ]),
+      const ExploreScreen(),
+    );
+
+    expect(find.text('Top charts'), findsOneWidget);
+    expect(find.text('飙升榜'), findsOneWidget);
+    expect(find.text('每天更新'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -222,6 +222,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             child: randomSongs.when(
               data: (songs) => songs.isEmpty
                   ? const SizedBox.shrink()
+                  : songs.length >= 4
+                  ? CompactSongGridShelf(songs: songs)
                   : SongShelf(songs: songs),
               loading: () => const SizedBox(
                 height: 190,
@@ -285,15 +287,30 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       );
       if (curatedKey == key) {
         final albums = curatedShelf.albums;
+        final playlists = curatedShelf.playlists;
         if (albums.isNotEmpty) warmAlbumCovers(ref, albums);
         return [
           if (curatedShelf.songs.isNotEmpty)
-            SliverToBoxAdapter(child: SongShelf(songs: curatedShelf.songs)),
+            SliverToBoxAdapter(
+              child: curatedShelf.featured
+                  ? FeaturedSongShelf(
+                      songs: curatedShelf.songs,
+                      eyebrow: curatedShelf.reason,
+                    )
+                  : SongShelf(songs: curatedShelf.songs),
+            ),
           if (albums.isNotEmpty)
             SliverToBoxAdapter(
               child: AlbumShelf(
                 albums: albums,
                 onOpen: (album) => _openAlbum(context, album),
+              ),
+            ),
+          if (playlists.isNotEmpty)
+            SliverToBoxAdapter(
+              child: PlaylistShelf(
+                playlists: playlists,
+                onOpen: (playlist) => _openPlaylist(context, playlist),
               ),
             ),
         ];
@@ -308,6 +325,16 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         sourceId: album.sourceId,
         albumId: album.id,
         albumName: album.name,
+      ),
+    );
+  }
+
+  void _openPlaylist(BuildContext context, LibraryPlaylist playlist) {
+    context.router.push(
+      PlaylistDetailRoute(
+        sourceId: playlist.sourceId,
+        playlistId: playlist.id,
+        playlistName: playlist.name,
       ),
     );
   }
