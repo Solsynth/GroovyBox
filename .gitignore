@@ -44,6 +44,15 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Prebuilt dependency caches (e.g. media_kit's Makefiles download the
+# libmpv xcframework tarballs here before extracting them into Frameworks/)
+**/.cache/
+
+# Extracted media_kit xcframeworks: the podspec's Makefile downloads and
+# unpacks these during `pod install`, so they must not be committed.
+/third_party/media_kit_libs_ios_audio/ios/Frameworks/
+/third_party/media_kit_libs_macos_audio/macos/Frameworks/
+
 # Widget Preview related
 .widget_preview/
 
