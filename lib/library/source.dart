@@ -7,6 +7,7 @@ import 'http_cache.dart';
 import 'jellyfin_adapter.dart';
 import 'lyrics.dart';
 import 'models.dart';
+import 'provider_options.dart';
 import 'subsonic_adapter.dart';
 import 'netease_adapter.dart';
 import 'ytmusic_adapter.dart';
@@ -115,13 +116,33 @@ class SourceConfig {
   final String displayName;
   final Map<String, String> auth;
 
+  /// Per-connection settings the provider declared (playback engine, region,
+  /// etc.). Keys are provider-owned; values are strings so a config survives
+  /// the database, a backup and a plugin boundary unchanged.
+  final Map<String, String> options;
+
   const SourceConfig({
     required this.id,
     required this.kind,
     required this.baseUrl,
     required this.displayName,
     this.auth = const {},
+    this.options = const {},
   });
+
+  SourceConfig copyWith({
+    String? displayName,
+    String? baseUrl,
+    Map<String, String>? auth,
+    Map<String, String>? options,
+  }) => SourceConfig(
+    id: id,
+    kind: kind,
+    baseUrl: baseUrl ?? this.baseUrl,
+    displayName: displayName ?? this.displayName,
+    auth: auth ?? this.auth,
+    options: options ?? this.options,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -129,6 +150,7 @@ class SourceConfig {
     'baseUrl': baseUrl,
     'displayName': displayName,
     'auth': auth,
+    if (options.isNotEmpty) 'options': options,
   };
 
   /// Returns null for a record that is not a map or names a kind this build
@@ -142,6 +164,7 @@ class SourceConfig {
     final baseUrl = raw['baseUrl'];
     if (kind == null || id is! String || baseUrl is! String) return null;
     final auth = raw['auth'];
+    final options = raw['options'];
     return SourceConfig(
       id: id,
       kind: kind,
@@ -151,6 +174,12 @@ class SourceConfig {
           : baseUrl,
       auth: auth is Map
           ? {for (final entry in auth.entries) '${entry.key}': '${entry.value}'}
+          : const {},
+      options: options is Map
+          ? {
+              for (final entry in options.entries)
+                '${entry.key}': '${entry.value}',
+            }
           : const {},
     );
   }
@@ -190,6 +219,13 @@ abstract class LibrarySource {
   /// Null for a built-in source, and for a plugin that declares no icon: the
   /// caller then falls back to [LibraryKind.pickerIcon].
   String? get iconSvg => null;
+
+  /// The per-connection settings this source exposes, with the current values
+  /// in [SourceConfig.options].
+  ///
+  /// A built-in source answers from its adapter's declaration; a plugin from
+  /// its manifest. Empty means the source has nothing to configure.
+  List<ProviderOption> get optionDefinitions => const [];
 
   /// The address shown next to a source in Settings. Empty when there is
   /// nothing to show: an Apple Music account has no server address.
@@ -657,6 +693,17 @@ abstract interface class OptionalCookieAdapter implements LibraryAdapter {
 
   /// Placeholder for the optional cookie field.
   String get cookieFieldHint;
+}
+
+/// A provider that exposes per-connection settings.
+///
+/// The setup screen renders [options] from the same shapes a plugin declares
+/// in its manifest, and stores the chosen values in [SourceConfig.options].
+/// A source reads them back through its own [SourceConfig]; a plugin also
+/// receives them as `__groovybox_config__.options`.
+abstract interface class ConfigurableAdapter implements LibraryAdapter {
+  /// The settings this provider offers, in display order.
+  List<ProviderOption> get options;
 }
 
 /// One adapter per kind.

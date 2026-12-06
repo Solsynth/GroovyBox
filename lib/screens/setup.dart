@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
+import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/ytmusic_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_adapter.dart';
@@ -18,6 +19,7 @@ import 'package:groovy_box/solarpass/login_dialog.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
+import 'package:groovy_box/widgets/provider_options.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +56,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   bool _busy = false;
   String? _error;
   String? _success;
+
+  /// The provider settings chosen for the connection being made.
+  final Map<String, String> _optionValues = {};
 
   /// The interactive login in progress, when the adapter has one: the steps
   /// to draw and the stream of the QR step's scan state.
@@ -94,6 +99,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     // A verdict belongs to the address it was about; editing the address
     // retires it instead of leaving a stale banner under a new host.
     _serverController.addListener(_clearOutcome);
+    _syncOptionDefaults();
   }
 
   @override
@@ -137,7 +143,20 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _qrCode = null;
       _qrState = null;
       _busy = false;
+      _syncOptionDefaults();
     });
+  }
+
+  /// Seeds the option form with the picked provider's defaults.
+  void _syncOptionDefaults() {
+    final current = adapter;
+    _optionValues
+      ..clear()
+      ..addAll(
+        ProviderOption.defaultsOf(
+          current is ConfigurableAdapter ? current.options : const [],
+        ),
+      );
   }
 
   @override
@@ -221,6 +240,17 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                                 ),
                                 const SizedBox(height: SolSpace.lg),
                                 ..._formFields(),
+                                if (adapter is ConfigurableAdapter) ...[
+                                  const SizedBox(height: SolSpace.md),
+                                  ProviderOptionsForm(
+                                    options: (adapter as ConfigurableAdapter)
+                                        .options,
+                                    values: _optionValues,
+                                    onChanged: (key, value) => setState(
+                                      () => _optionValues[key] = value,
+                                    ),
+                                  ),
+                                ],
                                 if (_error != null) ...[
                                   const SizedBox(height: SolSpace.lg),
                                   _Banner(
@@ -617,11 +647,20 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _busy = true;
       _error = null;
       _success = null;
+      // This button always performs the web sign-in, so the stored playback
+      // must be the web player; a native token cannot drive it.
+      _optionValues['playback'] = 'web';
     });
     try {
       final config = await appleAdapter.connectViaWebJs();
+      final withOptions = config.copyWith(
+        options: {
+          ...ProviderOption.defaultsOf(appleAdapter.options),
+          ..._optionValues,
+        },
+      );
       if (!mounted) return;
-      await _finish(config);
+      await _finish(withOptions);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -668,11 +707,30 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
         !(_formKey.currentState?.validate() ?? false)) {
       return null;
     }
-    return adapter.connect(
+    final current = adapter;
+    // A web-playback Apple Music connection needs the web sign-in: the native
+    // SDK's user token is not a web media-user-token.
+    if (current is AppleMusicAdapter &&
+        _optionValues['playback'] == 'web') {
+      final config = await current.connectViaWebJs();
+      return config.copyWith(
+        options: {
+          ...ProviderOption.defaultsOf(current.options),
+          ..._optionValues,
+        },
+      );
+    }
+    final config = await current.connect(
       baseUrl: _serverController.text.trim(),
       username: _usernameController.text.trim(),
       password: _passwordController.text,
     );
+    if (current is ConfigurableAdapter) {
+      return config.copyWith(
+        options: {...ProviderOption.defaultsOf(current.options), ..._optionValues},
+      );
+    }
+    return config;
   }
 
   Future<void> _test() async {

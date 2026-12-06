@@ -9,6 +9,7 @@ import 'apple_kit.dart';
 import 'http_cache.dart';
 import 'lyrics.dart';
 import 'models.dart';
+import 'provider_options.dart';
 import 'source.dart';
 
 /// Apple Music, read through the Apple Music REST API and played through the
@@ -19,11 +20,45 @@ import 'source.dart';
 /// not ship a key), and the *music user* token says which Apple Music
 /// account's library to read. Neither is a password and neither expires in a
 /// way the app has to think about: re-connecting asks for fresh ones.
-class AppleMusicAdapter implements LibraryAdapter {
+class AppleMusicAdapter implements LibraryAdapter, ConfigurableAdapter {
   /// Optional fleet-wide provider wired by Pulsar so non-Apple clients can
   /// fetch a server-minted ES256 Developer Token from `/pulsar/apple-music/developer-token`
   /// without bundling a `.p8` private key or `.env` token.
   static Future<String?> Function()? cloudDeveloperTokenProvider;
+
+  /// Whether this platform has a MusicKit JS player to choose.
+  ///
+  /// Web, Windows and Linux are always MusicKit JS; Android has both backends.
+  /// iOS and macOS use native MusicKit, so a web-auth connection there is for
+  /// lyrics, not a second player.
+  static bool get webPlaybackSupported {
+    if (kIsWeb) return true;
+    return Platform.isAndroid || Platform.isWindows || Platform.isLinux;
+  }
+
+  /// The playback engines an Apple Music connection can use.
+  ///
+  /// Android has both: the native MediaPlayback SDK (the production path) and
+  /// the MusicKit JS WebView player (experimental). The other platforms only
+  /// have one, so they expose no choice.
+  static List<ProviderOption> get playbackOptions {
+    if (!Platform.isAndroid) return const [];
+    return const [
+      ProviderOption(
+        key: 'playback',
+        label: 'libraryApplePlayback',
+        description: 'libraryApplePlaybackDescription',
+        defaultValue: 'sdk',
+        choices: [
+          ProviderOptionChoice('sdk', 'libraryApplePlaybackSdk'),
+          ProviderOptionChoice('web', 'libraryApplePlaybackWeb'),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  List<ProviderOption> get options => playbackOptions;
 
   /// [musicKit] is injectable so the connect flow can be exercised without
   /// the plugin; the app never passes one.
@@ -86,7 +121,7 @@ class AppleMusicAdapter implements LibraryAdapter {
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
       baseUrl: _apiRoot,
-      displayName: isWebJs ? 'Apple Music Web' : 'Apple Music',
+      displayName: 'Apple Music',
       auth: {
         'developerToken': developerToken,
         'userToken': userToken,
@@ -138,7 +173,7 @@ class AppleMusicAdapter implements LibraryAdapter {
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
       baseUrl: _apiRoot,
-      displayName: 'Apple Music Web',
+      displayName: 'Apple Music',
       auth: {
         'developerToken': devToken,
         'userToken': userToken,
@@ -305,8 +340,24 @@ class AppleMusicSource extends LibrarySource
       config.auth['authMode'] == 'web_js' ||
       (config.auth['mediaUserToken']?.isNotEmpty ?? false);
 
+  /// Whether this connection plays through MusicKit JS rather than a native
+  /// player.
+  ///
+  /// The explicit `playback` option wins; a config from before the option
+  /// existed falls back to the web sign-in marker.
+  bool get isWebPlayback {
+    if (!AppleMusicAdapter.webPlaybackSupported) return false;
+    final choice = config.options['playback'];
+    if (choice != null) return choice == 'web';
+    return isWebAuth;
+  }
+
   @override
-  String? get playSourceLabel => isWebAuth ? displayName : null;
+  List<ProviderOption> get optionDefinitions =>
+      AppleMusicAdapter.playbackOptions;
+
+  @override
+  String? get playSourceLabel => isWebPlayback ? 'Apple Music Web' : null;
 
   static const _signedOut = LibraryException(
     'This Apple Music account is not signed in. Connect it again from Settings.',

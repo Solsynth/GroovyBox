@@ -11,7 +11,19 @@
 ///     "name": "Kugou Music",
 ///     "requiresAuth": false,
 ///     "functions": ["search", "streamUri", "lyrics"],
-///     "icon": "kugou.svg"
+///     "icon": "kugou.svg",
+///     "options": [
+///       {
+///         "key": "quality",
+///         "label": "Stream quality",
+///         "type": "choice",
+///         "default": "320",
+///         "choices": [
+///           { "value": "128", "label": "128 kbps" },
+///           { "value": "320", "label": "320 kbps" }
+///         ]
+///       }
+///     ]
 ///   }
 /// ]
 /// ```
@@ -27,6 +39,11 @@
 /// inline SVG. The keys live inside a provider entry because the runtime
 /// already uses a top-level `icon` for a Material Symbols name.
 ///
+/// `options` declares per-connection settings. The host renders them in the
+/// setup form and the library settings sheet, stores the chosen values in the
+/// config, and publishes them to every plugin call as
+/// `__groovybox_config__.options`. See [ProviderOption] for the shape.
+///
 /// The JS entry point is synchronous — no `await`, no `fetch` — because every
 /// network step belongs to the host: a function answers either its result
 /// (`{ok: true, ...}` / `{ok: false, error}`) or a request to perform
@@ -38,6 +55,8 @@
 library;
 
 import 'package:flutter/foundation.dart';
+
+import '../provider_options.dart';
 
 /// One connectable library a plugin contributes.
 class PluginProvider {
@@ -73,6 +92,13 @@ class PluginProvider {
   /// could not be read. The UI then draws [LibraryKind.pickerIcon] instead.
   final String? iconSvg;
 
+  /// Per-connection settings the provider exposes.
+  ///
+  /// The host renders these in the setup form and the library settings sheet,
+  /// stores the chosen values in `SourceConfig.options`, and publishes them to
+  /// the plugin as `__groovybox_config__.options`.
+  final List<ProviderOption> options;
+
   const PluginProvider({
     required this.pluginId,
     required this.providerId,
@@ -82,6 +108,7 @@ class PluginProvider {
     this.functions = const {},
     this.iconPath,
     this.iconSvg,
+    this.options = const [],
   });
 
   /// Whether [fn] is implemented, and therefore safe to call.
@@ -97,6 +124,7 @@ class PluginProvider {
     functions: functions,
     iconPath: iconPath,
     iconSvg: svg,
+    options: options,
   );
 
   /// Whether two providers name the same library.
@@ -166,6 +194,7 @@ List<PluginProvider> providersFromManifest({
             : const {},
         iconPath: _nonEmptyString(entry['icon']),
         iconSvg: _nonEmptyString(entry['iconSvg']),
+        options: ProviderOption.listFromManifest(entry['options']),
       ),
     );
   }

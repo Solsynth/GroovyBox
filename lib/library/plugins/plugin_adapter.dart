@@ -1,4 +1,5 @@
 import '../http_cache.dart';
+import '../provider_options.dart';
 import '../source.dart';
 import 'plugin_host.dart';
 import 'plugin_schema.dart';
@@ -13,11 +14,14 @@ import 'plugin_source.dart';
 /// Only ever offered when a host exists (`pluginProvidersProvider` is empty
 /// otherwise), so [host] is non-null here; [PluginSource] still treats a host
 /// that lost its plugin as a missing library rather than a crash.
-class PluginAdapter implements LibraryAdapter {
+class PluginAdapter implements ConfigurableAdapter {
   PluginAdapter(this.provider, {required this.host});
 
   final PluginProvider provider;
   final PluginHost host;
+
+  @override
+  List<ProviderOption> get options => provider.options;
 
 
   /// Offered wherever a host exists: whether the platform can run plugins at

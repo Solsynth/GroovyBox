@@ -232,6 +232,7 @@ class PluginHost extends ChangeNotifier {
     required String fn,
     Map<String, dynamic> args = const {},
     Map<String, String> auth = const {},
+    Map<String, String> options = const {},
     String baseUrl = '',
     int maxRoundTrips = 8,
     CachePolicy cachePolicy = CachePolicy.medium,
@@ -246,7 +247,10 @@ class PluginHost extends ChangeNotifier {
     }
 
     runtime.setGlobal('__groovybox_auth__', auth);
-    runtime.setGlobal('__groovybox_config__', {'baseUrl': baseUrl});
+    runtime.setGlobal('__groovybox_config__', {
+      'baseUrl': baseUrl,
+      'options': options,
+    });
 
     var payload = <String, dynamic>{...args};
     var roundTrips = 0;

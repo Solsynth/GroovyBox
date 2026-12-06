@@ -67,6 +67,7 @@ class ApplePlayer {
   Timer? _clock;
   bool _started = false;
   String? _configuredSourceId;
+  String? _configuredPlayback;
 
   /// Whether the current source is played by MusicKit JS. Only the JS player
   /// exposes an app-settable volume; the native SDKs leave it to the OS.
@@ -196,20 +197,27 @@ class ApplePlayer {
       return;
     }
     final sourceId = songs.first.sourceId;
-    if (_configuredSourceId != sourceId) {
+    final playback = source.config.options['playback'];
+    if (_configuredSourceId != sourceId ||
+        _configuredPlayback != (playback ?? '')) {
       final auth = source.config.auth;
       final devToken = auth['developerToken'];
       final userToken = auth['userToken'];
       final authMode = auth['authMode'];
-      _webPlayer = authMode == 'web_js';
+      // The explicit playback option wins; a config from before the option
+      // existed falls back to the web sign-in marker.
+      final useWeb =
+          playback == 'web' || (playback == null && authMode == 'web_js');
+      _webPlayer = useWeb;
       if (devToken != null || userToken != null) {
         await _client.configure(
           developerToken: devToken,
           musicUserToken: userToken,
-          authMode: authMode,
+          authMode: useWeb ? 'web_js' : null,
         );
       }
       _configuredSourceId = sourceId;
+      _configuredPlayback = playback ?? '';
     }
     // A station is queued alone: the system generates the station's own
     // endless run, and handing it a second item would cut that run short.

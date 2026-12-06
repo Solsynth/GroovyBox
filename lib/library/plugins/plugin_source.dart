@@ -3,6 +3,7 @@ import 'dart:async';
 import '../http_cache.dart';
 import '../lyrics.dart';
 import '../models.dart';
+import '../provider_options.dart';
 import '../source.dart';
 import 'plugin_host.dart';
 import 'plugin_schema.dart';
@@ -63,6 +64,10 @@ class PluginSource extends LibrarySource
   @override
   String? get iconSvg => _provider?.iconSvg;
 
+  /// The settings this provider declared in its manifest.
+  @override
+  List<ProviderOption> get optionDefinitions => _provider?.options ?? const [];
+
   /// The provider this config was connected to, when its plugin still declares
   /// it. Null means the manifest changed under a stored config.
   PluginProvider? get _provider => host?.providers
@@ -99,6 +104,7 @@ class PluginSource extends LibrarySource
       args: args,
       auth: config.auth,
       baseUrl: config.baseUrl,
+      options: config.options,
       // A provider's reads are listings; a random draw is the one function
       // whose answer is meant to differ on every call. Playback URLs are
       // minted with an expiry, so a cached HTTP answer can hand the player a

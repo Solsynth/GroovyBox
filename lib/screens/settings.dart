@@ -16,6 +16,7 @@ import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
@@ -27,6 +28,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
+import 'package:groovy_box/widgets/provider_options.dart';
 import 'package:groovy_box/widgets/release_sheet.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -759,6 +761,13 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
                               )
                             : const Icon(Symbols.download_rounded),
                       ),
+                    if (source.optionDefinitions.isNotEmpty)
+                      IconButton(
+                        tooltip: 'settingsLibraryOptions'.tr(),
+                        onPressed: () =>
+                            _editSourceOptions(context, ref, source),
+                        icon: const Icon(Symbols.tune_rounded),
+                      ),
                     IconButton(
                       tooltip: 'settingsRenameLibrary'.tr(),
                       onPressed: () => _renameSource(context, ref, source),
@@ -853,6 +862,31 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
     );
     if (name == null || name.trim().isEmpty) return;
     await ref.read(sourceStoreProvider.notifier).rename(source.id, name);
+  }
+
+  /// Edits a connection's provider settings (playback engine, etc.).
+  Future<void> _editSourceOptions(
+    BuildContext context,
+    WidgetRef ref,
+    LibrarySource source,
+  ) async {
+    final values = {
+      ...ProviderOption.defaultsOf(source.optionDefinitions),
+      ...source.config.options,
+    };
+    final saved = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => _SourceOptionsSheet(
+        title: source.displayName,
+        options: source.optionDefinitions,
+        values: values,
+      ),
+    );
+    if (saved == null) return;
+    await ref
+        .read(sourceStoreProvider.notifier)
+        .updateOptions(source.id, saved);
   }
 
   Future<void> _confirmRemove(
@@ -1791,3 +1825,67 @@ class _PreferredSourceTile extends ConsumerWidget {
 /// Not the empty string: [DropdownButton] reads `''` as "nothing selected",
 /// and not null, for the same reason `_systemValue` is a word of its own.
 const _rowSourceValue = 'row';
+
+/// Edits one connection's provider-declared settings.
+///
+/// The same [ProviderOptionsForm] the setup screen uses, so a built-in
+/// provider and a plugin expose options with one visual language.
+class _SourceOptionsSheet extends StatefulWidget {
+  const _SourceOptionsSheet({
+    required this.title,
+    required this.options,
+    required this.values,
+  });
+
+  final String title;
+  final List<ProviderOption> options;
+  final Map<String, String> values;
+
+  @override
+  State<_SourceOptionsSheet> createState() => _SourceOptionsSheetState();
+}
+
+class _SourceOptionsSheetState extends State<_SourceOptionsSheet> {
+  late final Map<String, String> _values = {...widget.values};
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          SolSpace.xl,
+          SolSpace.xl,
+          SolSpace.xl,
+          SolSpace.xl + bottomInset,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: SolSpace.md),
+            ProviderOptionsForm(
+              options: widget.options,
+              values: _values,
+              onChanged: (key, value) =>
+                  setState(() => _values[key] = value),
+            ),
+            const SizedBox(height: SolSpace.lg),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(_values),
+              child: Text('commonSave'.tr()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -348,7 +348,9 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   static bool _appleSourceOwnsVolume(LibrarySource source) {
     if (!_appleWebPlayerPlatform) return false;
     if (kIsWeb || Platform.isWindows || Platform.isLinux) return true;
-    return source.config.auth['authMode'] == 'web_js';
+    final playback = source.config.options['playback'];
+    final authMode = source.config.auth['authMode'];
+    return playback == 'web' || (playback == null && authMode == 'web_js');
   }
 
   /// Lazily built: a device that never opens an Apple Music library never

@@ -96,13 +96,25 @@ class SourceStore extends Notifier<List<SourceConfig>> {
     final next = [
       for (final config in state)
         if (config.id == sourceId)
-          SourceConfig(
-            id: config.id,
-            kind: config.kind,
-            baseUrl: config.baseUrl,
-            displayName: trimmed,
-            auth: config.auth,
-          )
+          config.copyWith(displayName: trimmed)
+        else
+          config,
+    ];
+    await _persist(next);
+  }
+
+  /// Replaces the provider settings of one connection.
+  ///
+  /// The keys are the provider's own; a value that is no longer declared is
+  /// kept and simply ignored by the source, so a downgrade does not lose it.
+  Future<void> updateOptions(
+    String sourceId,
+    Map<String, String> options,
+  ) async {
+    final next = [
+      for (final config in state)
+        if (config.id == sourceId)
+          config.copyWith(options: Map.unmodifiable(options))
         else
           config,
     ];
@@ -130,7 +142,8 @@ class SourceStore extends Notifier<List<SourceConfig>> {
       } else {
         if (existing.baseUrl != source.baseUrl ||
             existing.displayName != source.displayName ||
-            !mapEquals(existing.auth, source.auth)) {
+            !mapEquals(existing.auth, source.auth) ||
+            !mapEquals(existing.options, source.options)) {
           currentMap[source.id] = source;
           addedOrUpdated++;
         }

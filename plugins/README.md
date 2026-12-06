@@ -80,6 +80,41 @@ the provider entry with the SVG markup itself:
 Use `currentColor` for parts that should follow the app's theme. SVG scripts
 and external resources are not run; the markup is only drawn.
 
+### Provider options
+
+A provider can expose per-connection settings. The host renders them in the
+setup form and in the library's settings sheet; the chosen values are stored
+with the connection and published to every plugin call as
+`__groovybox_config__.options`.
+
+```json
+"options": [
+  {
+    "key": "quality",
+    "label": "Stream quality",
+    "description": "Higher quality uses more bandwidth.",
+    "type": "choice",
+    "default": "320",
+    "choices": [
+      { "value": "128", "label": "128 kbps" },
+      { "value": "320", "label": "320 kbps" }
+    ]
+  },
+  { "key": "preferLossless", "label": "Prefer lossless", "type": "toggle", "default": "true" }
+]
+```
+
+`type` is `choice`, `toggle` or `text`; `key` and `label` are required, and
+`label`/`description` may be translation keys or literal text. Read the value
+synchronously:
+
+```js
+function streamUri(args) {
+  var quality = __groovybox_config__.options.quality || '320';
+  // ...
+}
+```
+
 ### main.js
 
 JS runs in a sandbox and is **synchronous**: no `await`, no `fetch`, no

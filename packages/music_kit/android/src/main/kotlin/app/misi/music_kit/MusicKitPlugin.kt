@@ -298,6 +298,9 @@ class MusicKitPlugin :
         webAppName = call.argument<String>("appName") ?: "GroovyBox"
         webAppBuild = call.argument<String>("appBuild") ?: "1.0.0"
         if (useWebPlayer) {
+            // One backend owns the output: switching to the WebView must
+            // silence the native controller, and vice versa.
+            releasePlayer()
             ensureWebPlayer()?.configure(
                 webDeveloperToken,
                 webMusicUserToken,
