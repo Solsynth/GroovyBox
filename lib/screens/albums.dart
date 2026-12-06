@@ -264,21 +264,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   ],
                 ),
               ),
-              // The album's description is not part of the tracklist branch:
-              // a source that answers with no tracks still has a record to
-              // describe, and the page should not go blank where it could say
-              // what the album is.
-              if (profile != null)
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      EntityFacts(metadata: profile),
-                      EntityProse(metadata: profile, title: 'albumsAbout'.tr()),
-                      EntityLinks(metadata: profile),
-                    ],
-                  ),
-                ),
               ...tracks.when(
                 // Nothing to list and nothing to describe it: the record really
                 // is unavailable. When the fleet has the tracklist, that block
@@ -525,6 +510,21 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   ),
                 ),
               ],
+              // The record's own note sits after its tracklist: the tracks are
+              // what the page is for, and a long summary above them would push
+              // the first song off the opening screen. A record with nothing
+              // playable still gets its note here, where the page would
+              // otherwise end on "not held" and say nothing about the album.
+              if (profile != null)
+                SliverToBoxAdapter(
+                  child: EntityOverview(
+                    metadata: profile,
+                    title: 'albumsAbout'.tr(),
+                    // The hero above already states the year when the fleet
+                    // knows it; the note should not say it twice.
+                    showReleaseYear: false,
+                  ),
+                ),
             ],
           ),
         ),

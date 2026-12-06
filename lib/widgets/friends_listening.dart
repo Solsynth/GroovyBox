@@ -6,6 +6,7 @@ import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -164,11 +165,10 @@ class _FriendsRecentShelf extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 256,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
+      child: HoverHorizontalScrollList(
         padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
         itemCount: plays.length,
-        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+        separatorWidth: SolSpace.md,
         itemBuilder: (context, index) => _FriendRecentCard(play: plays[index]),
       ),
     );

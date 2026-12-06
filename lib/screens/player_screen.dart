@@ -1817,41 +1817,46 @@ class _TrackCopy extends ConsumerWidget {
         ),
         const SizedBox(height: 4),
         // The credit line: the artist, then the album, each tappable when the
-        // track carries its id. Centered copy centers it; a left-aligned one
-        // keeps the line starting at the same edge as the title.
-        Wrap(
-          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
-          spacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        // track carries its id. Kept to a single row: a long pair of names
+        // wrapping onto a second line pushed the controls down, so each credit
+        // is flexible and ellipsizes rather than the line growing.
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment:
+              centered ? MainAxisAlignment.center : MainAxisAlignment.start,
           children: [
-            if (artistRef != null)
-              _CreditLink(
-                label: playing.artist ?? playing.subtitle,
-                onTap: () => context.router.push(
-                  ArtistDetailRoute(
-                    sourceId: artistRef.sourceId,
-                    artistId: artistRef.id,
-                    artistName: playing.artist ?? playing.subtitle,
-                  ),
-                ),
-              )
-            else
-              _CreditText(label: playing.subtitle, centered: centered),
+            Flexible(
+              child: artistRef != null
+                  ? _CreditLink(
+                      label: playing.artist ?? playing.subtitle,
+                      onTap: () => context.router.push(
+                        ArtistDetailRoute(
+                          sourceId: artistRef.sourceId,
+                          artistId: artistRef.id,
+                          artistName: playing.artist ?? playing.subtitle,
+                        ),
+                      ),
+                    )
+                  : _CreditText(label: playing.subtitle, centered: centered),
+            ),
             if (albumCredit != null) ...[
+              const SizedBox(width: 6),
               _CreditText(label: '·', centered: centered),
-              if (albumRef != null)
-                _CreditLink(
-                  label: albumCredit,
-                  onTap: () => context.router.push(
-                    AlbumDetailRoute(
-                      sourceId: albumRef.sourceId,
-                      albumId: albumRef.id,
-                      albumName: albumCredit,
-                    ),
-                  ),
-                )
-              else
-                _CreditText(label: albumCredit, centered: centered),
+              const SizedBox(width: 6),
+              Flexible(
+                child: albumRef != null
+                    ? _CreditLink(
+                        label: albumCredit,
+                        onTap: () => context.router.push(
+                          AlbumDetailRoute(
+                            sourceId: albumRef.sourceId,
+                            albumId: albumRef.id,
+                            albumName: albumCredit,
+                          ),
+                        ),
+                      )
+                    : _CreditText(label: albumCredit, centered: centered),
+              ),
             ],
           ],
         ),

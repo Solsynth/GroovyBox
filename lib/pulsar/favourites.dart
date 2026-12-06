@@ -196,6 +196,16 @@ class SolarFavouriteResolver {
       if (byIdentity != null) return byIdentity;
     }
     if (!search) return null;
+    return this.search(item);
+  }
+
+  /// The wide search for an entry no link or known track could name.
+  ///
+  /// Separated from [resolve] so a page can publish the copies it already
+  /// holds and fill the rest in afterwards: one search fans out to every
+  /// library, and waiting for a list of them before drawing a single row made
+  /// a long favourites page look empty until it had answered.
+  Future<LibrarySong?> search(CatalogItem item) async {
     final query = [item.title, ?item.subtitle].join(' ');
     if (query.trim().isEmpty) return null;
     try {

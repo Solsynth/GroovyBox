@@ -14,6 +14,7 @@ import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_card.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/collection_menu.dart';
@@ -353,14 +354,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: 172,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
+                  child: HoverHorizontalScrollList(
                     padding: const EdgeInsets.symmetric(
                       horizontal: SolSpace.xl,
                     ),
                     itemCount: visible.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(width: SolSpace.md),
+                    separatorWidth: SolSpace.md,
                     itemBuilder: (context, index) => SizedBox(
                       width: 136,
                       child: ArtistCard(

@@ -39,6 +39,7 @@ class HoverHorizontalScrollList extends HookWidget {
     final canScrollRight = useState(false);
 
     void updateScrollState() {
+      if (!context.mounted) return;
       if (!controller.hasClients) {
         canScrollLeft.value = false;
         canScrollRight.value = false;
@@ -103,18 +104,26 @@ class HoverHorizontalScrollList extends HookWidget {
           Positioned.fill(
             child: ScrollConfiguration(
               behavior: scrollBehavior,
-              child: NotificationListener<ScrollEndNotification>(
-                onNotification: (notification) {
-                  snapToItemBoundary();
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => updateScrollState(),
+                  );
                   return false;
                 },
-                child: ListView.separated(
-                  controller: controller,
-                  scrollDirection: Axis.horizontal,
-                  padding: padding,
-                  itemCount: itemCount,
-                  separatorBuilder: (_, _) => SizedBox(width: separatorWidth),
-                  itemBuilder: itemBuilder,
+                child: NotificationListener<ScrollEndNotification>(
+                  onNotification: (notification) {
+                    snapToItemBoundary();
+                    return false;
+                  },
+                  child: ListView.separated(
+                    controller: controller,
+                    scrollDirection: Axis.horizontal,
+                    padding: padding,
+                    itemCount: itemCount,
+                    separatorBuilder: (_, _) => SizedBox(width: separatorWidth),
+                    itemBuilder: itemBuilder,
+                  ),
                 ),
               ),
             ),

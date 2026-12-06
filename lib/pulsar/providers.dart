@@ -474,7 +474,8 @@ class FriendListeningFeed extends AsyncNotifier<List<FriendListening>> {
     ];
   }
 
-  Future<void> refresh() => ref.read(friendsOverviewProvider.notifier).refresh();
+  Future<void> refresh() =>
+      ref.read(friendsOverviewProvider.notifier).refresh();
 }
 
 /// What the account's friends played recently (Pulsar scrobble history across
@@ -941,33 +942,67 @@ Future<bool> solarFavouriteState(Ref ref, LibrarySong song) async {
 /// Index-aligned with [pulsarFavouritesProvider]: null where no connected
 /// library holds the recording. Dropping the entry instead would shift every
 /// row after it onto the wrong track, and the account's order is the truth.
+///
+/// The list is published as soon as the local lookups answer. The wide search
+/// for entries no link or known track could name runs afterwards, one at a
+/// time, and updates the list as each answer arrives: a page that waited for
+/// every search before drawing its first playable row made a long favourites
+/// list look empty until the user had scrolled through it.
 @riverpod
-Future<List<LibrarySong?>> solarFavouriteSongs(Ref ref) async {
-  final items = await ref.watch(pulsarFavouritesProvider.future);
-  final resolver = ref.watch(solarFavouriteResolverProvider);
-  final connected = ref.watch(librarySourceByIdProvider).keys.toSet();
-  var searches = 0;
-  final songs = <LibrarySong?>[];
-  for (final item in items) {
+class SolarFavouriteSongs extends _$SolarFavouriteSongs {
+  @override
+  Future<List<LibrarySong?>> build() async {
+    final items = await ref.watch(pulsarFavouritesProvider.future);
+    final resolver = ref.watch(solarFavouriteResolverProvider);
+    final songs = await Future.wait([
+      for (final item in items) _resolveLocal(resolver, item),
+    ]);
+    // A timer, not a microtask: the value this build returns has to be
+    // published before a search may write over it.
+    Timer.run(() {
+      if (!ref.mounted) return;
+      unawaited(_searchMissing(items, songs));
+    });
+    return songs;
+  }
+
+  Future<LibrarySong?> _resolveLocal(
+    SolarFavouriteResolver resolver,
+    PlaylistItem item,
+  ) {
     final track = item.catalogItem;
     // An album or a playlist is not a recording: there is nothing to resolve,
     // and asking for one as a track would put an unrelated song on its row.
     // The null keeps the list index-aligned with the account's order.
-    if (track == null || item.kind.isCollection) {
-      songs.add(null);
-      continue;
-    }
-    final search = searches < solarFavouriteSearchBudget;
-    final song = await resolver.resolve(track, search: search);
-    if (song == null) {
-      if (search) searches++;
-      songs.add(null);
-      continue;
-    }
-    if (!connected.contains(song.sourceId)) searches++;
-    songs.add(song);
+    if (track == null || item.kind.isCollection) return Future.value(null);
+    return resolver.resolve(track);
   }
-  return songs;
+
+  /// Fills in the entries no link or known track could name.
+  ///
+  /// Only as many searches as the budget allows, and only one at a time: each
+  /// is a request to every library, so a page open must not become a fan-out.
+  Future<void> _searchMissing(
+    List<PlaylistItem> items,
+    List<LibrarySong?> songs,
+  ) async {
+    var searches = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (searches >= solarFavouriteSearchBudget) return;
+      final item = items[i];
+      final track = item.catalogItem;
+      if (track == null || item.kind.isCollection || songs[i] != null) {
+        continue;
+      }
+      final song = await ref.read(solarFavouriteResolverProvider).search(track);
+      searches++;
+      if (song == null || !ref.mounted) continue;
+      final next = [...songs];
+      next[i] = song;
+      songs[i] = song;
+      state = AsyncData(next);
+    }
+  }
 }
 
 /// The fleet-side library scope for a collection favourite's key.

@@ -159,11 +159,7 @@ class _BodyState extends ConsumerState<_Body> {
         heightFactor: 0.72,
         child: ListView(
           padding: const EdgeInsets.only(bottom: SolSpace.xxl),
-          children: [
-            EntityFacts(metadata: profile),
-            EntityProse(metadata: profile),
-            EntityLinks(metadata: profile),
-          ],
+          children: [EntityOverview(metadata: profile)],
         ),
       ),
     );
@@ -301,8 +297,11 @@ class _BodyState extends ConsumerState<_Body> {
                               }
                             : null,
                         onInfo: profile?.prose != null
-                            ? () =>
-                                  _openAboutSheet(context, displayTitle, profile!)
+                            ? () => _openAboutSheet(
+                                context,
+                                displayTitle,
+                                profile!,
+                              )
                             : null,
                       ),
                     ),
@@ -427,16 +426,10 @@ class _BodyState extends ConsumerState<_Body> {
                     ],
                     if (profile != null)
                       SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: SolSpace.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              EntityFacts(metadata: profile),
-                              EntityProse(metadata: profile),
-                              EntityLinks(metadata: profile),
-                            ],
-                          ),
+                        child: EntityOverview(
+                          metadata: profile,
+                          // The hero's subtitle already carries the lifespan.
+                          showLifespan: false,
                         ),
                       )
                     else if (profileState.isLoading && albums.isNotEmpty)
@@ -452,9 +445,9 @@ class _BodyState extends ConsumerState<_Body> {
                             'artistsBioLoading'.tr(),
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                           ),
                         ),
@@ -1240,9 +1233,9 @@ class _FleetSection extends ConsumerWidget {
                           ),
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                         ),
                 ),

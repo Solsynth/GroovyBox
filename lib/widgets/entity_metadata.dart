@@ -1,36 +1,74 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
+import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// The description a page draws under an artist's or album's hero: the
-/// biography MusicBrainz pointed at on Wikipedia, in the reader's language
-/// when it exists.
+/// The fleet's knowledge of one artist or album, as a single liner-note block:
+/// what the record is, what it says about itself, and where to read more.
 ///
-/// It is a *section*, not part of the hero: the hero is one block that has to
-/// stay the same height on every page, and prose is the one thing whose
-/// length the page cannot predict. Here it can grow, and the page's own
-/// content below keeps its place.
-class EntityProse extends StatelessWidget {
+/// Facts, prose and links used to be three sibling widgets with three gutters
+/// and two headers, which read as three unrelated notes. They are one thing,
+/// so they share one card and one rhythm: a compact dateline of facts, the
+/// prose beneath it, and a quiet footer carrying the source and the outward
+/// links. The article the prose was drawn from is not drawn twice.
+class EntityOverview extends StatelessWidget {
   final PulsarEntityMetadata metadata;
 
-  /// What the section is called: "About". A section header rather than a
-  /// heading over the text, so it matches every other block on the page.
+  /// What the block is called: "About this album" on an album, "About" on an
+  /// artist.
   final String? title;
 
-  const EntityProse({super.key, required this.metadata, this.title});
+  /// The hero above may already state the release year or the act's lifespan;
+  /// repeating them here would read as two records of the same fact.
+  final bool showReleaseYear;
+  final bool showLifespan;
+
+  const EntityOverview({
+    super.key,
+    required this.metadata,
+    this.title,
+    this.showReleaseYear = true,
+    this.showLifespan = true,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final prose = metadata.prose;
-    if (prose == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final prose = metadata.prose;
     final source = metadata.proseSource;
-    final article = metadata.wikipedia;
+    final links = _links();
+
+    // Attributes a reader scans read as one line — "Album · Japan · 1973 ·
+    // 1.2M plays" — while genres stay pills, because they are tags rather
+    // than a description of the record.
+    final dateline =
+        [
+              metadata.artist?.type,
+              metadata.origin,
+              if (showReleaseYear) metadata.releaseDate?.split('-').first,
+              if (showLifespan) metadata.lifespan,
+              if (metadata.scrobbleCount > 0)
+                'entityPlays'.plural(metadata.scrobbleCount),
+            ]
+            .whereType<String>()
+            .map((fact) => fact.trim())
+            .where((fact) {
+              return fact.isNotEmpty;
+            })
+            .join('  ·  ');
+    final genres = metadata.genres.take(4).toList();
+
+    final hasFacts = dateline.isNotEmpty || genres.isNotEmpty;
+    final hasFooter = source != null || links.isNotEmpty;
+
+    if (prose == null && !hasFacts && !hasFooter) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -43,125 +81,138 @@ class EntityProse extends StatelessWidget {
             SolSpace.xxl,
             SolSpace.sm,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                prose,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  height: 1.55,
-                ),
-              ),
-              if (source != null || article != null) ...[
-                const SizedBox(height: SolSpace.sm),
-                Wrap(
-                  spacing: SolSpace.md,
-                  runSpacing: SolSpace.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (source != null)
-                      Text(
-                        'entityProseSource'.tr(args: [source]),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant.withValues(
-                            alpha: 0.75,
+          child: IslandCard(
+            padding: const EdgeInsets.all(SolSpace.xl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (hasFacts)
+                  Wrap(
+                    spacing: SolSpace.sm,
+                    runSpacing: SolSpace.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (dateline.isNotEmpty)
+                        Text(
+                          dateline,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            letterSpacing: 0.1,
                           ),
                         ),
+                      for (final genre in genres) _FactPill(label: genre),
+                    ],
+                  ),
+                if (prose != null) ...[
+                  if (hasFacts) const SizedBox(height: SolSpace.lg),
+                  // A liner note is read, not skimmed: cap the measure so a
+                  // wide window does not turn a paragraph into a long line.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: Text(
+                      prose,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        height: 1.6,
                       ),
-                    if (article != null)
-                      _LinkButton(label: article.label, url: article.url),
-                  ],
-                ),
+                    ),
+                  ),
+                ],
+                if (hasFooter) ...[
+                  if (hasFacts || prose != null)
+                    const SizedBox(height: SolSpace.lg),
+                  Wrap(
+                    spacing: SolSpace.sm,
+                    runSpacing: SolSpace.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (source != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: SolSpace.xs),
+                          child: Text(
+                            'entityProseSource'.tr(args: [source]),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.72,
+                              ),
+                            ),
+                          ),
+                        ),
+                      for (final link in links)
+                        _LinkButton(label: _labelOf(link), url: link.url),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ],
     );
   }
+
+  /// Every outward link once: the record's own list, plus the article the
+  /// prose was drawn from when the list did not carry it.
+  List<PulsarExternalLink> _links() {
+    final links = <PulsarExternalLink>[];
+    final seen = <String>{};
+    for (final link in metadata.externalLinks) {
+      final url = link.url.trim();
+      if (url.isEmpty || !seen.add(url)) continue;
+      links.add(link);
+    }
+    final article = metadata.wikipedia;
+    final url = article?.url.trim() ?? '';
+    if (article != null && url.isNotEmpty && seen.add(url)) {
+      links.add(article);
+    }
+    return links;
+  }
+
+  /// A link's own label, falling back to its platform and finally its URL so
+  /// a row never renders as an empty pill.
+  static String _labelOf(PulsarExternalLink link) {
+    final label = link.label.trim();
+    if (label.isNotEmpty) return label;
+    final platform = link.platform.trim();
+    return platform.isNotEmpty ? platform : link.url;
+  }
 }
 
-/// The facts line under a hero: what kind of act this is, where they are
-/// from, and when.
-///
-/// One row of chips rather than a sentence, because these are attributes a
-/// reader scans — "Japanese · Group · 1991" — and a sentence would make them
-/// read as prose that happens to mention facts.
-class EntityFacts extends StatelessWidget {
-  final PulsarEntityMetadata metadata;
+/// A genre, as a quiet tag on the overview's dateline.
+class _FactPill extends StatelessWidget {
+  final String label;
 
-  const EntityFacts({super.key, required this.metadata});
+  const _FactPill({required this.label});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final facts = <Widget>[];
-    final profile = metadata.artist;
-
-    void add(String label) {
-      facts.add(
-        Chip(
-          label: Text(label),
-          visualDensity: VisualDensity.compact,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
+    final colorScheme = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(SolRadius.chip),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: SolSpace.sm + 2,
+          vertical: SolSpace.xs + 1,
         ),
-      );
-    }
-
-    final type = profile?.type;
-    if (type != null && type.trim().isNotEmpty) add(type);
-    final origin = metadata.origin;
-    if (origin != null) add(origin);
-    final lifespan = metadata.lifespan;
-    // An album's year is a fact about the record in the same way an artist's
-    // span is about the act; the hero no longer carries a facts line, so the
-    // chip row is where it lives.
-    final release = metadata.releaseDate;
-    if (release != null && release.trim().isNotEmpty) {
-      add(release.split('-').first);
-    }
-    if (lifespan != null) add(lifespan);
-    if (metadata.scrobbleCount > 0) {
-      add('entityPlays'.plural(metadata.scrobbleCount));
-    }
-
-    final genres = metadata.genres.take(4).toList();
-    for (final genre in genres) {
-      facts.add(
-        Chip(
-          label: Text(genre),
-          visualDensity: VisualDensity.compact,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
-          backgroundColor: theme.colorScheme.secondaryContainer,
-          labelStyle: theme.textTheme.labelMedium?.copyWith(
-            color: theme.colorScheme.onSecondaryContainer,
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontSize: 12,
+            color: colorScheme.onSecondaryContainer,
           ),
         ),
-      );
-    }
-
-    if (facts.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SolSpace.xxl,
-        0,
-        SolSpace.xxl,
-        SolSpace.sm,
-      ),
-      child: Wrap(
-        spacing: SolSpace.sm,
-        runSpacing: SolSpace.sm,
-        children: facts,
       ),
     );
   }
 }
 
 /// One external link — MusicBrainz, Wikipedia, the artist's own site — as a
-/// quiet text button.
+/// small tonal pill so it reads as a destination rather than another fact.
 class _LinkButton extends StatelessWidget {
   final String label;
   final String url;
@@ -171,47 +222,30 @@ class _LinkButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (url.trim().isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     return TextButton.icon(
       onPressed: () =>
           launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
-      icon: const Icon(Symbols.open_in_new_rounded, size: 16),
-      label: Text(label),
+      icon: Icon(
+        Symbols.open_in_new_rounded,
+        size: 15,
+        color: colorScheme.onSurfaceVariant,
+      ),
+      label: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 240),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
       style: TextButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm),
-        minimumSize: Size.zero,
+        foregroundColor: colorScheme.onSurface,
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        textStyle: theme.textTheme.labelMedium?.copyWith(fontSize: 12),
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm + 2),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-    );
-  }
-}
-
-/// The record's outward links, as one row under the page's own content.
-class EntityLinks extends StatelessWidget {
-  final PulsarEntityMetadata metadata;
-
-  const EntityLinks({super.key, required this.metadata});
-
-  @override
-  Widget build(BuildContext context) {
-    final links = metadata.externalLinks
-        .where((link) => link.url.trim().isNotEmpty)
-        .toList();
-    if (links.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SolSpace.xxl,
-        SolSpace.xs,
-        SolSpace.xxl,
-        SolSpace.sm,
-      ),
-      child: Wrap(
-        spacing: SolSpace.sm,
-        runSpacing: SolSpace.xs,
-        children: [
-          for (final link in links)
-            _LinkButton(label: link.label, url: link.url),
-        ],
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(SolRadius.chip),
+        ),
       ),
     );
   }

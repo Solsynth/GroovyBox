@@ -13,6 +13,7 @@ import 'package:groovy_box/pulsar/lyrics_providers.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -375,11 +376,15 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
     if (rows.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: 84,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(SolSpace.xl, 0, SolSpace.xl, SolSpace.sm),
+      child: HoverHorizontalScrollList(
+        padding: const EdgeInsets.fromLTRB(
+          SolSpace.xl,
+          0,
+          SolSpace.xl,
+          SolSpace.sm,
+        ),
         itemCount: rows.length,
-        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.sm),
+        separatorWidth: SolSpace.sm,
         itemBuilder: (context, index) {
           final contribution = rows[index];
           return _SuggestionChip(

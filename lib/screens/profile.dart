@@ -96,11 +96,32 @@ class ProfileScreen extends ConsumerWidget {
     for (final scrobble in recentScrobbles) {
       latestByAccount.putIfAbsent(scrobble.accountId, () => scrobble);
     }
+    final list = friends.value;
+    final liveCount = list == null
+        ? 0
+        : list.where((f) => f.nowPlaying != null).length;
     return [
-      SectionLabel('networkFriendsTitle'.tr()),
+      SectionLabel(
+        'networkFriendsTitle'.tr(),
+        trailing: list != null && list.isNotEmpty
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: SolSpace.xs,
+                children: [
+                  if (liveCount > 0)
+                    _CountPill(
+                      icon: Symbols.graphic_eq_rounded,
+                      label: '$liveCount',
+                      accent: true,
+                    ),
+                  _CountPill(label: '${list.length}'),
+                ],
+              )
+            : null,
+      ),
       ...switch (friends) {
         AsyncValue(value: final List<FriendListening> list) => [
-          _NetworkFriendsCard(
+          _NetworkFriendsStrip(
             friends: list,
             latestByAccount: latestByAccount,
           ),
@@ -259,13 +280,14 @@ class _Identity extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SolSpace.xxl,
-        SolSpace.md,
-        SolSpace.md,
-        SolSpace.lg,
+    return IslandCard(
+      margin: const EdgeInsets.fromLTRB(
+        SolSpace.xl,
+        SolSpace.sm,
+        SolSpace.xl,
+        SolSpace.sm,
       ),
+      padding: const EdgeInsets.all(SolSpace.xl),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -515,8 +537,12 @@ class _TasteBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        IslandCard(
+          margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+          padding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.lg,
+            vertical: SolSpace.lg,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1111,28 +1137,60 @@ class _DeviceRecent extends ConsumerWidget {
   }
 }
 
-/// The account's friends on the Solar Network, ordered with live listeners
-/// first, then most recently active, then alphabetically.
-class _NetworkFriendsCard extends StatefulWidget {
+class _CountPill extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool accent;
+
+  const _CountPill({required this.label, this.icon, this.accent = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = accent ? scheme.primaryContainer : scheme.surfaceContainerHigh;
+    final fg = accent ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: fg,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The account's friends on the Solar Network, rendered as a horizontal strip
+/// of tactile profile cards ordered with live listeners first, then most
+/// recently active, then alphabetically.
+class _NetworkFriendsStrip extends StatelessWidget {
   final List<FriendListening> friends;
   final Map<String, PulsarScrobble> latestByAccount;
 
-  const _NetworkFriendsCard({
+  const _NetworkFriendsStrip({
     required this.friends,
     required this.latestByAccount,
   });
 
   @override
-  State<_NetworkFriendsCard> createState() => _NetworkFriendsCardState();
-}
-
-class _NetworkFriendsCardState extends State<_NetworkFriendsCard> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (widget.friends.isEmpty) {
+    if (friends.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
         child: Text(
@@ -1144,13 +1202,13 @@ class _NetworkFriendsCardState extends State<_NetworkFriendsCard> {
       );
     }
 
-    final sorted = [...widget.friends]
+    final sorted = [...friends]
       ..sort((a, b) {
         final aLive = a.nowPlaying != null ? 0 : 1;
         final bLive = b.nowPlaying != null ? 0 : 1;
         if (aLive != bLive) return aLive.compareTo(bLive);
-        final aRecent = widget.latestByAccount[a.account.id]?.playedAt;
-        final bRecent = widget.latestByAccount[b.account.id]?.playedAt;
+        final aRecent = latestByAccount[a.account.id]?.playedAt;
+        final bRecent = latestByAccount[b.account.id]?.playedAt;
         if (aRecent != null && bRecent != null) {
           final cmp = bRecent.compareTo(aRecent);
           if (cmp != 0) return cmp;
@@ -1164,50 +1222,27 @@ class _NetworkFriendsCardState extends State<_NetworkFriendsCard> {
         );
       });
 
-    final total = sorted.length;
-    final canExpand = total > _initialPreviewLimit;
-    final visibleCount = (!canExpand || _expanded)
-        ? total
-        : _initialPreviewLimit;
-
-    return IslandCard(
-      margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-      padding: const EdgeInsets.symmetric(vertical: SolSpace.sm),
-      child: Column(
-        children: [
-          for (var i = 0; i < visibleCount; i++)
-            _NetworkFriendRow(
-              friend: sorted[i],
-              latestPlay: widget.latestByAccount[sorted[i].account.id],
-            ),
-          if (canExpand)
-            Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  SolSpace.md,
-                  SolSpace.xs,
-                  SolSpace.md,
-                  0,
-                ),
-                child: _ExpandToggle(
-                  expanded: _expanded,
-                  total: total,
-                  onToggle: () => setState(() => _expanded = !_expanded),
-                ),
-              ),
-            ),
-        ],
+    return SizedBox(
+      height: 152,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: sorted.length,
+        separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+        itemBuilder: (context, index) => _NetworkFriendTile(
+          friend: sorted[index],
+          latestPlay: latestByAccount[sorted[index].account.id],
+        ),
       ),
     );
   }
 }
 
-class _NetworkFriendRow extends StatelessWidget {
+class _NetworkFriendTile extends StatelessWidget {
   final FriendListening friend;
   final PulsarScrobble? latestPlay;
 
-  const _NetworkFriendRow({required this.friend, this.latestPlay});
+  const _NetworkFriendTile({required this.friend, this.latestPlay});
 
   @override
   Widget build(BuildContext context) {
@@ -1215,105 +1250,137 @@ class _NetworkFriendRow extends StatelessWidget {
     final scheme = theme.colorScheme;
     final account = friend.account;
     final live = friend.nowPlaying;
+    final isLive = live != null && live.title != null && live.title!.isNotEmpty;
     final avatar = account.avatarUrl;
     final initial = account.displayName.isEmpty
         ? '?'
         : account.displayName.characters.first.toUpperCase();
     final fallback = CircleAvatar(
-      radius: 20,
+      radius: 24,
       backgroundColor: scheme.primaryContainer,
       child: Text(
         initial,
         style: TextStyle(
           color: scheme.onPrimaryContainer,
           fontWeight: FontWeight.w700,
+          fontSize: 18,
         ),
       ),
     );
 
-    final String subtitle;
-    if (live != null && live.title != null && live.title!.isNotEmpty) {
-      subtitle = [
-        live.title!,
-        if (live.subtitle != null && live.subtitle!.isNotEmpty) live.subtitle!,
-      ].join(' · ');
+    final String statusText;
+    final String? metaText;
+    if (isLive) {
+      statusText = live.title!;
+      metaText = live.subtitle;
     } else if (latestPlay != null) {
-      subtitle = [
-        latestPlay!.title,
-        if (latestPlay!.subtitle != null && latestPlay!.subtitle!.isNotEmpty)
-          latestPlay!.subtitle!,
-        formatRelativeTime(latestPlay!.playedAt.toLocal()),
-      ].join(' · ');
+      statusText = latestPlay!.title;
+      metaText = formatRelativeTime(latestPlay!.playedAt.toLocal());
     } else {
-      subtitle = '@${account.name}';
+      statusText = '@${account.name}';
+      metaText = null;
     }
 
-    return InkWell(
-      onTap: () => context.router.push(
-        FriendProfileRoute(
-          accountId: account.id,
-          displayName: account.displayName,
-          handle: account.name,
-          avatarUrl: account.avatarUrl,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: SolSpace.lg,
-          vertical: SolSpace.sm,
-        ),
-        child: Row(
-          children: [
-            SizedBox.square(
-              dimension: 40,
-              child: avatar != null && avatar.isNotEmpty
-                  ? ClipOval(
-                      child: CachedNetworkImage(
-                        url: avatar,
-                        size: 40,
-                        fit: BoxFit.cover,
-                        placeholder: fallback,
-                        errorBuilder: (_, _, _) => fallback,
+    return SizedBox(
+      width: 164,
+      child: IslandCard(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(SolRadius.lg),
+          onTap: () => context.router.push(
+            FriendProfileRoute(
+              accountId: account.id,
+              displayName: account.displayName,
+              handle: account.name,
+              avatarUrl: account.avatarUrl,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(SolSpace.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isLive
+                              ? scheme.primary
+                              : scheme.outlineVariant.withValues(alpha: 0.4),
+                          width: isLive ? 2 : 1,
+                        ),
                       ),
-                    )
-                  : fallback,
-            ),
-            const SizedBox(width: SolSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
+                      child: SizedBox.square(
+                        dimension: 44,
+                        child: avatar != null && avatar.isNotEmpty
+                            ? ClipOval(
+                                child: CachedNetworkImage(
+                                  url: avatar,
+                                  size: 44,
+                                  fit: BoxFit.cover,
+                                  placeholder: fallback,
+                                  errorBuilder: (_, _, _) => fallback,
+                                ),
+                              )
+                            : fallback,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (isLive)
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Symbols.graphic_eq_rounded,
+                          size: 16,
+                          color: scheme.onPrimaryContainer,
+                        ),
+                      )
+                    else
+                      Icon(
+                        Symbols.chevron_right_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                      ),
+                  ],
+                ),
+                const Spacer(),
+                Text(
+                  account.displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: isLive ? scheme.primary : scheme.onSurfaceVariant,
+                    fontWeight: isLive ? FontWeight.w600 : null,
+                  ),
+                ),
+                if (metaText != null && metaText.isNotEmpty)
                   Text(
-                    account.displayName,
+                    metaText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
                     ),
                   ),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: live != null
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
+              ],
             ),
-            const SizedBox(width: SolSpace.sm),
-            Icon(
-              live != null
-                  ? Symbols.graphic_eq_rounded
-                  : Symbols.chevron_right_rounded,
-              size: 18,
-              color: live != null ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-          ],
+          ),
         ),
       ),
     );

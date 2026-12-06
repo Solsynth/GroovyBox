@@ -400,16 +400,19 @@ class FriendListening {
     'activities': [for (final activity in activities) activity.toJson()],
   };
 
-  factory FriendListening.fromJson(Map<String, dynamic> json) =>
-      FriendListening(
-        account: FriendAccount.fromJson(
-          (json['account'] as Map<String, dynamic>?) ?? const {},
-        ),
-        activities: ((json['activities'] as List?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map(PresenceActivity.fromJson)
-            .toList(),
-      );
+  factory FriendListening.fromJson(
+    Map<String, dynamic> json, {
+    String? baseUrl,
+  }) => FriendListening(
+    account: FriendAccount.fromJson(
+      (json['account'] as Map<String, dynamic>?) ?? const {},
+      baseUrl: baseUrl,
+    ),
+    activities: ((json['activities'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(PresenceActivity.fromJson)
+        .toList(),
+  );
 }
 
 /// The slice of a Stargate account this screen renders.
@@ -439,16 +442,27 @@ class FriendAccount {
       },
   };
 
-  factory FriendAccount.fromJson(Map<String, dynamic> json) {
+  factory FriendAccount.fromJson(
+    Map<String, dynamic> json, {
+    String? baseUrl,
+  }) {
     String? avatar;
     final profile = json['profile'] as Map<String, dynamic>?;
     final picture = profile?['picture'];
     if (picture is Map<String, dynamic>) {
       avatar = picture['url'] as String?;
     }
+    final name = json['name'] as String? ?? '';
+    if ((avatar == null || avatar.isEmpty) &&
+        baseUrl != null &&
+        baseUrl.isNotEmpty &&
+        name.isNotEmpty) {
+      final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+      avatar = '$cleanBase/stargate/accounts/$name/picture';
+    }
     return FriendAccount(
       id: json['id']?.toString() ?? '',
-      name: json['name'] as String? ?? '',
+      name: name,
       nick: json['nick'] as String?,
       avatarUrl: avatar,
     );
@@ -501,7 +515,7 @@ class PresenceActivity {
   factory PresenceActivity.fromJson(Map<String, dynamic> json) =>
       PresenceActivity(
         id: json['id']?.toString() ?? '',
-        type: json['type'] as String?,
+        type: (json['type'] ?? json['domain']) as String?,
         accountId: json['account_id']?.toString() ?? '',
         title: json['title'] as String?,
         subtitle: json['subtitle'] as String?,

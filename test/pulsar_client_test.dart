@@ -752,5 +752,43 @@ void main() {
       expect(recorded!.queryParameters['catalog_id'], 'cat-1');
       expect(recorded!.queryParameters['friends_only'], 'true');
     });
+
+    test(
+      'friendsListening reads /stargate/friends/overview and overlays Pulsar presence',
+      () async {
+        final paths = <String>[];
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) async {
+          paths.add(options.path);
+          if (options.path.endsWith('/stargate/friends/overview')) {
+            expect(options.queryParameters['includeOffline'], true);
+            return _MockDioAdapter.json(
+              '[{"account":{"id":"u1","name":"alice","nick":"Alice"},"activities":[]}]',
+              200,
+            );
+          }
+          if (options.path.endsWith('/pulsar/presence/friends/activities')) {
+            return _MockDioAdapter.json(
+              '[{"id":"act-1","account_id":"u1","domain":"music","title":"Shelter","subtitle":"Porter Robinson"}]',
+              200,
+            );
+          }
+          return _MockDioAdapter.json('[]', 404);
+        });
+        final client = PulsarClient(dio: dio, baseUrl: 'https://fleet.example');
+
+        final list = await client.friendsListening(_session);
+        expect(paths, [
+          'https://fleet.example/stargate/friends/overview',
+          'https://fleet.example/pulsar/presence/friends/activities',
+        ]);
+        expect(list, hasLength(1));
+        expect(
+          list.single.account.avatarUrl,
+          'https://fleet.example/stargate/accounts/alice/picture',
+        );
+        expect(list.single.nowPlaying?.title, 'Shelter');
+      },
+    );
   });
 }

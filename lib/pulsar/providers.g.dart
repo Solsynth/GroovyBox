@@ -1703,8 +1703,14 @@ final class SolarFavouriteStateFamily extends $Family
 /// Index-aligned with [pulsarFavouritesProvider]: null where no connected
 /// library holds the recording. Dropping the entry instead would shift every
 /// row after it onto the wrong track, and the account's order is the truth.
+///
+/// The list is published as soon as the local lookups answer. The wide search
+/// for entries no link or known track could name runs afterwards, one at a
+/// time, and updates the list as each answer arrives: a page that waited for
+/// every search before drawing its first playable row made a long favourites
+/// list look empty until the user had scrolled through it.
 
-@ProviderFor(solarFavouriteSongs)
+@ProviderFor(SolarFavouriteSongs)
 final solarFavouriteSongsProvider = SolarFavouriteSongsProvider._();
 
 /// The account's favourites, resolved to the copies this device can play.
@@ -1712,22 +1718,25 @@ final solarFavouriteSongsProvider = SolarFavouriteSongsProvider._();
 /// Index-aligned with [pulsarFavouritesProvider]: null where no connected
 /// library holds the recording. Dropping the entry instead would shift every
 /// row after it onto the wrong track, and the account's order is the truth.
-
+///
+/// The list is published as soon as the local lookups answer. The wide search
+/// for entries no link or known track could name runs afterwards, one at a
+/// time, and updates the list as each answer arrives: a page that waited for
+/// every search before drawing its first playable row made a long favourites
+/// list look empty until the user had scrolled through it.
 final class SolarFavouriteSongsProvider
-    extends
-        $FunctionalProvider<
-          AsyncValue<List<LibrarySong?>>,
-          List<LibrarySong?>,
-          FutureOr<List<LibrarySong?>>
-        >
-    with
-        $FutureModifier<List<LibrarySong?>>,
-        $FutureProvider<List<LibrarySong?>> {
+    extends $AsyncNotifierProvider<SolarFavouriteSongs, List<LibrarySong?>> {
   /// The account's favourites, resolved to the copies this device can play.
   ///
   /// Index-aligned with [pulsarFavouritesProvider]: null where no connected
   /// library holds the recording. Dropping the entry instead would shift every
   /// row after it onto the wrong track, and the account's order is the truth.
+  ///
+  /// The list is published as soon as the local lookups answer. The wide search
+  /// for entries no link or known track could name runs afterwards, one at a
+  /// time, and updates the list as each answer arrives: a page that waited for
+  /// every search before drawing its first playable row made a long favourites
+  /// list look empty until the user had scrolled through it.
   SolarFavouriteSongsProvider._()
     : super(
         from: null,
@@ -1744,18 +1753,43 @@ final class SolarFavouriteSongsProvider
 
   @$internal
   @override
-  $FutureProviderElement<List<LibrarySong?>> $createElement(
-    $ProviderPointer pointer,
-  ) => $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<List<LibrarySong?>> create(Ref ref) {
-    return solarFavouriteSongs(ref);
-  }
+  SolarFavouriteSongs create() => SolarFavouriteSongs();
 }
 
 String _$solarFavouriteSongsHash() =>
-    r'5d207cb11ff1132099a1b6be3787ad78191ae13c';
+    r'b23308d4c3c0a114fa2e9f28649241e70094adf7';
+
+/// The account's favourites, resolved to the copies this device can play.
+///
+/// Index-aligned with [pulsarFavouritesProvider]: null where no connected
+/// library holds the recording. Dropping the entry instead would shift every
+/// row after it onto the wrong track, and the account's order is the truth.
+///
+/// The list is published as soon as the local lookups answer. The wide search
+/// for entries no link or known track could name runs afterwards, one at a
+/// time, and updates the list as each answer arrives: a page that waited for
+/// every search before drawing its first playable row made a long favourites
+/// list look empty until the user had scrolled through it.
+
+abstract class _$SolarFavouriteSongs
+    extends $AsyncNotifier<List<LibrarySong?>> {
+  FutureOr<List<LibrarySong?>> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref as $Ref<AsyncValue<List<LibrarySong?>>, List<LibrarySong?>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<AsyncValue<List<LibrarySong?>>, List<LibrarySong?>>,
+              AsyncValue<List<LibrarySong?>>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
 
 /// The account's favourite albums and playlists, newest decision first.
 ///

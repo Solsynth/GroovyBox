@@ -133,9 +133,8 @@ void main() {
       [
         artistAlbumsProvider((sourceId: 'a', id: 'artist-1'))
             .overrideWith((ref) async => const [_album]),
-        albumSongsProvider(
-          (sourceId: 'a', id: 'album-1'),
-        ).overrideWith(() => _StubAlbumSongs(const [_song])),
+        albumSongsProvider((sourceId: 'a', id: 'album-1'))
+            .overrideWith(() => _StubAlbumSongs(const [_song])),
         pulsarArtistProfileProvider(
           'Radiohead',
           language: 'en',
@@ -148,9 +147,16 @@ void main() {
       find.textContaining('English rock band formed in Abingdon'),
       findsOneWidget,
     );
-    // And the facts read as facts, not as a second prose line.
-    expect(find.text('Group'), findsOneWidget);
-    expect(find.text('United Kingdom'), findsOneWidget);
+    // And the facts read as one dateline, not as a second prose line.
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            (widget.data ?? '').contains('Group') &&
+            (widget.data ?? '').contains('United Kingdom'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('alternative rock'), findsOneWidget);
     // The fleet knows the record the library does not hold.
     expect(find.text('The Bends'), findsOneWidget);
@@ -179,9 +185,8 @@ void main() {
       tester,
       const AlbumDetailScreen(sourceId: 'a', albumId: 'album-1'),
       [
-        albumSongsProvider(
-          (sourceId: 'a', id: 'album-1'),
-        ).overrideWith(() => _StubAlbumSongs(const [_song])),
+        albumSongsProvider((sourceId: 'a', id: 'album-1'))
+            .overrideWith(() => _StubAlbumSongs(const [_song])),
         pulsarAlbumProfileProvider(
           title: 'OK Computer',
           artist: 'Radiohead',

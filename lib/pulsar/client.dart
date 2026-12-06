@@ -301,20 +301,65 @@ class PulsarClient {
 
   // ── Friends' listening ─────────────────────────────────────────────────
 
-  /// What the account's friends are listening to, straight from Stargate's
-  /// friends overview, which already merges each friend's live Pulsar
-  /// presence. Returns a bare array; empty when nobody is listening.
+  /// The account's friends and their live listening presence.
+  ///
+  /// Reads the friend roster from Stargate (`/stargate/friends/overview`,
+  /// falling back to `/api/friends/overview` for direct deployments) and
+  /// overlays live Pulsar presence from `/pulsar/presence/friends/activities`.
   Future<List<FriendListening>> friendsListening(OAuthSession session) async {
-    final data = await _send<List<dynamic>>(
-      () => dio.get<List<dynamic>>(
-        '$_siteBase/api/friends/overview',
-        options: Options(headers: _headers(session)),
-      ),
-    );
-    return [
+    List<dynamic>? data;
+    for (final path in ['/stargate/friends/overview', '/api/friends/overview']) {
+      try {
+        data = await _send<List<dynamic>>(
+          () => dio.get<List<dynamic>>(
+            '$_siteBase$path',
+            queryParameters: {'includeOffline': true},
+            options: Options(headers: _headers(session)),
+          ),
+        );
+        break;
+      } on PulsarException catch (error) {
+        if (error.statusCode != 404 || path == '/api/friends/overview') rethrow;
+      }
+    }
+
+    final friends = [
       for (final entry in data ?? const [])
-        if (entry is Map<String, dynamic>) FriendListening.fromJson(entry),
+        if (entry is Map<String, dynamic>)
+          FriendListening.fromJson(entry, baseUrl: _siteBase),
     ];
+    if (friends.isEmpty) return friends;
+
+    // Overlay live Pulsar sessions (Stargate's overview leaves activities
+    // empty on LightHouse deployments). Best-effort: older servers without
+    // this route keep whatever Stargate returned.
+    try {
+      final rawActivities = await _send<List<dynamic>>(
+        () => dio.get<List<dynamic>>(
+          '$_basePath/presence/friends/activities',
+          options: Options(headers: _headers(session)),
+        ),
+      );
+      if (rawActivities != null) {
+        final byAccount = <String, List<PresenceActivity>>{};
+        for (final entry in rawActivities) {
+          if (entry is! Map<String, dynamic>) continue;
+          final activity = PresenceActivity.fromJson(entry);
+          if (activity.accountId.isEmpty) continue;
+          byAccount.putIfAbsent(activity.accountId, () => []).add(activity);
+        }
+        return [
+          for (final friend in friends)
+            FriendListening(
+              account: friend.account,
+              activities: byAccount[friend.account.id] ?? friend.activities,
+            ),
+        ];
+      }
+    } catch (_) {
+      // Keep the Stargate snapshot when Pulsar presence is unavailable.
+    }
+    return friends;
   }
 
   /// Recent music scrobbles across the account's friends, newest first.

@@ -6,6 +6,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/smart_shuffle.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/format.dart';
@@ -228,11 +229,10 @@ class _GroupSection extends StatelessWidget {
           ),
           SizedBox(
             height: 210,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
+            child: HoverHorizontalScrollList(
               padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
               itemCount: group.songs.length,
-              separatorBuilder: (_, _) => const SizedBox(width: SolSpace.md),
+              separatorWidth: SolSpace.md,
               itemBuilder: (context, index) {
                 final song = group.songs[index];
                 return SizedBox(
