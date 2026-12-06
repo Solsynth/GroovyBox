@@ -151,6 +151,24 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
     }
   }
 
+  void _playNext(LibrarySong candidate) {
+    unawaited(ref.read(playbackProvider.notifier).playNext([candidate]));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          'playerQueuedNext'.tr(args: [candidate.playing.title]),
+        ),
+      ),
+    );
+  }
+
+  Widget _playNextButton(LibrarySong candidate) => IconButton(
+    tooltip: 'playerPlayNext'.tr(),
+    visualDensity: VisualDensity.compact,
+    onPressed: () => _playNext(candidate),
+    icon: const Icon(Symbols.queue_play_next_rounded, size: 20),
+  );
+
   /// If [previous] was favourited, re-links both the local database favourite
   /// and the remote Solink favourite record to [chosen].
   Future<void> _syncFavouriteVersion(
@@ -449,6 +467,7 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
               album,
           ].join('  ·  '),
           trailing: _durationTrailing(candidate.playing.duration),
+          trailingAction: isOrigin ? null : _playNextButton(candidate),
           selected: isOrigin,
           artwork: LibraryArtwork(
             sourceId: candidate.sourceId,
@@ -513,6 +532,9 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
                 if (!copy.playable) 'versionsUnavailable'.tr(),
               ].join('  ·  '),
               trailing: _durationTrailing(copy.song.playing.duration),
+              trailingAction: copy.playable && !isOrigin
+                  ? _playNextButton(copy.song)
+                  : null,
               selected: isOrigin,
               artwork: LibraryArtwork(
                 sourceId: copy.sourceId,
