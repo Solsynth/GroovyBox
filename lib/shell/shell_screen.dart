@@ -345,13 +345,14 @@ class _PillBottomNav extends StatelessWidget {
         child: SizedBox(
           height: kBottomNavHeight,
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               for (var i = 0; i < bottomBarDestinations.length; i++)
-                _NavCapsuleButton(
-                  destination: bottomBarDestinations[i],
-                  selected: selectedIndex == i,
-                  onTap: () => onSelected(i),
+                Expanded(
+                  child: _NavCapsuleButton(
+                    destination: bottomBarDestinations[i],
+                    selected: selectedIndex == i,
+                    onTap: () => onSelected(i),
+                  ),
                 ),
             ],
           ),
@@ -361,8 +362,9 @@ class _PillBottomNav extends StatelessWidget {
   }
 }
 
-/// One tab in the floating bar: the selection is a soft pill behind the icon,
-/// so the bar needs no indicator rail or divider to say where you are.
+/// One tab in the floating bar: the selected tab paints a full-height stadium
+/// that fills almost the whole slot, so the selection reads as a pill of its
+/// own rather than a small dot behind the icon.
 class _NavCapsuleButton extends StatelessWidget {
   final TabDestination destination;
   final bool selected;
@@ -377,29 +379,40 @@ class _NavCapsuleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: destination.label,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 28,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          width: 56,
-          height: 40,
-          decoration: BoxDecoration(
-            color: selected
-                ? colorScheme.secondaryContainer.withValues(alpha: 0.8)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(SolRadius.pill),
-          ),
-          child: Icon(
-            selected ? destination.selectedIcon : destination.icon,
-            size: 24,
-            fill: selected ? 1 : 0,
-            color: selected
-                ? colorScheme.onSecondaryContainer
-                : colorScheme.onSurfaceVariant,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: destination.label,
+      child: Tooltip(
+        message: destination.label,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: selected
+                  ? colorScheme.secondaryContainer
+                  : Colors.transparent,
+              borderRadius: SolRadius.pillRadius,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: SolRadius.pillRadius,
+                onTap: onTap,
+                child: Center(
+                  child: Icon(
+                    selected ? destination.selectedIcon : destination.icon,
+                    size: 22,
+                    fill: selected ? 1 : 0,
+                    color: selected
+                        ? colorScheme.onSecondaryContainer
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
