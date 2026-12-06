@@ -13,8 +13,14 @@ class ProviderOptionChoice {
 
   const ProviderOptionChoice(this.value, this.label);
 
-  String get displayLabel => label.tr();
+  String get displayLabel => _localized(label);
 }
+
+/// A translation key is one token; prose is already the label.
+///
+/// Plugin authors can write either, and a literal label must not be sent
+/// through the translator (it would be logged as a missing key).
+String _localized(String value) => value.contains(' ') ? value : value.tr();
 
 /// One per-connection setting a media provider exposes.
 ///
@@ -66,8 +72,9 @@ class ProviderOption {
     this.choices = const [],
   });
 
-  String get displayLabel => label.tr();
-  String? get displayDescription => description?.tr();
+  String get displayLabel => _localized(label);
+  String? get displayDescription =>
+      description == null ? null : _localized(description!);
 
   bool get isToggle => type == ProviderOptionType.toggle;
   bool get isText => type == ProviderOptionType.text;
