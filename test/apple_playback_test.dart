@@ -254,6 +254,7 @@ class _RecordingKit extends Fake implements MusicKitClient {
   Future<void> configure({
     String? developerToken,
     String? musicUserToken,
+    String? authMode,
   }) async {}
 
   @override

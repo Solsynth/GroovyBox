@@ -58,6 +58,7 @@ class MusicKit {
     String? musicUserToken,
     String? appName,
     String? appBuild,
+    String? authMode,
   }) =>
       _platform.configure(
         developerToken:
@@ -67,6 +68,7 @@ class MusicKit {
         musicUserToken: musicUserToken,
         appName: appName,
         appBuild: appBuild,
+        authMode: authMode,
       );
 
   /// Signs out of the current Apple Music session on platforms that manage

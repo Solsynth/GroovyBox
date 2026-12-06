@@ -37,6 +37,9 @@ class MusicKitWeb extends MusicKitPlatform {
     String? musicUserToken,
     String? appName,
     String? appBuild,
+    // Web always plays through MusicKit JS; the mode is only a native
+    // (Android) routing hint.
+    String? authMode,
   }) async {
     if (developerToken != null && developerToken.isNotEmpty) {
       _developerToken = developerToken;

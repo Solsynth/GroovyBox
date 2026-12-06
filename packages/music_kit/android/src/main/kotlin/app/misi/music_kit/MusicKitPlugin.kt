@@ -106,6 +106,14 @@ class MusicKitPlugin :
     private var pendingAuthReturnsTokenOnly: Boolean = false
     private var pendingWebAuthResult: MethodChannel.Result? = null
 
+    /** MusicKit JS playback backend, used when a source signed in via web. */
+    private var webPlayer: MusicKitWebPlayer? = null
+    private var useWebPlayer = false
+    private var webDeveloperToken = ""
+    private var webMusicUserToken = ""
+    private var webAppName = "GroovyBox"
+    private var webAppBuild = "1.0.0"
+
     private var lastQueueEntries: List<Map<String, Any?>> = emptyList()
     private var lastCurrentIndex: Int = -1
 
@@ -168,18 +176,28 @@ class MusicKitPlugin :
         subscriptionChannel.setStreamHandler(null)
         errorChannel.setStreamHandler(null)
         releasePlayer()
+        releaseWebPlayer()
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activityBinding = binding
         activity = binding.activity
         binding.addActivityResultListener(this)
+        if (useWebPlayer) {
+            ensureWebPlayer()?.configure(
+                webDeveloperToken,
+                webMusicUserToken,
+                webAppName,
+                webAppBuild
+            )
+        }
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
         activityBinding?.removeActivityResultListener(this)
         activityBinding = null
         activity = null
+        releaseWebPlayer()
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
@@ -190,9 +208,17 @@ class MusicKitPlugin :
         activityBinding?.removeActivityResultListener(this)
         activityBinding = null
         activity = null
+        releaseWebPlayer()
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        // A `web_js` source is played by the WebView MusicKit JS backend; all
+        // other sources keep using the native MediaPlayback SDK.
+        if (call.method != "configure" && useWebPlayer &&
+            handleWebPlayerCall(call.method, call, result)
+        ) {
+            return
+        }
         when (call.method) {
             "configure" -> handleConfigure(call, result)
             "unauthorize" -> handleUnauthorize(result)
@@ -257,6 +283,7 @@ class MusicKitPlugin :
     private fun handleConfigure(call: MethodCall, result: MethodChannel.Result) {
         val devToken = call.argument<String>("developerToken")?.trim()
         val userToken = call.argument<String>("musicUserToken")?.trim()
+        val authMode = call.argument<String>("authMode")
         if (!devToken.isNullOrEmpty()) {
             developerToken = devToken
             prefs.edit().putString(KEY_DEV_TOKEN, devToken).apply()
@@ -265,8 +292,142 @@ class MusicKitPlugin :
             musicUserToken = userToken
             prefs.edit().putString(KEY_USER_TOKEN, userToken).apply()
         }
+        useWebPlayer = authMode == "web_js"
+        webDeveloperToken = developerToken
+        webMusicUserToken = musicUserToken
+        webAppName = call.argument<String>("appName") ?: "GroovyBox"
+        webAppBuild = call.argument<String>("appBuild") ?: "1.0.0"
+        if (useWebPlayer) {
+            ensureWebPlayer()?.configure(
+                webDeveloperToken,
+                webMusicUserToken,
+                webAppName,
+                webAppBuild
+            )
+        } else {
+            releaseWebPlayer()
+        }
         result.success(null)
     }
+
+    private fun releaseWebPlayer() {
+        webPlayer?.dispose()
+        webPlayer = null
+    }
+
+    private fun ensureWebPlayer(): MusicKitWebPlayer? {
+        webPlayer?.let { return it }
+        val currentActivity = activity ?: return null
+        val player = MusicKitWebPlayer(
+            currentActivity,
+            onState = { state -> mainHandler.post { playerStateSink?.success(state) } },
+            onQueue = { queue -> mainHandler.post { playerQueueSink?.success(queue) } },
+            onError = { code, message -> emitError(code, message) },
+        )
+        player.attach()
+        webPlayer = player
+        return player
+    }
+
+    /**
+     * Playback calls for a `web_js` source, answered by MusicKit JS instead of
+     * the native MediaPlayback SDK. Returns false for methods that belong to
+     * the native/auth path.
+     */
+    private fun handleWebPlayerCall(
+        method: String,
+        call: MethodCall,
+        result: MethodChannel.Result
+    ): Boolean {
+        val player = webPlayer
+        when (method) {
+            "isPreparedToPlay" -> result.success(player?.isReady == true)
+            "playbackTime" -> result.success(player?.playbackTime ?: 0.0)
+            "duration" -> result.success(player?.durationSeconds ?: 0.0)
+            "musicPlayerState" -> result.success(player?.state ?: defaultWebState())
+            "prepareToPlay" -> result.success(null)
+            "play" -> { player?.play(); result.success(null) }
+            "pause" -> { player?.pause(); result.success(null) }
+            "stop" -> { player?.stop(); result.success(null) }
+            "restartCurrentEntry" -> { player?.restart(); result.success(null) }
+            "skipToNextEntry" -> { player?.next(); result.success(null) }
+            "skipToPreviousEntry" -> { player?.previous(); result.success(null) }
+            "clearQueue" -> { player?.clearQueue(); result.success(null) }
+            "seekToPosition" -> {
+                player?.seek((call.arguments as? Number)?.toDouble() ?: 0.0)
+                result.success(null)
+            }
+            "setVolume" -> {
+                player?.setVolume(
+                    ((call.arguments as? Number)?.toDouble() ?: 1.0).coerceIn(0.0, 1.0)
+                )
+                result.success(null)
+            }
+            "repeatMode" -> result.success(
+                (player?.state?.get("repeatMode") as? Number)?.toInt() ?: 0
+            )
+            "setRepeatMode" -> {
+                player?.setRepeatMode((call.arguments as? Number)?.toInt() ?: 0)
+                result.success(null)
+            }
+            "toggleRepeatMode" -> {
+                val current = (player?.state?.get("repeatMode") as? Number)?.toInt() ?: 0
+                val next = (current + 1) % 3
+                player?.setRepeatMode(next)
+                result.success(next)
+            }
+            "shuffleMode" -> result.success(
+                (player?.state?.get("shuffleMode") as? Number)?.toInt() ?: 0
+            )
+            "setShuffleMode" -> {
+                player?.setShuffleMode((call.arguments as? Number)?.toInt() ?: 0)
+                result.success(null)
+            }
+            "toggleShuffleMode" -> {
+                val current = (player?.state?.get("shuffleMode") as? Number)?.toInt() ?: 0
+                val next = if (current == 0) 1 else 0
+                player?.setShuffleMode(next)
+                result.success(next)
+            }
+            "setQueue" -> {
+                val item = call.argument<Map<String, Any?>>("item")
+                val type = call.argument<String>("type") ?: "songs"
+                if (player == null || item == null) {
+                    result.error(ERR_PLAYER, "Apple Music web player is not ready.", null)
+                } else {
+                    player.setQueue(type, listOf(item), 0, result)
+                }
+            }
+            "setQueueWithItems" -> {
+                val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                val type = call.argument<String>("type") ?: "songs"
+                val startingAt = call.argument<Int>("startingAt") ?: 0
+                if (player == null) {
+                    result.error(ERR_PLAYER, "Apple Music web player is not ready.", null)
+                } else {
+                    player.setQueue(type, items, startingAt, result)
+                }
+            }
+            "fetchLyrics" -> {
+                val songId = call.argument<String>("songId") ?: ""
+                val storefront = call.argument<String>("storefront")
+                if (player == null || songId.isEmpty()) {
+                    result.success(null)
+                } else {
+                    player.fetchLyrics(songId, storefront, result)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun defaultWebState(): Map<String, Any?> = mapOf(
+        "playbackRate" to 1.0,
+        "playbackStatus" to 0,
+        "repeatMode" to 0,
+        "shuffleMode" to 0,
+    )
 
     private fun handleUnauthorize(result: MethodChannel.Result) {
         musicUserToken = ""

@@ -388,13 +388,19 @@
           case 'SET_QUEUE': {
             const itemType = String(payload.itemType || 'songs').toLowerCase();
             const items = Array.isArray(payload.items) ? payload.items : [];
-            const ids = items
-              .map(function (entry) {
-                if (typeof entry === 'string') return entry;
-                if (entry && entry.id) return String(entry.id);
-                return null;
-              })
-              .filter(Boolean);
+            const libraryIds = [];
+            const catalogIds = [];
+            items.forEach(function (entry) {
+              const id = typeof entry === 'string'
+                ? entry
+                : (entry && entry.id ? String(entry.id) : null);
+              if (!id) return;
+              const isLibrary = entry && entry.attributes &&
+                entry.attributes.playParams &&
+                entry.attributes.playParams.isLibrary === true;
+              (isLibrary ? libraryIds : catalogIds).push(id);
+            });
+            const ids = catalogIds.concat(libraryIds);
             const startWith = typeof payload.startingAt === 'number' ? payload.startingAt : 0;
 
             if (ids.length === 0) {
@@ -402,6 +408,9 @@
               return { ok: true };
             }
 
+            const firstIsLibrary = items.length > 0 && items[0] &&
+              items[0].attributes && items[0].attributes.playParams &&
+              items[0].attributes.playParams.isLibrary === true;
             const descriptor = { startWith: startWith };
             if (itemType === 'stations' || itemType === 'station') {
               descriptor.station = ids[0];
@@ -409,8 +418,12 @@
               descriptor.album = ids[0];
             } else if (itemType === 'playlists' || itemType === 'playlist') {
               descriptor.playlist = ids[0];
+            } else if (firstIsLibrary && libraryIds.length > 0) {
+              // The account's own tracks live in a different namespace from
+              // the store's; MusicKit JS resolves them through librarySongs.
+              descriptor.librarySongs = libraryIds;
             } else {
-              descriptor.songs = ids;
+              descriptor.songs = catalogIds.length > 0 ? catalogIds : libraryIds;
             }
             await musicInstance.setQueue(descriptor);
             emitEvent('QUEUE_CHANGED', serializeQueue(musicInstance));

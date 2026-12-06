@@ -185,10 +185,12 @@ class ApplePlayer {
       final auth = source.config.auth;
       final devToken = auth['developerToken'];
       final userToken = auth['userToken'];
+      final authMode = auth['authMode'];
       if (devToken != null || userToken != null) {
         await _client.configure(
           developerToken: devToken,
           musicUserToken: userToken,
+          authMode: authMode,
         );
       }
       _configuredSourceId = sourceId;

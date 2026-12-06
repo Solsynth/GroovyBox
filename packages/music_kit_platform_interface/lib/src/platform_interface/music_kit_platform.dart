@@ -25,6 +25,7 @@ abstract class MusicKitPlatform extends PlatformInterface {
     String? musicUserToken,
     String? appName,
     String? appBuild,
+    String? authMode,
   }) async {}
 
   /// Signs out of the current Apple Music session on platforms that manage

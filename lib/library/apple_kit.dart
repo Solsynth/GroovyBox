@@ -31,7 +31,11 @@ abstract interface class MusicKitClient {
   /// Configures non-Apple backends (Android native SDK, Web/Windows/Linux
   /// MusicKit JS) with a Developer Token and optional persisted Music User
   /// Token. Safe no-op on iOS and macOS.
-  Future<void> configure({String? developerToken, String? musicUserToken});
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+    String? authMode,
+  });
 
   /// Signs out of the current Apple Music session on non-Apple platforms.
   Future<void> unauthorize();
@@ -169,12 +173,16 @@ class PluginMusicKit implements MusicKitClient {
   final MusicKit _kit = MusicKit();
 
   @override
-  Future<void> configure({String? developerToken, String? musicUserToken}) =>
-      _kit.configure(
-        developerToken: developerToken,
-        musicUserToken: musicUserToken,
-        appName: 'GroovyBox',
-      );
+  Future<void> configure({
+    String? developerToken,
+    String? musicUserToken,
+    String? authMode,
+  }) => _kit.configure(
+    developerToken: developerToken,
+    musicUserToken: musicUserToken,
+    authMode: authMode,
+    appName: 'GroovyBox',
+  );
 
   @override
   Future<void> unauthorize() => _kit.unauthorize();
@@ -406,6 +414,7 @@ class SilentMusicKit implements MusicKitClient {
   Future<void> configure({
     String? developerToken,
     String? musicUserToken,
+    String? authMode,
   }) async {}
 
   @override

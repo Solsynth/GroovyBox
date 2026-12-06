@@ -25,6 +25,7 @@ class _FakeMusicKit implements MusicKitClient {
   Future<void> configure({
     String? developerToken,
     String? musicUserToken,
+    String? authMode,
   }) async {}
 
   @override

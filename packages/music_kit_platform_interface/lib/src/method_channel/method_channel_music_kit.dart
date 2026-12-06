@@ -25,6 +25,7 @@ class MethodChannelMusicKit extends MusicKitPlatform {
     String? musicUserToken,
     String? appName,
     String? appBuild,
+    String? authMode,
   }) async {
     try {
       await methodChannel.invokeMethod('configure', <String, dynamic>{
@@ -32,6 +33,7 @@ class MethodChannelMusicKit extends MusicKitPlatform {
         if (musicUserToken != null) 'musicUserToken': musicUserToken,
         if (appName != null) 'appName': appName,
         if (appBuild != null) 'appBuild': appBuild,
+        if (authMode != null) 'authMode': authMode,
       });
     } on MissingPluginException {
       // Safe no-op on platforms that do not require explicit configuration.
