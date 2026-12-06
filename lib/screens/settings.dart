@@ -819,20 +819,25 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
     WidgetRef ref,
     LibrarySource source,
   ) async {
-    final controller = TextEditingController(text: source.displayName);
+    // No TextEditingController: the dialog is still animating out when this
+    // future completes, and a controller disposed at that point is read by the
+    // closing route's field — a crash, not a leak. The typed value is held in
+    // a local that the field writes through `onChanged`.
+    var typed = source.displayName;
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('settingsRenameLibraryTitle'.tr()),
-        content: TextField(
-          controller: controller,
+        content: TextFormField(
+          initialValue: source.displayName,
           autofocus: true,
           textInputAction: TextInputAction.done,
           decoration: InputDecoration(
             labelText: 'settingsRenameLibraryLabel'.tr(),
             hintText: source.addressLabel.isEmpty ? null : source.addressLabel,
           ),
-          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+          onChanged: (value) => typed = value,
+          onFieldSubmitted: (value) => Navigator.of(dialogContext).pop(value),
         ),
         actions: [
           TextButton(
@@ -840,13 +845,12 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
             child: Text('commonCancel'.tr()),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            onPressed: () => Navigator.of(dialogContext).pop(typed),
             child: Text('commonSave'.tr()),
           ),
         ],
       ),
     );
-    controller.dispose();
     if (name == null || name.trim().isEmpty) return;
     await ref.read(sourceStoreProvider.notifier).rename(source.id, name);
   }

@@ -262,17 +262,22 @@ class _MiniPlaylistSheetState extends ConsumerState<_MiniPlaylistSheet> {
 /// Separate from the app's own dialog widget: the mini window's engine loads
 /// no routes, and this dialog is the only text input the window ever shows.
 Future<String?> askMiniPlaylistName(BuildContext context) async {
-  final controller = TextEditingController();
+  // No TextEditingController: the dialog is still animating out when this
+  // future completes, and a controller disposed at that point is read by the
+  // closing route's field — a crash, not a leak. The typed value is held in a
+  // local that the field writes through `onChanged`.
+  var typed = '';
   final answer = await showDialog<String>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text('playlistPickerNewTitle'.tr()),
-      content: TextField(
-        controller: controller,
+      content: TextFormField(
+        initialValue: '',
         autofocus: true,
         textInputAction: TextInputAction.done,
         decoration: InputDecoration(labelText: 'playlistPickerNewLabel'.tr()),
-        onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        onChanged: (value) => typed = value,
+        onFieldSubmitted: (value) => Navigator.of(dialogContext).pop(value),
       ),
       actions: [
         TextButton(
@@ -280,13 +285,12 @@ Future<String?> askMiniPlaylistName(BuildContext context) async {
           child: Text('commonCancel'.tr()),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+          onPressed: () => Navigator.of(dialogContext).pop(typed),
           child: Text('commonSave'.tr()),
         ),
       ],
     ),
   );
-  controller.dispose();
   final trimmed = answer?.trim();
   return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
