@@ -13,6 +13,7 @@ import '../solarpass/models.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/activity.dart';
+import '../core/app.dart';
 import '../core/connectivity.dart';
 import '../library/aggregate.dart';
 import '../library/apple_adapter.dart';
@@ -875,6 +876,50 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
       .read(globalActivityProvider.notifier)
       .track('activitySavingFavourite', body);
 
+  /// Replaces an existing remote favourite entry with [newSong]'s metadata and
+  /// provider key, returning the resulting catalog id when available.
+  ///
+  /// Only invoked on explicit user actions (manual match adjustment or
+  /// switching to another version of a favourited track) — never by automatic
+  /// local lookups.
+  Future<String?> replaceFavourite(
+    String oldCatalogId,
+    LibrarySong newSong,
+  ) async {
+    if (!ref.read(networkStatusProvider)) return null;
+    final session = await _validSession();
+    if (session == null) return null;
+    final sources = ref.read(librarySourceByIdProvider);
+    final client = ref.read(pulsarClientProvider);
+    String? newCatalogId;
+    await _tracked(() async {
+      final updated = await client.replaceFavourite(
+        session,
+        oldCatalogId,
+        SolarFavouriteResolver.payload(newSong, sources),
+      );
+      newCatalogId = updated?.catalogId ?? updated?.catalogItem?.id;
+      await _reloadWith(session);
+    });
+    return newCatalogId ?? oldCatalogId;
+  }
+
+  /// Returns the remote catalog id matching [song] in the current favourites
+  /// list, or null when [song] is not favourited on the account.
+  Future<String?> catalogIdForSong(LibrarySong song) async {
+    final sources = ref.read(librarySourceByIdProvider);
+    final key = pulsarTrackKey(song, sources);
+    final items = await _items();
+    final ids = _matchCatalogIds(
+      items,
+      providerKey: key,
+      title: song.title,
+      artist: song.artist,
+      duration: song.duration,
+    );
+    return ids.firstOrNull;
+  }
+
   /// Takes one recording back out of the fleet's favourites, by the catalog
   /// id the server assigned it.
   Future<void> clear(String catalogId) async {
@@ -1038,19 +1083,126 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
   LibrarySong? cachedSong(String? catalogId) =>
       catalogId == null ? null : _resolvedCache[catalogId];
 
+  Map<String, LibrarySong> _readOverrides() {
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      return readSolarFavouriteMatchOverrides(prefs);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Whether [catalogId] currently uses a user-chosen manual match override.
+  bool hasManualMatch(String catalogId) =>
+      _readOverrides().containsKey(catalogId);
+
+  /// Pins [catalogId] to [song], updates local favourite links, and (when
+  /// [uploadToRemote] is true) uploads the new metadata to overwrite the remote
+  /// Solink favourite record.
+  Future<void> setManualMatch(
+    String catalogId,
+    LibrarySong song, {
+    LibrarySong? previousSong,
+    bool uploadToRemote = true,
+  }) async {
+    final catalog = ref.read(libraryCatalogProvider);
+    if (catalog != null) {
+      final newTrackId = await catalog.adopt(song).catchError((Object _) => 0);
+      if (newTrackId != 0) {
+        await catalog.setFavourite(song, value: true).catchError((Object _) {});
+        if (previousSong != null &&
+            (previousSong.sourceId != song.sourceId ||
+                previousSong.id != song.id)) {
+          final oldTrackId = await catalog
+              .trackIdOf(previousSong)
+              .catchError((Object _) => 0);
+          if (oldTrackId != 0 && oldTrackId != newTrackId) {
+            await catalog
+                .setFavourite(previousSong, value: false)
+                .catchError((Object _) {});
+          }
+        }
+      }
+    }
+
+    var effectiveCatalogId = catalogId;
+    if (uploadToRemote) {
+      try {
+        final replacedId = await ref
+            .read(pulsarFavouritesProvider.notifier)
+            .replaceFavourite(catalogId, song);
+        if (replacedId != null && replacedId.isNotEmpty) {
+          effectiveCatalogId = replacedId;
+        }
+      } catch (error) {
+        debugPrint('[Solar] Could not upload manual favourite update: $error');
+      }
+    }
+
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      final overrides = Map<String, LibrarySong>.of(
+        readSolarFavouriteMatchOverrides(prefs),
+      );
+      if (effectiveCatalogId != catalogId) {
+        overrides.remove(catalogId);
+      }
+      overrides[effectiveCatalogId] = song;
+      await writeSolarFavouriteMatchOverrides(prefs, overrides);
+    } catch (_) {}
+
+    if (effectiveCatalogId != catalogId) {
+      _resolvedCache.remove(catalogId);
+    }
+    _resolvedCache[effectiveCatalogId] = song;
+    final items = ref.read(pulsarFavouritesProvider).value;
+    final current = state.value;
+    if (items != null && current != null && items.length == current.length) {
+      final next = [...current];
+      var changed = false;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].catalogId == effectiveCatalogId ||
+            items[i].catalogId == catalogId) {
+          next[i] = song;
+          changed = true;
+        }
+      }
+      if (changed && ref.mounted) {
+        state = AsyncData(next);
+        return;
+      }
+    }
+    ref.invalidateSelf();
+  }
+
+  /// Removes any manual match override for [catalogId] and re-resolves it.
+  Future<void> clearManualMatch(String catalogId) async {
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      final overrides = Map<String, LibrarySong>.of(
+        readSolarFavouriteMatchOverrides(prefs),
+      );
+      if (overrides.remove(catalogId) != null) {
+        await writeSolarFavouriteMatchOverrides(prefs, overrides);
+      }
+    } catch (_) {}
+    _resolvedCache.remove(catalogId);
+    ref.invalidateSelf();
+  }
+
   @override
   Future<List<LibrarySong?>> build() async {
     final generation = ++_generation;
     final items = await ref.watch(pulsarFavouritesProvider.future);
     final resolver = ref.watch(solarFavouriteResolverProvider);
+    Set<String> connectedIds = const {};
     String sourcesKey = '';
     try {
-      sourcesKey = ref.watch(
-        librarySourceByIdProvider.select((sources) {
-          final ids = sources.keys.toList()..sort();
-          return ids.join('\u0000');
-        }),
+      connectedIds = ref.watch(
+        librarySourceByIdProvider.select((sources) => sources.keys.toSet()),
       );
+      final sortedIds = connectedIds.toList()..sort();
+      sourcesKey = sortedIds.join('\u0000');
     } catch (_) {
       // Minimal test containers may override the resolver without wiring
       // SharedPreferences / SourceStore.
@@ -1060,8 +1212,10 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
       _cachedSourcesKey = sourcesKey;
     }
 
+    final overrides = _readOverrides();
     final songs = await Future.wait([
-      for (final item in items) _resolveLocal(resolver, item),
+      for (final item in items)
+        _resolveLocal(resolver, item, overrides, connectedIds),
     ]);
     // A timer, not a microtask: the value this build returns has to be
     // published before a search may write over it.
@@ -1075,6 +1229,8 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
   Future<LibrarySong?> _resolveLocal(
     SolarFavouriteResolver resolver,
     PlaylistItem item,
+    Map<String, LibrarySong> overrides,
+    Set<String> connectedIds,
   ) async {
     final track = item.catalogItem;
     // An album or a playlist is not a recording: there is nothing to resolve,
@@ -1083,6 +1239,12 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
     if (track == null || item.kind.isCollection) return null;
     final catalogId = item.catalogId;
     if (catalogId != null) {
+      final manual = overrides[catalogId];
+      if (manual != null &&
+          (connectedIds.isEmpty || connectedIds.contains(manual.sourceId))) {
+        _resolvedCache[catalogId] = manual;
+        return manual;
+      }
       final cached = _resolvedCache[catalogId];
       if (cached != null) return cached;
     }

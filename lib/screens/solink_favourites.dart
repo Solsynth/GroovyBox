@@ -14,10 +14,12 @@ import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/favourite_match_sheet.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -331,12 +333,22 @@ class _SolinkFavouritesScreenState
                               return const SizedBox.shrink();
                             }
                             final song = songAt(index, item);
+                            void openMatchSheet() => FavouriteMatchSheet.show(
+                              context,
+                              catalogId: catalogId,
+                              track: track,
+                              currentSong: song,
+                            );
                             void onTap() {
                               if (_selection.active) {
                                 _selection.toggle(catalogId);
                                 return;
                               }
-                              if (song == null || playable.isEmpty) return;
+                              if (song == null) {
+                                openMatchSheet();
+                                return;
+                              }
+                              if (playable.isEmpty) return;
                               ref
                                   .read(playbackProvider.notifier)
                                   .playQueue(
@@ -354,6 +366,9 @@ class _SolinkFavouritesScreenState
                                     track: track,
                                     song: song,
                                     onPlay: onTap,
+                                    onAdjustMatch: _selection.active
+                                        ? null
+                                        : openMatchSheet,
                                     artwork: SelectionCover(
                                       selection: _selection,
                                       rowKey: catalogId,
@@ -582,6 +597,7 @@ class _CloudFavouriteRow extends ConsumerWidget {
   final LibrarySong? song;
   final Widget artwork;
   final VoidCallback? onPlay;
+  final VoidCallback? onAdjustMatch;
   final VoidCallback? onLongPress;
 
   const _CloudFavouriteRow({
@@ -589,6 +605,7 @@ class _CloudFavouriteRow extends ConsumerWidget {
     required this.song,
     required this.artwork,
     required this.onPlay,
+    this.onAdjustMatch,
     this.onLongPress,
   });
 
@@ -612,6 +629,14 @@ class _CloudFavouriteRow extends ConsumerWidget {
             ? null
             : 'libraryCloudFavouriteRemove'.tr(),
         onRemove: onLongPress,
+        extraMenuItems: [
+          if (onAdjustMatch != null)
+            SongMenuItem(
+              label: 'favouriteMatchTitle'.tr(),
+              icon: Symbols.tune_rounded,
+              onSelected: onAdjustMatch,
+            ),
+        ],
       );
     }
     final theme = Theme.of(context);
@@ -655,6 +680,16 @@ class _CloudFavouriteRow extends ConsumerWidget {
                     ],
                   ),
                 ),
+                const SizedBox(width: SolSpace.sm),
+                IconButton(
+                  tooltip: 'favouriteMatchFailedTooltip'.tr(),
+                  onPressed: onAdjustMatch,
+                  icon: Icon(
+                    Symbols.warning_rounded,
+                    size: 20,
+                    color: scheme.error,
+                  ),
+                ),
               ],
             ),
           ),
@@ -662,21 +697,25 @@ class _CloudFavouriteRow extends ConsumerWidget {
       ),
     );
     final remove = onLongPress;
-    if (remove == null) return row;
-    // A row no library can name has no track to play or queue, but it is still
-    // a favourite: long-press opens the same native menu shape as a playable
-    // row, with the one command it can offer.
+    if (remove == null && onAdjustMatch == null) return row;
     return ContextMenuWidget(
       previewBuilder: (context, child) =>
           Material(color: theme.colorScheme.surface, child: child),
       menuProvider: (_) => Menu(
         children: [
-          MenuAction(
-            title: 'libraryCloudFavouriteRemove'.tr(),
-            image: MenuImage.icon(Symbols.delete_rounded),
-            attributes: MenuActionAttributes(destructive: true),
-            callback: remove,
-          ),
+          if (onAdjustMatch case final adjust?)
+            MenuAction(
+              title: 'favouriteMatchTitle'.tr(),
+              image: MenuImage.icon(Symbols.tune_rounded),
+              callback: adjust,
+            ),
+          if (remove != null)
+            MenuAction(
+              title: 'libraryCloudFavouriteRemove'.tr(),
+              image: MenuImage.icon(Symbols.delete_rounded),
+              attributes: MenuActionAttributes(destructive: true),
+              callback: remove,
+            ),
         ],
       ),
       child: row,

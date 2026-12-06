@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/pulsar/favourites.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Favourites extends PulsarFavourites {
   _Favourites(this.items);
@@ -178,4 +180,47 @@ void main() {
       expect(deduped.map((e) => e.catalogId), ['cat-apple', 'cat-other']);
     },
   );
+
+  test('manual match override pins a favourite and persists across reads', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    const manualChoice = LibrarySong(
+      sourceId: 'b',
+      id: 's-manual',
+      title: 'Remote (Acoustic)',
+      artist: 'Artist',
+      duration: Duration(minutes: 4),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        pulsarFavouritesProvider.overrideWith(
+          () => _Favourites([_item('Local'), _item('Remote')]),
+        ),
+        solarFavouriteResolverProvider.overrideWith(
+          (ref) => _Resolver(ref, (_) async => null),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    expect(await container.read(solarFavouriteSongsProvider.future), [
+      _local,
+      null,
+    ]);
+
+    final notifier = container.read(solarFavouriteSongsProvider.notifier);
+    await notifier.setManualMatch('cat-Remote', manualChoice);
+
+    expect(container.read(solarFavouriteSongsProvider).value, [
+      _local,
+      manualChoice,
+    ]);
+    expect(notifier.hasManualMatch('cat-Remote'), isTrue);
+    expect(
+      readSolarFavouriteMatchOverrides(prefs)['cat-Remote']?.id,
+      's-manual',
+    );
+  });
 }

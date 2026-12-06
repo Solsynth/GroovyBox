@@ -282,6 +282,32 @@ class PulsarClient {
     );
   }
 
+  /// Overwrites an existing favourite's catalog record and metadata in place.
+  /// Falls back to remove + add on older servers that do not expose
+  /// `PUT /collections/favourites/:catalogId`.
+  Future<PlaylistItem?> replaceFavourite(
+    OAuthSession session,
+    String oldCatalogId,
+    PulsarTrackPayload track,
+  ) async {
+    try {
+      final data = await _send<Map<String, dynamic>>(
+        () => dio.put<Map<String, dynamic>>(
+          '$_basePath/collections/favourites/$oldCatalogId',
+          data: track.toJson(),
+          options: Options(headers: _headers(session)),
+        ),
+      );
+      if (data != null) return PlaylistItem.fromJson(data);
+      return null;
+    } on PulsarException catch (error) {
+      if (error.statusCode != 404 && error.statusCode != 405) rethrow;
+      await removeFavourite(session, oldCatalogId);
+      await addFavourite(session, track);
+      return null;
+    }
+  }
+
   /// Clears one track's favourite.
   Future<void> removeFavourite(OAuthSession session, String catalogId) async {
     await _send<Object?>(

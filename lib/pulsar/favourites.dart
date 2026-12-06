@@ -1002,6 +1002,48 @@ Future<void> _writeCloudSnapshot(
 /// The provider ids the user chose to import favourites from.
 const solarFavouriteImportSourcesKey = 'solar_favourite_import_sources';
 
+/// User-chosen manual track matches (`catalogId -> LibrarySong JSON`), so a
+/// favourite whose automatic lookup failed or picked the wrong version stays
+/// pinned to the exact recording the user selected.
+const solarFavouriteMatchOverridesKey = 'solar_favourite_match_overrides';
+
+/// Reads the persisted manual match overrides, skipping any corrupt entry.
+Map<String, LibrarySong> readSolarFavouriteMatchOverrides(
+  SharedPreferences prefs,
+) {
+  final raw = prefs.getString(solarFavouriteMatchOverridesKey);
+  if (raw == null || raw.isEmpty) return const {};
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return const {};
+    final result = <String, LibrarySong>{};
+    for (final entry in decoded.entries) {
+      final value = entry.value;
+      if (entry.key is String && value is Map) {
+        try {
+          result[entry.key as String] = LibrarySong.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+        } catch (_) {}
+      }
+    }
+    return result;
+  } on FormatException {
+    return const {};
+  }
+}
+
+/// Persists [overrides] under [solarFavouriteMatchOverridesKey].
+Future<void> writeSolarFavouriteMatchOverrides(
+  SharedPreferences prefs,
+  Map<String, LibrarySong> overrides,
+) => prefs.setString(
+  solarFavouriteMatchOverridesKey,
+  jsonEncode({
+    for (final entry in overrides.entries) entry.key: entry.value.toJson(),
+  }),
+);
+
 /// The last completed run, or null before the first one.
 SolarFavouriteRun? readSolarFavouriteLastRun(SharedPreferences prefs) {
   final raw = prefs.getString(solarFavouritesLastRunKey);

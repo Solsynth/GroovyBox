@@ -56,12 +56,17 @@ class SongMenuConfig {
   /// can ask first; without this flag the same command would appear twice.
   final bool showDownload;
 
+  /// Extra page-specific actions offered above the destructive remove section
+  /// (e.g. adjusting a cloud favourite's matched recording).
+  final List<SongMenuItem> extraItems;
+
   const SongMenuConfig({
     this.queue,
     this.queueIndex,
     this.removeLabel,
     this.onRemove,
     this.showDownload = true,
+    this.extraItems = const [],
   });
 }
 
@@ -233,6 +238,10 @@ List<List<SongMenuItem>> buildSongMenuSections(
       onSelected: song.isRadio ? null : openReviews,
     ),
   ]);
+
+  if (config.extraItems.isNotEmpty) {
+    add(config.extraItems);
+  }
 
   add([
     SongMenuItem(

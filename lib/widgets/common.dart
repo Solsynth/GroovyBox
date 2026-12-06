@@ -583,6 +583,9 @@ class SongTrackRow extends ConsumerWidget {
   /// command is not offered twice.
   final bool showDownload;
 
+  /// Extra page-specific menu items offered alongside the standard track menu.
+  final List<SongMenuItem> extraMenuItems;
+
   const SongTrackRow({
     super.key,
     required this.song,
@@ -599,6 +602,7 @@ class SongTrackRow extends ConsumerWidget {
     this.onRemove,
     this.showMenu = true,
     this.showDownload = true,
+    this.extraMenuItems = const [],
   });
 
   @override
@@ -615,6 +619,7 @@ class SongTrackRow extends ConsumerWidget {
       removeLabel: removeLabel,
       onRemove: onRemove,
       showDownload: showDownload,
+      extraItems: extraMenuItems,
     );
     final row = TrackRow(
       title: title ?? song.playing.title,
