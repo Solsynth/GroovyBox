@@ -122,4 +122,8 @@ dependencies {
     // playback SDK's JSON models; the Flutter plugin graph does not
     // otherwise guarantee it.
     implementation("com.google.code.gson:gson:2.11.0")
+    // shared_preferences_android -> preference pins AppCompat 1.1.0 (2019).
+    // The MusicKit auth activities extend AppCompatActivity, and Apple's own
+    // sample builds against 1.7.0.
+    implementation("androidx.appcompat:appcompat:1.7.0")
 }
