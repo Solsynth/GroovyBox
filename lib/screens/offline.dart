@@ -1,6 +1,7 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/connectivity.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
@@ -368,7 +369,11 @@ class _OfflineAlbumSheet extends ConsumerWidget {
             ),
             Expanded(
               child: ListView.builder(
-                padding: const EdgeInsets.only(bottom: SolSpace.md),
+                padding: EdgeInsets.only(
+                  bottom:
+                      SolSpace.md +
+                      solSheetBottomInset(context, includeSafeArea: false),
+                ),
                 itemCount: orderedTracks.length,
                 itemBuilder: (context, index) {
                   final entry = orderedTracks[index];

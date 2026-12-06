@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/models.dart';
@@ -436,11 +437,16 @@ class _LyricsEditorSheetState extends ConsumerState<LyricsEditorSheet> {
     final trackKey = lyricSuggestionKeyOf(widget.song, sources);
     final canShare = hasSession && trackKey != null;
 
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    // The keyboard already covers the shell's chrome, so only reserve the
+    // dock and tab capsule while it is down.
+    final chromeInset = keyboardInset == 0
+        ? solSheetBottomInset(context, includeSafeArea: false)
+        : 0.0;
+
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
+        padding: EdgeInsets.only(bottom: keyboardInset + chromeInset),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

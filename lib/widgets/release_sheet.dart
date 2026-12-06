@@ -1,5 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
@@ -116,7 +117,9 @@ class ReleaseSheet extends StatelessWidget {
             SolSpace.xl,
             SolSpace.sm,
             SolSpace.xl,
-            SolSpace.lg + MediaQuery.paddingOf(context).bottom,
+            SolSpace.lg +
+                MediaQuery.paddingOf(context).bottom +
+                solSheetBottomInset(context, includeSafeArea: false),
           ),
           child: Row(
             children: [

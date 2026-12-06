@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -255,6 +256,11 @@ class _PlaylistPickerState extends ConsumerState<_PlaylistPicker> {
           ),
           ..._cloudRows(theme, cloud, cloudSession),
           ..._accountRows(theme),
+          // The sheet runs under the shell's floating dock and tab capsule;
+          // keep the last playlist above that glass.
+          SizedBox(
+            height: solSheetBottomInset(context, includeSafeArea: false),
+          ),
         ],
       ),
     );

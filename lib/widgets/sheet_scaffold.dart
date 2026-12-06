@@ -1,6 +1,8 @@
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/responsive.dart';
+
 /// Shared modal bottom sheet frame, matching Solian's `SheetScaffold`.
 ///
 /// Provides a scroll-reactive header that elevates to `surfaceContainerHigh`
@@ -41,6 +43,11 @@ class _SheetScaffoldState extends State<SheetScaffold> {
   Widget build(BuildContext context) {
     final mediaQuery = MediaQuery.of(context);
     final keyboardInset = mediaQuery.viewInsets.bottom;
+    // The keyboard already covers the shell's chrome, so only reserve the
+    // dock and tab capsule while it is down.
+    final chromeInset = keyboardInset == 0
+        ? solSheetBottomInset(context)
+        : 0.0;
     final maxHeight =
         widget.height ?? mediaQuery.size.height * widget.heightFactor;
     final contentHeight = (mediaQuery.size.height - keyboardInset).clamp(
@@ -51,7 +58,7 @@ class _SheetScaffoldState extends State<SheetScaffold> {
     return AnimatedPadding(
       duration: const Duration(milliseconds: 200),
       curve: Curves.easeOut,
-      padding: EdgeInsets.only(bottom: keyboardInset),
+      padding: EdgeInsets.only(bottom: keyboardInset + chromeInset),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: contentHeight),
         child: Column(

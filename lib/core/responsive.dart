@@ -126,6 +126,31 @@ double solFloatingBarOffset(BuildContext context) {
   return MediaQuery.viewPaddingOf(context).bottom + SolSpace.sm;
 }
 
+/// Bottom clearance a modal sheet reserves so its last row clears the shell's
+/// floating chrome.
+///
+/// A sheet is pushed by a tab's navigator, which sits *under* the now-playing
+/// dock and the tab capsule: the sheet's own surface runs to the window's
+/// bottom edge, and the glass floats over it. Without this the last row of a
+/// sheet — a playlist, a list of versions — is exactly what the dock hides.
+///
+/// [includeSafeArea] is false for a sheet whose content is already inside a
+/// [SafeArea]: [SolChromeInset.inset] carries the home indicator, and adding
+/// it twice would leave a blank gap below the last row. A sheet opened above
+/// the shell (the player page) has no [SolChromeInset] ancestor, so only the
+/// device inset is reserved and there is no chrome to clear.
+double solSheetBottomInset(
+  BuildContext context, {
+  bool includeSafeArea = true,
+}) {
+  final published = SolChromeInset.maybeOf(context);
+  final safeBottom = solDeviceBottomInset(context);
+  if (published == null) return includeSafeArea ? safeBottom : 0.0;
+  return includeSafeArea
+      ? published.inset
+      : math.max(0.0, published.inset - safeBottom);
+}
+
 /// The shell's bottom chrome, published to every page under it.
 ///
 /// Two measurements, both from the shell so they cannot drift apart:

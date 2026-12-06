@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/lyrics_query.dart';
@@ -334,7 +335,12 @@ class _LyricsPickerSheetState extends ConsumerState<LyricsPickerSheet> {
         ),
         Expanded(child: _resultsList(theme, sourceCount: sourceCount)),
         Padding(
-          padding: const EdgeInsets.fromLTRB(SolSpace.xl, 0, SolSpace.xl, SolSpace.md),
+          padding: EdgeInsets.fromLTRB(
+            SolSpace.xl,
+            0,
+            SolSpace.xl,
+            SolSpace.md + solSheetBottomInset(context),
+          ),
           child: OutlinedButton.icon(
             onPressed: _importing ? null : _importFile,
             icon: _importing

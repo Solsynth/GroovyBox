@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/dashboard_layout.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/local_import.dart';
@@ -1570,11 +1571,12 @@ class _DashboardCustomizeSheetState
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 SolSpace.md,
                 SolSpace.xs,
                 SolSpace.md,
-                SolSpace.sm,
+                SolSpace.sm +
+                    solSheetBottomInset(context, includeSafeArea: false),
               ),
               child: OutlinedButton.icon(
                 onPressed: _addPin,
@@ -1671,6 +1673,11 @@ class _PinPicker extends ConsumerWidget {
                 );
               },
             ),
+          ),
+          // The sheet runs under the shell's floating dock and tab capsule;
+          // keep the last playlist above that glass.
+          SizedBox(
+            height: solSheetBottomInset(context, includeSafeArea: false),
           ),
         ],
       ),

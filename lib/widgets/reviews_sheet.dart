@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -284,10 +285,15 @@ class _ReviewsSheetState extends ConsumerState<ReviewsSheet> {
 
     final height = MediaQuery.sizeOf(context).height * 0.78;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    // The keyboard already covers the shell's chrome, so only reserve the
+    // dock and tab capsule while it is down.
+    final chromeInset = bottomInset == 0
+        ? solSheetBottomInset(context, includeSafeArea: false)
+        : 0.0;
 
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
+        padding: EdgeInsets.only(bottom: bottomInset + chromeInset),
         child: SizedBox(
           height: height,
           child: Column(

@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/responsive.dart';
 import '../core/theme.dart';
-import '../player/player.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/common.dart';
 import 'login_dialog.dart';
@@ -344,13 +343,7 @@ class _SolarpassConfigSheetState extends ConsumerState<_SolarpassConfigSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     // The sheet opens under the shell's floating chrome, so it keeps the same
     // bottom clearance a page does and adds the keyboard on top.
-    final dockVisible = ref.watch(
-      playbackProvider.select((state) => state.current != null),
-    );
-    final bottomClearance = solChromeGeometry(
-      context,
-      dockVisible: dockVisible,
-    ).inset;
+    final bottomClearance = solSheetBottomInset(context);
 
     return SafeArea(
       top: false,

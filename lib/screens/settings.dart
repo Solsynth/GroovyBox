@@ -20,7 +20,6 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/player/audio_tuning.dart';
-import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/solarpass/solarpass_section.dart';
@@ -1196,6 +1195,7 @@ class _OfflineSectionState extends ConsumerState<_OfflineSection> {
         : p.normalize(defaultDir);
     return showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: Column(

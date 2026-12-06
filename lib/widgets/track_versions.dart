@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -46,6 +47,11 @@ class TrackVersionsPanel extends ConsumerWidget {
     final colorScheme = theme.colorScheme;
     final copies = ref.watch(songCopiesProvider(TrackLookup(song)));
     final controller = ref.read(playbackProvider.notifier);
+    final hasHint = copies.value?.any((copy) => !copy.playable) ?? false;
+    // The sheet runs to the window's bottom edge; the last row it shows — a
+    // copy or the unavailable hint — keeps clear of the home indicator and,
+    // under the shell, the floating chrome.
+    final bottomClearance = solSheetBottomInset(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -91,7 +97,9 @@ class TrackVersionsPanel extends ConsumerWidget {
                     message: 'versionsEmptyMessage'.tr(),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: SolSpace.lg),
+                    padding: EdgeInsets.only(
+                      bottom: SolSpace.lg + (hasHint ? 0 : bottomClearance),
+                    ),
                     itemCount: list.length,
                     itemBuilder: (context, index) {
                       final copy = list[index];
@@ -143,13 +151,13 @@ class TrackVersionsPanel extends ConsumerWidget {
             ),
           ),
         ),
-        if (copies.value?.any((copy) => !copy.playable) ?? false)
+        if (hasHint)
           Padding(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               SolSpace.xl,
               0,
               SolSpace.xl,
-              SolSpace.md,
+              SolSpace.md + bottomClearance,
             ),
             child: Text(
               'versionsUnavailableHint'.tr(),

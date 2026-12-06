@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -186,6 +187,11 @@ class PulsarUploadButton extends ConsumerWidget {
               leading: const Icon(Symbols.cloud_upload_rounded),
               title: Text('pulsarUploadAsNew'.tr()),
               onTap: () => Navigator.of(sheetContext).pop(false),
+            ),
+            // The sheet sits under the shell's floating dock and tab capsule;
+            // keep the last row above that glass.
+            SizedBox(
+              height: solSheetBottomInset(sheetContext, includeSafeArea: false),
             ),
           ],
         ),
