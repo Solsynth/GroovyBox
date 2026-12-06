@@ -13,13 +13,29 @@ buildscript {
     }
 }
 
+// Apple's AARs are proprietary and only distributed through the Apple
+// Developer portal, so there is no Maven coordinate to depend on. They are
+// committed under `libs/` for CI, and can also be pointed at from outside the
+// repository with -Pmusickit.android.libs=/path/to/aars or the
+// MUSICKIT_ANDROID_LIBS environment variable.
+def musicKitLibsDir = project.findProperty('musickit.android.libs')
+        ?: System.getenv('MUSICKIT_ANDROID_LIBS')
+        ?: file('libs').absolutePath
+def musicKitAarCount = fileTree(dir: musicKitLibsDir, include: ['*.aar']).files.size()
+
+if (musicKitAarCount == 0) {
+    logger.warn(
+        "[music_kit] Apple MusicKit for Android AARs not found in ${musicKitLibsDir}. " +
+        "Apple Music sign-in and playback will report ERR_ANDROID_SDK_MISSING. " +
+        "Place MusicKitAuth-release-*.aar and MediaPlayback-release-*.aar there, " +
+        "or set -Pmusickit.android.libs=/path/to/aars (or MUSICKIT_ANDROID_LIBS)."
+    )
+}
+
 allprojects {
     repositories {
         google()
         mavenCentral()
-        flatDir {
-            dirs 'libs'
-        }
     }
 }
 
@@ -44,14 +60,17 @@ android {
     }
 
     defaultConfig {
-        minSdk = 21
+        // The MusicKit AARs themselves declare minSdk 23; a lower value here
+        // fails manifest merging.
+        minSdk = 23
     }
 }
 
 dependencies {
-    // Local Apple MusicKit for Android SDK AARs:
-    //   packages/music_kit/android/libs/musickitauth-release-*.aar
-    //   packages/music_kit/android/libs/mediaplayback-release-*.aar
-    // See packages/music_kit/android/libs/README.md for setup instructions.
-    implementation fileTree(dir: 'libs', include: ['*.aar', '*.jar'])
+    // The Apple AARs are packaged by the *application* module
+    // (android/app/build.gradle.kts), not here. AGP refuses direct local
+    // .aar dependencies inside a library module ("Direct local .aar file
+    // dependencies are not supported when building an AAR"). This plugin only
+    // reaches Apple's classes through reflection, so it needs no compile-time
+    // dependency; the app just has to put the classes in the APK.
 }

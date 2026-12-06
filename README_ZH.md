@@ -46,7 +46,7 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 |------|------|
 | **OpenSubsonic** | 支持 Navidrome、Jellyfin、Gonic、Airsonic 等兼容服务器，使用加盐令牌认证 |
 | **Jellyfin** | 原生 Jellyfin 登录、曲库浏览与相似歌曲推荐 |
-| **Apple Music** | 浏览个人精选、最近播放与电台，在 macOS 14+ 和 iOS 15+ 上通过系统 `ApplicationMusicPlayer` 原生播放 |
+| **Apple Music** | 浏览个人精选、最近播放与电台，在 macOS 14+ 和 iOS 15+ 上通过系统 `ApplicationMusicPlayer` 原生播放。需要有效的 Apple Music 订阅；Android 上还需安装 Apple Music 应用并登录 |
 | **网易云音乐** | 连接自托管的 [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 服务，支持扫码登录、每日推荐、红心歌单与曲库搜索 |
 | **本地音频** | 直接从设备导入音频文件，自动解析内嵌标签、封面与歌词并纳入统一曲库 |
 
@@ -86,7 +86,7 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 打开 GroovyBox 后，你可以直接导入本地音乐，或连接任意音源：
 
 - **OpenSubsonic / Jellyfin**：填写服务器地址、用户名和密码，点击 **测试连接** 或 **连接**。
-- **Apple Music**：点击 **连接** 并授权 MusicKit（播放功能需要 macOS 14+ 或 iOS 15+）。
+- **Apple Music**：点击 **连接** 并授权 MusicKit（播放功能需要 macOS 14+ 或 iOS 15+）。需要有效的 Apple Music 订阅；Android 上请先安装 Apple Music 应用并登录。Android、Web、Windows 与 Linux 通过 Solar Network 获取 MusicKit 开发者令牌，请在提示时使用 SolarPass 登录。
 - **网易云音乐**：填写自托管 [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 的根地址（如 `http://host:3000`），使用手机扫码登录。
 
 ### 从源码构建

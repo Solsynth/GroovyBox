@@ -29,6 +29,16 @@ val appleMusicDeveloperToken = (
         ?: ""
 ).trim().removeSurrounding("\"").removeSurrounding("'")
 
+// Apple's MusicKit for Android AARs. They live in the music_kit plugin
+// directory, but a library module cannot consume local .aar files directly,
+// so the application packages them. The plugin reaches the SDK through
+// reflection and needs no compile-time dependency.
+// Override the location with -Pmusickit.android.libs=/path/to/aars or the
+// MUSICKIT_ANDROID_LIBS environment variable.
+val musicKitLibsDir = (findProperty("musickit.android.libs") as String?)
+    ?: System.getenv("MUSICKIT_ANDROID_LIBS")
+    ?: rootProject.file("../packages/music_kit/android/libs").absolutePath
+
 android {
     namespace = "dev.solsynth.rhythmBox"
     compileSdk = 37
@@ -78,6 +88,14 @@ android {
             }
         }
     }
+
+    packaging {
+        jniLibs {
+            // Apple's MusicKit AAR loads its .so files from the extracted
+            // native library directory; their own sdk-test-app sets this.
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {
@@ -88,4 +106,20 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation(
+        fileTree(
+            mapOf(
+                "dir" to musicKitLibsDir,
+                "include" to listOf("*.aar"),
+            ),
+        ),
+    )
+    // A local AAR carries no POM, so its declared dependencies are not
+    // resolved automatically. Apple's sdk-test-app lists Gson for the
+    // playback SDK's JSON models; the Flutter plugin graph does not
+    // otherwise guarantee it.
+    implementation("com.google.code.gson:gson:2.11.0")
 }

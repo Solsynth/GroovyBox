@@ -46,7 +46,7 @@ There is no setup gate: GroovyBox opens straight into your library and lets you 
 |--------|---------|
 | **OpenSubsonic** | Stream from Navidrome, Jellyfin, Gonic, Airsonic, and compatible servers using salted token authentication |
 | **Jellyfin** | Native Jellyfin sign-in, browsing, and similar-track recommendations |
-| **Apple Music** | Browse personal mixes, recently played, and radio stations, played natively through `ApplicationMusicPlayer` on macOS 14+ and iOS 15+ |
+| **Apple Music** | Browse personal mixes, recently played, and radio stations, played natively through `ApplicationMusicPlayer` on macOS 14+ and iOS 15+. Requires an active Apple Music subscription; on Android the Apple Music app must be installed and signed in |
 | **NetEase Cloud Music** | Connect your own self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) bridge with QR sign-in, daily mixes, red-heart favorites, and catalog search |
 | **Local Audio** | Import audio files directly from your device; embedded tags, covers, and lyrics are extracted automatically into your library |
 
@@ -86,7 +86,7 @@ Two servers carrying the same song are linked to a single canonical track—keep
 Launch GroovyBox and either import local audio files or connect a source:
 
 - **OpenSubsonic / Jellyfin**: Enter your server address, username, and password, then tap **Test connection** or **Connect**.
-- **Apple Music**: Tap **Connect** to authorize MusicKit on your device (requires macOS 14+ or iOS 15+ for playback).
+- **Apple Music**: Tap **Connect** to authorize MusicKit on your device (requires macOS 14+ or iOS 15+ for playback). An active Apple Music subscription is required; on Android, install the Apple Music app and sign in first. Android, Web, Windows and Linux get the MusicKit developer token from Solar Network, so sign in with SolarPass when prompted.
 - **NetEase Cloud Music**: Point to your self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) root URL (e.g. `http://host:3000`) and scan the QR code.
 
 ### Building from Source

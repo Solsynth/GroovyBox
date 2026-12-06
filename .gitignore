@@ -43,6 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # Prebuilt dependency caches (e.g. media_kit's Makefiles download the
 # libmpv xcframework tarballs here before extracting them into Frameworks/)

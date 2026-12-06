@@ -103,7 +103,12 @@ class MethodChannelMusicKit extends MusicKitPlatform {
         resp!['status'].toInt(),
         musicUserToken: resp['musicUserToken']?.toString(),
       );
-    } catch (_) {
+    } on MissingPluginException {
+      // A platform with no native auth flow (a desktop build without the
+      // plugin, a test): undetermined is the honest answer. A PlatformException
+      // is a real backend failure (missing SDK, missing developer token, the
+      // account refusing access) and must reach the caller, or every distinct
+      // cause collapses into the same "access was refused" message.
       return MusicAuthorizationStatusNotDetermined();
     }
   }

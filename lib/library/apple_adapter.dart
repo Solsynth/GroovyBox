@@ -70,13 +70,15 @@ class AppleMusicAdapter implements LibraryAdapter {
     final musicKit = _musicKit;
     final preconfiguredDevToken = await _resolveCloudDeveloperToken();
     await musicKit.configure(developerToken: preconfiguredDevToken);
-    final status = await musicKit.requestAuthorization();
+    final status = await _signIn(musicKit.requestAuthorization);
     if (!status) throw _denied;
 
     var developerToken = await musicKit.developerToken();
     if (developerToken.isEmpty) developerToken = preconfiguredDevToken;
-    if (developerToken.isEmpty) throw _noDeveloperToken;
-    final userToken = await musicKit.userToken(developerToken);
+    if (developerToken.isEmpty) {
+      throw needsCloudDeveloperToken ? _needsSolarNetwork : _noDeveloperToken;
+    }
+    final userToken = await _signIn(() => musicKit.userToken(developerToken));
     if (userToken.isEmpty) throw _denied;
 
     final isWebJs = kIsWeb || Platform.isWindows || Platform.isLinux;
@@ -97,6 +99,19 @@ class AppleMusicAdapter implements LibraryAdapter {
     return config;
   }
 
+  /// Runs one platform sign-in call, keeping the backend's own error text.
+  ///
+  /// The plugin distinguishes "SDK missing", "developer token missing" and
+  /// "Apple refused"; collapsing all of them into [_denied] is what made an
+  /// Android setup problem look like a permissions problem.
+  Future<T> _signIn<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on MusicKitAuthException catch (error) {
+      throw LibraryException(error.message);
+    }
+  }
+
   /// Signs in explicitly using the Web MusicKit JS SDK (works on macOS/iOS via
   /// `WKWebView` as well as Web/Windows/Linux, obtaining a web
   /// `Media-User-Token` for testing and Apple Music TTML lyrics retrieval).
@@ -111,7 +126,11 @@ class AppleMusicAdapter implements LibraryAdapter {
 
     var userToken = mediaUserToken ?? '';
     if (userToken.isEmpty) {
-      userToken = await _musicKit.authorizeViaWeb(developerToken: devToken) ?? '';
+      userToken =
+          await _signIn(
+            () => _musicKit.authorizeViaWeb(developerToken: devToken),
+          ) ??
+          '';
       if (userToken.isEmpty) throw _denied;
     }
 
@@ -145,6 +164,11 @@ class AppleMusicAdapter implements LibraryAdapter {
   @override
   bool get isAvailable => AppleMusicSource.isSupported;
 
+  /// Whether this platform needs a developer token minted elsewhere (Pulsar)
+  /// because the system does not issue one.
+  static bool get needsCloudDeveloperToken =>
+      AppleMusicSource.needsCloudDeveloperToken;
+
   static const _unsupported = LibraryException(
     'Apple Music is not available on this device.',
     messageKey: 'libraryAppleMusicUnsupported',
@@ -156,6 +180,10 @@ class AppleMusicAdapter implements LibraryAdapter {
   static const _noDeveloperToken = LibraryException(
     'Apple Music did not issue a developer token for this app.',
     messageKey: 'libraryAppleMusicNoToken',
+  );
+  static const _needsSolarNetwork = LibraryException(
+    'Apple Music needs a Solar Network account on this platform. Sign in with SolarPass, then connect again.',
+    messageKey: 'libraryAppleMusicNeedsSolarNetwork',
   );
 }
 
@@ -253,6 +281,14 @@ class AppleMusicSource extends LibrarySource
       return kAllPlatformsFlag;
     }
     return false;
+  }
+
+  /// Whether this platform has no system-issued developer token, so one must
+  /// be minted server-side — by Pulsar, for a Solar Network account. Apple
+  /// platforms issue their own from the app's entitlements.
+  static bool get needsCloudDeveloperToken {
+    if (kIsWeb) return true;
+    return Platform.isAndroid || Platform.isWindows || Platform.isLinux;
   }
 
   /// The account is the device's, not an address: Settings shows the kind

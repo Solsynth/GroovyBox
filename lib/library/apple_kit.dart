@@ -1,7 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:music_kit/music_kit.dart';
+
+/// A sign-in the platform backend refused, with its own words.
+///
+/// The plugin reports distinct failures (missing Android SDK, missing
+/// developer token, no active activity, Apple returning an auth error) through
+/// `PlatformException`. Carrying the message up lets the connect screen say
+/// which one happened instead of the catch-all "access was refused".
+class MusicKitAuthException implements Exception {
+  const MusicKitAuthException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// What the Apple Music integration needs from the platform, behind one
 /// interface.
@@ -168,24 +184,38 @@ class PluginMusicKit implements MusicKitClient {
       _kit.fetchLyrics(songId, storefront: storefront);
 
   @override
-  Future<String?> authorizeViaWeb({required String developerToken}) =>
-      _kit.authorizeViaWeb(
+  Future<String?> authorizeViaWeb({required String developerToken}) async {
+    try {
+      return await _kit.authorizeViaWeb(
         developerToken: developerToken,
         appName: 'GroovyBox',
       );
+    } on PlatformException catch (error) {
+      throw _authFailure(error);
+    }
+  }
 
   @override
   Future<bool> requestAuthorization() async {
-    final status = await _kit.requestAuthorizationStatus();
-    return status is MusicAuthorizationStatusAuthorized;
+    try {
+      final status = await _kit.requestAuthorizationStatus();
+      return status is MusicAuthorizationStatusAuthorized;
+    } on PlatformException catch (error) {
+      throw _authFailure(error);
+    }
   }
 
   @override
   Future<String> developerToken() => _kit.requestDeveloperToken();
 
   @override
-  Future<String> userToken(String developerToken) =>
-      _kit.requestUserToken(developerToken);
+  Future<String> userToken(String developerToken) async {
+    try {
+      return await _kit.requestUserToken(developerToken);
+    } on PlatformException catch (error) {
+      throw _authFailure(error);
+    }
+  }
 
   /// The plugin hands `startingAt` to the system as an item looked up *in*
   /// the queue; passing the first item explicitly makes MediaPlayer reject
@@ -354,6 +384,15 @@ class PluginMusicKit implements MusicKitClient {
       artTemplate: artwork is Map ? artwork['url'] as String? : null,
     );
   }
+}
+
+/// Turns a plugin `PlatformException` into the message the connect screen
+/// should show, preferring the backend's own words over the error code.
+MusicKitAuthException _authFailure(PlatformException error) {
+  final message = error.message?.trim();
+  return MusicKitAuthException(
+    message == null || message.isEmpty ? error.code : message,
+  );
 }
 
 /// A client that refuses everything: a platform without MusicKit, or a test.

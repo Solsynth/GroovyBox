@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -13,11 +15,14 @@ import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/store.dart';
+import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/solarpass/login_dialog.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:music_kit/music_kit.dart' show kAppleMusicDeveloperToken;
 
 /// Adding a library.
 ///
@@ -332,6 +337,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             height: 1.5,
           ),
         ),
+        if (adapter is AppleMusicAdapter && _needsCloudDeveloperToken) ...[
+          const SizedBox(height: SolSpace.md),
+          const _AppleMusicTokenCard(),
+        ],
       ];
     }
     return [
@@ -391,7 +400,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         : 'setupConnect'.tr(),
                   ),
           ),
-        if (adapter is AppleMusicAdapter) ...[
+        if (adapter is AppleMusicAdapter && !_isAndroidNative) ...[
           const SizedBox(height: SolSpace.sm),
           OutlinedButton(
             onPressed: _busy ? null : _connectAppleViaWeb,
@@ -592,6 +601,19 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     );
   }
 
+  /// Android has no MusicKit JS bridge: the plugin does not implement
+  /// `authorizeViaWeb`, and the platform silently falls back to the native
+  /// SDK. Offering a second "Web (MusicKit JS)" button there only re-runs the
+  /// same sign-in under a misleading label.
+  bool get _isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Non-Apple platforms have no system MusicKit token: Pulsar mints one for a
+  /// signed-in Solar Network account, unless a build baked one in.
+  bool get _needsCloudDeveloperToken =>
+      AppleMusicAdapter.needsCloudDeveloperToken &&
+      kAppleMusicDeveloperToken.isEmpty;
+
   Future<void> _connectAppleViaWeb() async {
     final appleAdapter = adapter;
     if (appleAdapter is! AppleMusicAdapter) return;
@@ -696,6 +718,85 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+}
+
+/// The Apple Music token comes from the platform on Apple devices, but on
+/// Android, Web, Windows and Linux it is minted by Pulsar for a Solar Network
+/// account. This is where that sign-in belongs: the user is already choosing
+/// Apple Music, and the next tap would otherwise fail with a token error.
+class _AppleMusicTokenCard extends ConsumerWidget {
+  const _AppleMusicTokenCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final session = ref.watch(pulsarSessionProvider).value;
+    final signedIn = session != null;
+
+    return Container(
+      padding: const EdgeInsets.all(SolSpace.md),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(SolRadius.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                signedIn
+                    ? Symbols.check_circle_rounded
+                    : Symbols.wb_sunny_rounded,
+                size: 20,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: SolSpace.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (signedIn
+                              ? 'setupAppleMusicSolarConnected'
+                              : 'setupAppleMusicSolarTitle')
+                          .tr(),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (!signedIn) ...[
+                      const SizedBox(height: SolSpace.xs),
+                      Text(
+                        'setupAppleMusicSolarBody'.tr(),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (!signedIn) ...[
+            const SizedBox(height: SolSpace.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                onPressed: () => SolarpassLoginDialog.show(context),
+                icon: const Icon(Symbols.login_rounded, size: 18),
+                label: Text('setupAppleMusicSolarSignIn'.tr()),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

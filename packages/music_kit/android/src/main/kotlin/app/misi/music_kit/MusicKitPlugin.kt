@@ -44,6 +44,7 @@ class MusicKitPlugin :
         const val PREFS_NAME = "app.misi.music_kit.prefs"
         const val KEY_USER_TOKEN = "music_user_token"
         const val KEY_DEV_TOKEN = "developer_token"
+        const val KEY_STOREFRONT = "music_storefront"
         const val MANIFEST_DEV_TOKEN_KEY = "com.apple.android.music.DEVELOPER_TOKEN"
 
         const val REQUEST_CODE_APPLE_MUSIC_AUTH = 0x414D // "AM"
@@ -54,7 +55,14 @@ class MusicKitPlugin :
         const val PLAYER_LISTENER_CLASS = "com.apple.android.music.playback.controller.MediaPlayerController\$Listener"
         const val CATALOG_PROVIDER_BUILDER_CLASS =
             "com.apple.android.music.playback.queue.CatalogPlaybackQueueItemProvider\$Builder"
+        const val LIBRARY_PROVIDER_BUILDER_CLASS =
+            "com.apple.android.music.playback.queue.LibraryPlaybackQueueItemProvider\$Builder"
+        const val STATION_PROVIDER_BUILDER_CLASS =
+            "com.apple.android.music.playback.queue.StationPlaybackQueueItemProvider\$Builder"
+        const val PLAYBACK_QUEUE_PROVIDER_CLASS =
+            "com.apple.android.music.playback.queue.PlaybackQueueItemProvider"
         const val MEDIA_ITEM_TYPE_CLASS = "com.apple.android.music.playback.model.MediaItemType"
+        const val MEDIA_CONTAINER_TYPE_CLASS = "com.apple.android.music.playback.model.MediaContainerType"
         const val PLAYBACK_STATE_CLASS = "com.apple.android.music.playback.model.PlaybackState"
         const val REPEAT_MODE_CLASS = "com.apple.android.music.playback.model.PlaybackRepeatMode"
         const val SHUFFLE_MODE_CLASS = "com.apple.android.music.playback.model.PlaybackShuffleMode"
@@ -86,6 +94,7 @@ class MusicKitPlugin :
 
     private var developerToken: String = ""
     private var musicUserToken: String = ""
+    private var storefrontId: String = ""
 
     private var authManager: Any? = null
     private var mediaPlayerController: Any? = null
@@ -100,6 +109,7 @@ class MusicKitPlugin :
         applicationContext = binding.applicationContext
         prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         musicUserToken = prefs.getString(KEY_USER_TOKEN, "") ?: ""
+        storefrontId = prefs.getString(KEY_STOREFRONT, "") ?: ""
         developerToken = readManifestDeveloperToken()
             .ifEmpty { prefs.getString(KEY_DEV_TOKEN, "") ?: "" }
 
@@ -255,7 +265,8 @@ class MusicKitPlugin :
 
     private fun handleUnauthorize(result: MethodChannel.Result) {
         musicUserToken = ""
-        prefs.edit().remove(KEY_USER_TOKEN).apply()
+        storefrontId = ""
+        prefs.edit().remove(KEY_USER_TOKEN).remove(KEY_STOREFRONT).apply()
         releasePlayer()
         result.success(null)
     }
@@ -373,6 +384,24 @@ class MusicKitPlugin :
                 if (token.isNotEmpty()) {
                     musicUserToken = token
                     prefs.edit().putString(KEY_USER_TOKEN, token).apply()
+                    // The playback SDK asks its TokenProvider for the storefront
+                    // the account belongs to; the auth result is the only place
+                    // that states it.
+                    val storefront = try {
+                        tokenResult.javaClass.getMethod("getAppleMusicStorefrontId")
+                            .invoke(tokenResult) as? String
+                    } catch (_: Exception) {
+                        try {
+                            tokenResult.javaClass.getMethod("getStorefrontId")
+                                .invoke(tokenResult) as? String
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (!storefront.isNullOrEmpty()) {
+                        storefrontId = storefront
+                        prefs.edit().putString(KEY_STOREFRONT, storefront).apply()
+                    }
                     if (tokenOnly) {
                         pending.success(token)
                     } else {
@@ -382,21 +411,27 @@ class MusicKitPlugin :
                 }
             }
             val errorObj = tokenResult.javaClass.getMethod("getError").invoke(tokenResult)
-            val msg = "Apple Music authorization failed: $errorObj"
-            emitError(ERR_AUTH_FAILED, msg)
-            if (tokenOnly) {
-                pending.error(ERR_AUTH_FAILED, msg, null)
+            val errorName = errorObj?.toString() ?: "UNKNOWN"
+            if (errorName == "USER_CANCELLED") {
+                // Cancelling is an answer, not a failure: the connect screen
+                // already words "access was refused" for it.
+                if (tokenOnly) {
+                    pending.error(ERR_AUTH_FAILED, "Apple Music authorization was cancelled.", null)
+                } else {
+                    pending.success(mapOf("status" to 1, "musicUserToken" to null))
+                }
             } else {
-                pending.success(mapOf("status" to 1, "musicUserToken" to null))
+                // NO_SUBSCRIPTION / SUBSCRIPTION_EXPIRED / TOKEN_FETCH_ERROR
+                // say something the user (or developer) can act on, so do not
+                // flatten them into the generic denied status.
+                val msg = "Apple Music authorization failed: $errorName"
+                emitError(ERR_AUTH_FAILED, msg)
+                pending.error(ERR_AUTH_FAILED, msg, null)
             }
         } catch (e: Exception) {
             val msg = "Error handling Apple Music auth result: ${e.message}"
             emitError(ERR_AUTH_FAILED, msg)
-            if (tokenOnly) {
-                pending.error(ERR_AUTH_FAILED, msg, null)
-            } else {
-                pending.success(mapOf("status" to 1, "musicUserToken" to null))
-            }
+            pending.error(ERR_AUTH_FAILED, msg, null)
         }
         return true
     }
@@ -423,6 +458,7 @@ class MusicKitPlugin :
                 when (method.name) {
                     "getDeveloperToken" -> developerToken
                     "getUserToken" -> musicUserToken
+                    "getAppleMusicStoreFrontId" -> storefrontId.ifEmpty { null }
                     else -> null
                 }
             }
@@ -602,34 +638,11 @@ class MusicKitPlugin :
         }
 
         try {
-            val mediaTypeClass = Class.forName(MEDIA_ITEM_TYPE_CLASS)
-            val typeField = when (itemType.lowercase()) {
-                "albums" -> "ALBUM"
-                "playlists" -> "PLAYLIST"
-                "stations" -> "STATION"
-                else -> "SONG"
+            val queueProvider = when (itemType.lowercase()) {
+                "stations" -> buildStationProvider(ids)
+                else -> buildSongProvider(items, ids, startingAt)
             }
-            val nativeItemType = mediaTypeClass.getField(typeField).getInt(null)
-
-            val builderClass = Class.forName(CATALOG_PROVIDER_BUILDER_CLASS)
-            val builder = builderClass.getDeclaredConstructor().newInstance()
-            val containersMethod = builderClass.getMethod(
-                "containers",
-                Int::class.javaPrimitiveType,
-                Array<String>::class.java
-            )
-            containersMethod.invoke(builder, nativeItemType, ids.toTypedArray())
-
-            if (startingAt > 0 && startingAt < ids.size) {
-                try {
-                    builderClass.getMethod("startItemIndex", Int::class.javaPrimitiveType)
-                        .invoke(builder, startingAt)
-                } catch (_: Exception) {
-                }
-            }
-
-            val queueProvider = builderClass.getMethod("build").invoke(builder)
-            val providerInterface = Class.forName("com.apple.android.music.playback.queue.PlaybackQueueItemProvider")
+            val providerInterface = Class.forName(PLAYBACK_QUEUE_PROVIDER_CLASS)
             controller.javaClass.getMethod("prepare", providerInterface, Boolean::class.javaPrimitiveType)
                 .invoke(controller, queueProvider, false)
 
@@ -642,6 +655,55 @@ class MusicKitPlugin :
             emitError(ERR_PLAYER, msg)
             result.error(ERR_PLAYER, msg, null)
         }
+    }
+
+    /**
+     * Builds a queue for songs with the provider the resource belongs to.
+     *
+     * SDK 1.1.x splits catalog and library content into two builders, and
+     * `items()` is what takes song ids. `MediaItemType` only names SONG and
+     * UPLOADED_AUDIO; albums, playlists and stations are container types.
+     * The old code passed song ids to `containers()` with a non-existent
+     * `MediaItemType.STATION`/`ALBUM`, so only the plain song path resolved.
+     */
+    private fun buildSongProvider(
+        items: List<Map<String, Any?>>,
+        ids: List<String>,
+        startingAt: Int
+    ): Any {
+        val isLibrary = items.firstOrNull().let { item ->
+            val attributes = item?.get("attributes") as? Map<*, *>
+            val playParams = attributes?.get("playParams") as? Map<*, *>
+            playParams?.get("isLibrary") == true
+        }
+        val builderClass = Class.forName(
+            if (isLibrary) LIBRARY_PROVIDER_BUILDER_CLASS else CATALOG_PROVIDER_BUILDER_CLASS
+        )
+        val builder = builderClass.getDeclaredConstructor().newInstance()
+        val songType = Class.forName(MEDIA_ITEM_TYPE_CLASS).getField("SONG").getInt(null)
+
+        builderClass.getMethod("items", Int::class.javaPrimitiveType, Array<String>::class.java)
+            .invoke(builder, songType, ids.toTypedArray())
+
+        if (startingAt > 0 && startingAt < ids.size) {
+            builderClass.getMethod("startItemIndex", Int::class.javaPrimitiveType)
+                .invoke(builder, startingAt)
+        }
+        return builderClass.getMethod("build").invoke(builder)
+    }
+
+    /**
+     * Builds a station queue. A station is a container, not a song, and the
+     * SDK has a dedicated provider whose `containers` takes one station id.
+     */
+    private fun buildStationProvider(ids: List<String>): Any {
+        val builderClass = Class.forName(STATION_PROVIDER_BUILDER_CLASS)
+        val builder = builderClass.getDeclaredConstructor().newInstance()
+        val stationType = Class.forName(MEDIA_CONTAINER_TYPE_CLASS)
+            .getField("RADIO_STATION").getInt(null)
+        builderClass.getMethod("containers", Int::class.javaPrimitiveType, String::class.java)
+            .invoke(builder, stationType, ids.first())
+        return builderClass.getMethod("build").invoke(builder)
     }
 
     private fun currentPlaybackStatus(): Int {
@@ -771,12 +833,12 @@ class MusicKitPlugin :
     private inner class PlayerListenerHandler : InvocationHandler {
         override fun invoke(proxy: Any?, method: Method?, args: Array<out Any>?): Any? {
             when (method?.name) {
-                "onPlaybackStateChanged" -> emitState()
-                "onItemEnded", "onCurrentItemChanged", "onQueueChanged" -> {
+                "onPlaybackStateChanged", "onPlaybackStateUpdated" -> emitState()
+                "onItemEnded", "onCurrentItemChanged", "onPlaybackQueueChanged" -> {
                     val controller = mediaPlayerController
                     if (controller != null) {
                         try {
-                            val idx = controller.javaClass.getMethod("getCurrentItemIndex")
+                            val idx = controller.javaClass.getMethod("getPlaybackQueueIndex")
                                 .invoke(controller) as? Int
                             if (idx != null && idx >= 0) {
                                 lastCurrentIndex = idx
