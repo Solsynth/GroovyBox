@@ -58,9 +58,9 @@ List<TabDestination> get allTabDestinations => const [
   TabDestination(
     id: 'profile',
     routeIndex: 3,
-    labelKey: 'tabProfile',
-    icon: Symbols.account_circle,
-    selectedIcon: Symbols.account_circle_rounded,
+    labelKey: 'tabNetwork',
+    icon: Symbols.group,
+    selectedIcon: Symbols.group_rounded,
   ),
   TabDestination(
     id: 'settings',

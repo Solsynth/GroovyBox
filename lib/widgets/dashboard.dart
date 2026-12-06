@@ -65,6 +65,7 @@ final dashboardSectionsProvider =
       final randomSongs = ref.watch(randomSongsProvider);
       final recentAlbums = ref.watch(recentAlbumsProvider);
       final friends = ref.watch(friendListeningFeedProvider);
+      final friendsRecent = ref.watch(friendsRecentPlaysProvider);
       final curated = ref.watch(landingShelvesProvider);
       final shuffle = ref.watch(shufflePlanProvider);
       final layout = ref.watch(dashboardLayoutProvider);
@@ -89,7 +90,9 @@ final dashboardSectionsProvider =
           title: 'friendsListeningTitle'.tr(),
           icon: Symbols.group_rounded,
           source: 'dashboardSourceSolink'.tr(),
-          visible: friends.value?.isNotEmpty ?? false,
+          visible:
+              (friends.value?.isNotEmpty ?? false) ||
+              (friendsRecent.value?.isNotEmpty ?? false),
         ),
         DashboardSections.recentlyAdded: DashboardShelf(
           title: 'exploreRecentlyAdded'.tr(),

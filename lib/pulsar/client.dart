@@ -317,6 +317,80 @@ class PulsarClient {
     ];
   }
 
+  /// Recent music scrobbles across the account's friends, newest first.
+  Future<List<PulsarScrobble>> friendsRecentPlays(
+    OAuthSession session, {
+    int take = 20,
+  }) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/history/friends',
+        queryParameters: {'domain': 'music', 'take': take},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return [
+      for (final entry in data ?? const [])
+        if (entry is Map<String, dynamic>) PulsarScrobble.fromJson(entry),
+    ];
+  }
+
+  /// Another account's public music playlists.
+  Future<List<PulsarPlaylist>> userPlaylists(
+    OAuthSession session,
+    String identifier, {
+    int take = 50,
+  }) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/users/$identifier/collections',
+        queryParameters: {'domain': 'music', 'kind': 'playlist', 'take': take},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return [
+      for (final entry in data ?? const [])
+        if (entry is Map<String, dynamic>) PulsarPlaylist.fromJson(entry),
+    ];
+  }
+
+  /// Another account's music favourites (accessible when public or friends).
+  Future<List<PlaylistItem>> userFavourites(
+    OAuthSession session,
+    String identifier,
+  ) async {
+    final data = await _send<Map<String, dynamic>>(
+      () => dio.get<Map<String, dynamic>>(
+        '$_basePath/users/$identifier/favourites',
+        queryParameters: {'domain': 'music'},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return [
+      for (final entry in (data?['items'] as List?) ?? const [])
+        if (entry is Map<String, dynamic>) PlaylistItem.fromJson(entry),
+    ];
+  }
+
+  /// Another account's recent music scrobbles, newest first.
+  Future<List<PulsarScrobble>> userHistory(
+    OAuthSession session,
+    String identifier, {
+    int take = 20,
+  }) async {
+    final data = await _send<List<dynamic>>(
+      () => dio.get<List<dynamic>>(
+        '$_basePath/users/$identifier/history',
+        queryParameters: {'domain': 'music', 'take': take},
+        options: Options(headers: _headers(session)),
+      ),
+    );
+    return [
+      for (final entry in data ?? const [])
+        if (entry is Map<String, dynamic>) PulsarScrobble.fromJson(entry),
+    ];
+  }
+
   // ── Taste (Pulsar rewind stats) ────────────────────────────────────────
 
   /// The account's aggregated listening stats. The window is optional:

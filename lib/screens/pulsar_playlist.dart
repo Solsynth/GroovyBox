@@ -40,11 +40,13 @@ import 'package:material_ui/material_ui.dart';
 class PulsarPlaylistDetailScreen extends ConsumerStatefulWidget {
   final String playlistId;
   final String? playlistName;
+  final String? ownerName;
 
   const PulsarPlaylistDetailScreen({
     super.key,
     @PathParam('playlistId') required this.playlistId,
     this.playlistName,
+    this.ownerName,
   });
 
   @override
@@ -291,12 +293,17 @@ class _PulsarPlaylistDetailScreenState
     final extraBottom = _selection.active
         ? kSelectionBarHeight + SolSpace.md
         : 0.0;
-    final creator = ref.watch(solarpassAccountProvider).value?.displayName;
+    final myAccount = ref.watch(solarpassAccountProvider).value;
+    final playlist = detail.value;
+    final isOwner =
+        playlist == null ||
+        playlist.accountId == null ||
+        playlist.accountId == myAccount?.id;
+    final creator = widget.ownerName ?? (isOwner ? myAccount?.displayName : null);
 
     // The bar floats outside the scroll view, so it reads the same resolved
     // list the rows do. Both are derived from the same two providers; a null
     // playlist or an unresolved list simply means nothing is tickable yet.
-    final playlist = detail.value;
     final resolved = playlist == null
         ? null
         : ref.watch(pulsarPlaylistSongsProvider(playlist)).value;
@@ -321,13 +328,15 @@ class _PulsarPlaylistDetailScreenState
               .playQueue(_selectedSongs(pairs)),
           onAddToPlaylist: () => _addSelected(pairs),
           onDownload: () => _downloadSelected(pairs),
-          onRemove: () => switch (playlist) {
-            final playlist? => _removeSelected(playlist, [
-              for (final (item, _) in pairs)
-                if (_selection.contains(item.id)) item,
-            ]),
-            null => null,
-          },
+          onRemove: !isOwner
+              ? null
+              : () => switch (playlist) {
+                  final playlist? => _removeSelected(playlist, [
+                    for (final (item, _) in pairs)
+                      if (_selection.contains(item.id)) item,
+                  ]),
+                  null => null,
+                },
         ),
         child: ContentFrame(
           child: PageScrollView(
@@ -410,16 +419,18 @@ class _PulsarPlaylistDetailScreenState
                                     notifier.setShuffle(true);
                                   },
                             secondaryActions: [
-                              IconButton(
-                                tooltip: 'ownedPlaylistRename'.tr(),
-                                onPressed: () => _rename(playlist.name),
-                                icon: const Icon(Symbols.edit_rounded),
-                              ),
-                              IconButton(
-                                tooltip: 'commonDelete'.tr(),
-                                onPressed: _confirmDelete,
-                                icon: const Icon(Symbols.delete_rounded),
-                              ),
+                              if (isOwner) ...[
+                                IconButton(
+                                  tooltip: 'ownedPlaylistRename'.tr(),
+                                  onPressed: () => _rename(playlist.name),
+                                  icon: const Icon(Symbols.edit_rounded),
+                                ),
+                                IconButton(
+                                  tooltip: 'commonDelete'.tr(),
+                                  onPressed: _confirmDelete,
+                                  icon: const Icon(Symbols.delete_rounded),
+                                ),
+                              ],
                               SelectionToggleButton(selection: _selection),
                               // A Solink playlist is a favourite in its own
                               // right: its source is [kSolinkSourceId], since
@@ -525,9 +536,13 @@ class _PulsarPlaylistDetailScreenState
                                       queue: playable,
                                       queueIndex: playable.indexOf(song),
                                       showMenu: !_selection.active,
-                                      removeLabel: 'playlistRemoveTrack'.tr(),
-                                      onRemove: () =>
-                                          _removeItem(playlist, item, song),
+                                      removeLabel: isOwner
+                                          ? 'playlistRemoveTrack'.tr()
+                                          : null,
+                                      onRemove: isOwner
+                                          ? () =>
+                                                _removeItem(playlist, item, song)
+                                          : null,
                                       onTap: onTap,
                                     );
                               return PlaylistAnimatedRow(

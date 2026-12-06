@@ -8,6 +8,7 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/screens/offline.dart';
 import 'package:groovy_box/widgets/common.dart';
@@ -71,6 +72,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       ref.read(recentAlbumsProvider.notifier).refresh();
       ref.read(randomSongsProvider.notifier).refresh();
       ref.read(landingShelvesProvider.notifier).refresh();
+      ref.read(friendsOverviewProvider.notifier).refresh();
+      ref.read(friendsRecentPlaysProvider.notifier).refresh();
     }
 
     // The user's order first, then anything they have not seen yet — a
@@ -89,9 +92,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     return Scaffold(
       body: RefreshIndicator(
         onRefresh: () async {
-          await ref.read(recentAlbumsProvider.notifier).refresh();
-          await ref.read(randomSongsProvider.notifier).refresh();
-          await ref.read(landingShelvesProvider.notifier).refresh();
+          await Future.wait([
+            ref.read(recentAlbumsProvider.notifier).refresh(),
+            ref.read(randomSongsProvider.notifier).refresh(),
+            ref.read(landingShelvesProvider.notifier).refresh(),
+            ref.read(friendsOverviewProvider.notifier).refresh(),
+            ref.read(friendsRecentPlaysProvider.notifier).refresh(),
+          ]);
         },
         child: ContentFrame(
           child: PageScrollView(

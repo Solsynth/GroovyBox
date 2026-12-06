@@ -243,6 +243,7 @@ class PlaylistItem {
 class PulsarPlaylist {
   const PulsarPlaylist({
     required this.id,
+    this.accountId,
     required this.name,
     this.description,
     required this.isPublic,
@@ -251,6 +252,7 @@ class PulsarPlaylist {
   });
 
   final String id;
+  final String? accountId;
   final String name;
   final String? description;
   final bool isPublic;
@@ -264,6 +266,7 @@ class PulsarPlaylist {
 
   Map<String, dynamic> toJson() => {
     'id': id,
+    if (accountId != null) 'account_id': accountId,
     'name': name,
     if (description != null) 'description': description,
     'is_public': isPublic,
@@ -275,6 +278,7 @@ class PulsarPlaylist {
 
   factory PulsarPlaylist.fromJson(Map<String, dynamic> json) => PulsarPlaylist(
     id: json['id']?.toString() ?? '',
+    accountId: json['account_id']?.toString(),
     name: json['name'] as String? ?? '',
     description: json['description'] as String?,
     isPublic: json['is_public'] as bool? ?? true,
@@ -284,6 +288,85 @@ class PulsarPlaylist {
         .map(PlaylistItem.fromJson)
         .toList(),
   );
+}
+
+/// One completed playback event from Pulsar's scrobble history
+/// (`GET /pulsar/history/friends` or `GET /pulsar/users/:id/history`).
+class PulsarScrobble {
+  const PulsarScrobble({
+    required this.id,
+    required this.accountId,
+    this.catalogId,
+    required this.domain,
+    required this.title,
+    this.subtitle,
+    this.caption,
+    this.artworkUrl,
+    this.durationSeconds,
+    this.listenedSeconds,
+    required this.playedAt,
+    this.catalogItem,
+  });
+
+  final String id;
+  final String accountId;
+  final String? catalogId;
+  final String domain;
+  final String title;
+  final String? subtitle;
+  final String? caption;
+  final String? artworkUrl;
+  final int? durationSeconds;
+  final int? listenedSeconds;
+  final DateTime playedAt;
+  final CatalogItem? catalogItem;
+
+  String? get effectiveArtworkUrl {
+    if (artworkUrl != null && artworkUrl!.isNotEmpty) return artworkUrl;
+    final catArt = catalogItem?.artworkUrl;
+    return catArt != null && catArt.isNotEmpty ? catArt : null;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'account_id': accountId,
+    if (catalogId != null) 'catalog_id': catalogId,
+    'domain': domain,
+    'title': title,
+    if (subtitle != null) 'subtitle': subtitle,
+    if (caption != null) 'caption': caption,
+    if (artworkUrl != null) 'artwork_url': artworkUrl,
+    if (durationSeconds != null) 'duration_seconds': durationSeconds,
+    if (listenedSeconds != null) 'listened_seconds': listenedSeconds,
+    'played_at': playedAt.toUtc().toIso8601String(),
+    if (catalogItem != null) 'catalog_item': catalogItem!.toJson(),
+  };
+
+  factory PulsarScrobble.fromJson(Map<String, dynamic> json) => PulsarScrobble(
+    id: json['id']?.toString() ?? '',
+    accountId: json['account_id']?.toString() ?? '',
+    catalogId: json['catalog_id']?.toString(),
+    domain: json['domain'] as String? ?? 'music',
+    title: json['title'] as String? ?? '',
+    subtitle: json['subtitle'] as String?,
+    caption: json['caption'] as String?,
+    artworkUrl: json['artwork_url'] as String?,
+    durationSeconds: (json['duration_seconds'] as num?)?.toInt(),
+    listenedSeconds: (json['listened_seconds'] as num?)?.toInt(),
+    playedAt:
+        _parseTime(json['played_at']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+    catalogItem: json['catalog_item'] is Map<String, dynamic>
+        ? CatalogItem.fromJson(json['catalog_item'] as Map<String, dynamic>)
+        : null,
+  );
+}
+
+/// One friend's recent scrobble paired with their account profile for display.
+class FriendRecentPlay {
+  const FriendRecentPlay({required this.scrobble, this.account});
+
+  final PulsarScrobble scrobble;
+  final FriendAccount? account;
 }
 
 /// A friend's live listening state, merged from Stargate's
@@ -299,7 +382,7 @@ class FriendListening {
   PresenceActivity? get nowPlaying {
     final live =
         activities
-            .where((a) => !a.isExpired && a.type == null || a.type == 'music')
+            .where((a) => !a.isExpired && (a.type == null || a.type == 'music'))
             .toList()
           ..sort(
             (a, b) => (b.startedAt ?? DateTime.fromMillisecondsSinceEpoch(0))

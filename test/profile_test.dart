@@ -241,11 +241,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    // The stats tab became the profile tab; the queue is still the player's
-    // pane, so it never became a tab.
+    // The stats tab became the network/profile tab; the queue is still the
+    // player's pane, so it never became a tab.
     expect(find.byIcon(Symbols.queue_music), findsNothing);
     expect(find.byIcon(Symbols.query_stats), findsNothing);
-    await tester.tap(find.byIcon(Symbols.account_circle));
+    await tester.tap(find.byIcon(Symbols.group));
     await tester.pumpAndSettle();
 
     // The page names itself through the account block now that the header is

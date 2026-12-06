@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -41,7 +42,11 @@ class ProfileScreen extends ConsumerWidget {
           ref.invalidate(listeningStatsProvider);
           ref.invalidate(pulsarTasteProvider);
           if (account.value != null) {
-            ref.read(solarpassAccountProvider.notifier).refresh();
+            await Future.wait([
+              ref.read(solarpassAccountProvider.notifier).refresh(),
+              ref.read(friendsOverviewProvider.notifier).refresh(),
+              ref.read(friendsRecentPlaysProvider.notifier).refresh(),
+            ]);
           }
         },
         child: ContentFrame(
@@ -61,11 +66,16 @@ class ProfileScreen extends ConsumerWidget {
                     ref.invalidate(pulsarTasteProvider);
                     if (account.value != null) {
                       ref.read(solarpassAccountProvider.notifier).refresh();
+                      ref.read(friendsOverviewProvider.notifier).refresh();
+                      ref.read(friendsRecentPlaysProvider.notifier).refresh();
                     }
                   },
                   icon: const Icon(Symbols.refresh_rounded),
                 ),
               ),
+              // Friends on the Solar Network: tap a friend to browse their
+              // public playlists, favourites, and recent listening.
+              ..._friends(context, ref),
               // Taste is account-scoped, so it sits under the identity: the
               // windows switch together, and a signed-out page has neither.
               ..._taste(context, ref),
@@ -75,6 +85,56 @@ class ProfileScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  List<Widget> _friends(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(pulsarSessionProvider);
+    if (session.hasValue && session.value == null) return const [];
+    final friends = ref.watch(friendsOverviewProvider);
+    final recentScrobbles = ref.watch(friendsRecentPlaysProvider).value ?? const [];
+    final latestByAccount = <String, PulsarScrobble>{};
+    for (final scrobble in recentScrobbles) {
+      latestByAccount.putIfAbsent(scrobble.accountId, () => scrobble);
+    }
+    return [
+      SectionLabel('networkFriendsTitle'.tr()),
+      ...switch (friends) {
+        AsyncValue(value: final List<FriendListening> list) => [
+          _NetworkFriendsCard(
+            friends: list,
+            latestByAccount: latestByAccount,
+          ),
+        ],
+        AsyncValue(hasError: true) => [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'networkFriendsError'.tr(),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      ref.read(friendsOverviewProvider.notifier).refresh(),
+                  child: Text('commonTryAgain'.tr()),
+                ),
+              ],
+            ),
+          ),
+        ],
+        _ => const [
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: SolSpace.lg),
+            child: Center(child: CircularProgressIndicator.adaptive()),
+          ),
+        ],
+      },
+    ];
   }
 
   List<Widget> _taste(BuildContext context, WidgetRef ref) {
@@ -1047,6 +1107,215 @@ class _DeviceRecent extends ConsumerWidget {
                 : () => controller.playQueue([entry.song!]),
           ),
       ],
+    );
+  }
+}
+
+/// The account's friends on the Solar Network, ordered with live listeners
+/// first, then most recently active, then alphabetically.
+class _NetworkFriendsCard extends StatefulWidget {
+  final List<FriendListening> friends;
+  final Map<String, PulsarScrobble> latestByAccount;
+
+  const _NetworkFriendsCard({
+    required this.friends,
+    required this.latestByAccount,
+  });
+
+  @override
+  State<_NetworkFriendsCard> createState() => _NetworkFriendsCardState();
+}
+
+class _NetworkFriendsCardState extends State<_NetworkFriendsCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (widget.friends.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
+        child: Text(
+          'networkFriendsEmpty'.tr(),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    final sorted = [...widget.friends]
+      ..sort((a, b) {
+        final aLive = a.nowPlaying != null ? 0 : 1;
+        final bLive = b.nowPlaying != null ? 0 : 1;
+        if (aLive != bLive) return aLive.compareTo(bLive);
+        final aRecent = widget.latestByAccount[a.account.id]?.playedAt;
+        final bRecent = widget.latestByAccount[b.account.id]?.playedAt;
+        if (aRecent != null && bRecent != null) {
+          final cmp = bRecent.compareTo(aRecent);
+          if (cmp != 0) return cmp;
+        } else if (aRecent != null) {
+          return -1;
+        } else if (bRecent != null) {
+          return 1;
+        }
+        return a.account.displayName.toLowerCase().compareTo(
+          b.account.displayName.toLowerCase(),
+        );
+      });
+
+    final total = sorted.length;
+    final canExpand = total > _initialPreviewLimit;
+    final visibleCount = (!canExpand || _expanded)
+        ? total
+        : _initialPreviewLimit;
+
+    return IslandCard(
+      margin: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+      padding: const EdgeInsets.symmetric(vertical: SolSpace.sm),
+      child: Column(
+        children: [
+          for (var i = 0; i < visibleCount; i++)
+            _NetworkFriendRow(
+              friend: sorted[i],
+              latestPlay: widget.latestByAccount[sorted[i].account.id],
+            ),
+          if (canExpand)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SolSpace.md,
+                  SolSpace.xs,
+                  SolSpace.md,
+                  0,
+                ),
+                child: _ExpandToggle(
+                  expanded: _expanded,
+                  total: total,
+                  onToggle: () => setState(() => _expanded = !_expanded),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NetworkFriendRow extends StatelessWidget {
+  final FriendListening friend;
+  final PulsarScrobble? latestPlay;
+
+  const _NetworkFriendRow({required this.friend, this.latestPlay});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final account = friend.account;
+    final live = friend.nowPlaying;
+    final avatar = account.avatarUrl;
+    final initial = account.displayName.isEmpty
+        ? '?'
+        : account.displayName.characters.first.toUpperCase();
+    final fallback = CircleAvatar(
+      radius: 20,
+      backgroundColor: scheme.primaryContainer,
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: scheme.onPrimaryContainer,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+
+    final String subtitle;
+    if (live != null && live.title != null && live.title!.isNotEmpty) {
+      subtitle = [
+        live.title!,
+        if (live.subtitle != null && live.subtitle!.isNotEmpty) live.subtitle!,
+      ].join(' · ');
+    } else if (latestPlay != null) {
+      subtitle = [
+        latestPlay!.title,
+        if (latestPlay!.subtitle != null && latestPlay!.subtitle!.isNotEmpty)
+          latestPlay!.subtitle!,
+        formatRelativeTime(latestPlay!.playedAt.toLocal()),
+      ].join(' · ');
+    } else {
+      subtitle = '@${account.name}';
+    }
+
+    return InkWell(
+      onTap: () => context.router.push(
+        FriendProfileRoute(
+          accountId: account.id,
+          displayName: account.displayName,
+          handle: account.name,
+          avatarUrl: account.avatarUrl,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: SolSpace.lg,
+          vertical: SolSpace.sm,
+        ),
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 40,
+              child: avatar != null && avatar.isNotEmpty
+                  ? ClipOval(
+                      child: CachedNetworkImage(
+                        url: avatar,
+                        size: 40,
+                        fit: BoxFit.cover,
+                        placeholder: fallback,
+                        errorBuilder: (_, _, _) => fallback,
+                      ),
+                    )
+                  : fallback,
+            ),
+            const SizedBox(width: SolSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    account.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: live != null
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: SolSpace.sm),
+            Icon(
+              live != null
+                  ? Symbols.graphic_eq_rounded
+                  : Symbols.chevron_right_rounded,
+              size: 18,
+              color: live != null ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

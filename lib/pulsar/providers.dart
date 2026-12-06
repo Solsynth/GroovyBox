@@ -425,9 +425,10 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
   }
 }
 
-/// What the account's friends are listening to. Empty without a session.
+/// All of the account's friends and their live presence, from Stargate's
+/// friends overview. Empty without a session.
 @Riverpod(keepAlive: true)
-class FriendListeningFeed extends AsyncNotifier<List<FriendListening>> {
+class FriendsOverview extends AsyncNotifier<List<FriendListening>> {
   OAuthSession? _session;
 
   @override
@@ -444,19 +445,10 @@ class FriendListeningFeed extends AsyncNotifier<List<FriendListening>> {
     );
   }
 
-  /// The rows worth drawing: a friend with no live activity is noise on the
-  /// shelf. [FriendListening.nowPlaying] judges liveness, so a stored row that
-  /// has since expired is dropped here rather than shown as "listening".
   Future<List<FriendListening>> _fetch() async {
     final session = _session;
     if (session == null) return const [];
-    final friends = await ref
-        .read(pulsarClientProvider)
-        .friendsListening(session);
-    return [
-      for (final friend in friends)
-        if (friend.nowPlaying != null) friend,
-    ];
+    return ref.read(pulsarClientProvider).friendsListening(session);
   }
 
   Future<void> refresh() async {
@@ -464,15 +456,101 @@ class FriendListeningFeed extends AsyncNotifier<List<FriendListening>> {
     state = await AsyncValue.guard(() async {
       final session = ref.read(pulsarSessionProvider).value;
       if (session == null) return const <FriendListening>[];
-      final friends = await ref
-          .read(pulsarClientProvider)
-          .friendsListening(session);
-      return [
-        for (final friend in friends)
-          if (friend.nowPlaying != null) friend,
-      ];
+      return ref.read(pulsarClientProvider).friendsListening(session);
     });
   }
+}
+
+/// What the account's friends are listening to right now. Derived from
+/// [friendsOverviewProvider] by keeping only friends with a live activity.
+@Riverpod(keepAlive: true)
+class FriendListeningFeed extends AsyncNotifier<List<FriendListening>> {
+  @override
+  Future<List<FriendListening>> build() async {
+    final all = await ref.watch(friendsOverviewProvider.future);
+    return [
+      for (final friend in all)
+        if (friend.nowPlaying != null) friend,
+    ];
+  }
+
+  Future<void> refresh() => ref.read(friendsOverviewProvider.notifier).refresh();
+}
+
+/// What the account's friends played recently (Pulsar scrobble history across
+/// friends, newest first). Empty without a session.
+@Riverpod(keepAlive: true)
+class FriendsRecentPlays extends AsyncNotifier<List<PulsarScrobble>> {
+  OAuthSession? _session;
+
+  @override
+  Future<List<PulsarScrobble>> build() {
+    _session = ref.watch(pulsarSessionProvider).value;
+    if (_session == null) return Future.value(const []);
+    return snapshotThenRefresh(
+      ref,
+      key: SnapshotKeys.friendRecentPlays,
+      fetch: _fetch,
+      parse: PulsarScrobble.fromJson,
+      encode: (scrobble) => scrobble.toJson(),
+      publish: (value) => state = value,
+    );
+  }
+
+  Future<List<PulsarScrobble>> _fetch() async {
+    final session = _session;
+    if (session == null) return const [];
+    return ref.read(pulsarClientProvider).friendsRecentPlays(session);
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      final session = ref.read(pulsarSessionProvider).value;
+      if (session == null) return const <PulsarScrobble>[];
+      return ref.read(pulsarClientProvider).friendsRecentPlays(session);
+    });
+  }
+}
+
+/// Friends' recent plays paired with their [FriendAccount] profile metadata.
+@riverpod
+List<FriendRecentPlay> friendsRecentPlaysFeed(Ref ref) {
+  final scrobbles = ref.watch(friendsRecentPlaysProvider).value ?? const [];
+  if (scrobbles.isEmpty) return const [];
+  final friends = ref.watch(friendsOverviewProvider).value ?? const [];
+  final byId = {for (final f in friends) f.account.id: f.account};
+  return [
+    for (final scrobble in scrobbles)
+      FriendRecentPlay(scrobble: scrobble, account: byId[scrobble.accountId]),
+  ];
+}
+
+/// A friend's public music playlists on Pulsar.
+@riverpod
+Future<List<PulsarPlaylist>> friendPlaylists(Ref ref, String accountId) async {
+  final session = ref.watch(pulsarSessionProvider).value;
+  if (session == null) return const [];
+  return ref.read(pulsarClientProvider).userPlaylists(session, accountId);
+}
+
+/// A friend's music favourites on Pulsar.
+@riverpod
+Future<List<PlaylistItem>> friendFavourites(Ref ref, String accountId) async {
+  final session = ref.watch(pulsarSessionProvider).value;
+  if (session == null) return const [];
+  return ref.read(pulsarClientProvider).userFavourites(session, accountId);
+}
+
+/// A friend's recent music scrobbles on Pulsar.
+@riverpod
+Future<List<PulsarScrobble>> friendRecentHistory(
+  Ref ref,
+  String accountId,
+) async {
+  final session = ref.watch(pulsarSessionProvider).value;
+  if (session == null) return const [];
+  return ref.read(pulsarClientProvider).userHistory(session, accountId);
 }
 
 /// How far back the taste summary reaches.

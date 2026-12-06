@@ -152,6 +152,7 @@ abstract final class SnapshotKeys {
   static const artists = 'artists';
   static const landingShelves = 'landingShelves';
   static const friendListening = 'friendListening';
+  static const friendRecentPlays = 'friendRecentPlays';
   static const cloudPlaylists = 'cloudPlaylists';
 
   static String albumSongs(LibraryRef album) =>

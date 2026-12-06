@@ -493,15 +493,77 @@ abstract class _$PulsarPlaylistSongs
   }
 }
 
-/// What the account's friends are listening to. Empty without a session.
+/// All of the account's friends and their live presence, from Stargate's
+/// friends overview. Empty without a session.
+
+@ProviderFor(FriendsOverview)
+final friendsOverviewProvider = FriendsOverviewProvider._();
+
+/// All of the account's friends and their live presence, from Stargate's
+/// friends overview. Empty without a session.
+final class FriendsOverviewProvider
+    extends $AsyncNotifierProvider<FriendsOverview, List<FriendListening>> {
+  /// All of the account's friends and their live presence, from Stargate's
+  /// friends overview. Empty without a session.
+  FriendsOverviewProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'friendsOverviewProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendsOverviewHash();
+
+  @$internal
+  @override
+  FriendsOverview create() => FriendsOverview();
+}
+
+String _$friendsOverviewHash() => r'ff7ac21774885729dbab511d83e1dff663bbc3ef';
+
+/// All of the account's friends and their live presence, from Stargate's
+/// friends overview. Empty without a session.
+
+abstract class _$FriendsOverview extends $AsyncNotifier<List<FriendListening>> {
+  FutureOr<List<FriendListening>> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref
+            as $Ref<AsyncValue<List<FriendListening>>, List<FriendListening>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<
+                AsyncValue<List<FriendListening>>,
+                List<FriendListening>
+              >,
+              AsyncValue<List<FriendListening>>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// What the account's friends are listening to right now. Derived from
+/// [friendsOverviewProvider] by keeping only friends with a live activity.
 
 @ProviderFor(FriendListeningFeed)
 final friendListeningFeedProvider = FriendListeningFeedProvider._();
 
-/// What the account's friends are listening to. Empty without a session.
+/// What the account's friends are listening to right now. Derived from
+/// [friendsOverviewProvider] by keeping only friends with a live activity.
 final class FriendListeningFeedProvider
     extends $AsyncNotifierProvider<FriendListeningFeed, List<FriendListening>> {
-  /// What the account's friends are listening to. Empty without a session.
+  /// What the account's friends are listening to right now. Derived from
+  /// [friendsOverviewProvider] by keeping only friends with a live activity.
   FriendListeningFeedProvider._()
     : super(
         from: null,
@@ -522,9 +584,10 @@ final class FriendListeningFeedProvider
 }
 
 String _$friendListeningFeedHash() =>
-    r'8085dae0a75d938c053308006f6fec02b68e3b9b';
+    r'7d54ad0b1941236610aeda46e54409e2ab70a7ce';
 
-/// What the account's friends are listening to. Empty without a session.
+/// What the account's friends are listening to right now. Derived from
+/// [friendsOverviewProvider] by keeping only friends with a live activity.
 
 abstract class _$FriendListeningFeed
     extends $AsyncNotifier<List<FriendListening>> {
@@ -548,6 +611,379 @@ abstract class _$FriendListeningFeed
             >;
     return element.handleCreate(ref, build);
   }
+}
+
+/// What the account's friends played recently (Pulsar scrobble history across
+/// friends, newest first). Empty without a session.
+
+@ProviderFor(FriendsRecentPlays)
+final friendsRecentPlaysProvider = FriendsRecentPlaysProvider._();
+
+/// What the account's friends played recently (Pulsar scrobble history across
+/// friends, newest first). Empty without a session.
+final class FriendsRecentPlaysProvider
+    extends $AsyncNotifierProvider<FriendsRecentPlays, List<PulsarScrobble>> {
+  /// What the account's friends played recently (Pulsar scrobble history across
+  /// friends, newest first). Empty without a session.
+  FriendsRecentPlaysProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'friendsRecentPlaysProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendsRecentPlaysHash();
+
+  @$internal
+  @override
+  FriendsRecentPlays create() => FriendsRecentPlays();
+}
+
+String _$friendsRecentPlaysHash() =>
+    r'46cd811aa37470627744593473db6c68ad63fb31';
+
+/// What the account's friends played recently (Pulsar scrobble history across
+/// friends, newest first). Empty without a session.
+
+abstract class _$FriendsRecentPlays
+    extends $AsyncNotifier<List<PulsarScrobble>> {
+  FutureOr<List<PulsarScrobble>> build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref
+            as $Ref<AsyncValue<List<PulsarScrobble>>, List<PulsarScrobble>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<
+                AsyncValue<List<PulsarScrobble>>,
+                List<PulsarScrobble>
+              >,
+              AsyncValue<List<PulsarScrobble>>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
+/// Friends' recent plays paired with their [FriendAccount] profile metadata.
+
+@ProviderFor(friendsRecentPlaysFeed)
+final friendsRecentPlaysFeedProvider = FriendsRecentPlaysFeedProvider._();
+
+/// Friends' recent plays paired with their [FriendAccount] profile metadata.
+
+final class FriendsRecentPlaysFeedProvider
+    extends
+        $FunctionalProvider<
+          List<FriendRecentPlay>,
+          List<FriendRecentPlay>,
+          List<FriendRecentPlay>
+        >
+    with $Provider<List<FriendRecentPlay>> {
+  /// Friends' recent plays paired with their [FriendAccount] profile metadata.
+  FriendsRecentPlaysFeedProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'friendsRecentPlaysFeedProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendsRecentPlaysFeedHash();
+
+  @$internal
+  @override
+  $ProviderElement<List<FriendRecentPlay>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  List<FriendRecentPlay> create(Ref ref) {
+    return friendsRecentPlaysFeed(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<FriendRecentPlay> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<FriendRecentPlay>>(value),
+    );
+  }
+}
+
+String _$friendsRecentPlaysFeedHash() =>
+    r'd4c323238860a6a88ac426fe35f3b10f38854435';
+
+/// A friend's public music playlists on Pulsar.
+
+@ProviderFor(friendPlaylists)
+final friendPlaylistsProvider = FriendPlaylistsFamily._();
+
+/// A friend's public music playlists on Pulsar.
+
+final class FriendPlaylistsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<PulsarPlaylist>>,
+          List<PulsarPlaylist>,
+          FutureOr<List<PulsarPlaylist>>
+        >
+    with
+        $FutureModifier<List<PulsarPlaylist>>,
+        $FutureProvider<List<PulsarPlaylist>> {
+  /// A friend's public music playlists on Pulsar.
+  FriendPlaylistsProvider._({
+    required FriendPlaylistsFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'friendPlaylistsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendPlaylistsHash();
+
+  @override
+  String toString() {
+    return r'friendPlaylistsProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<PulsarPlaylist>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<PulsarPlaylist>> create(Ref ref) {
+    final argument = this.argument as String;
+    return friendPlaylists(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is FriendPlaylistsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$friendPlaylistsHash() => r'c6b51df334d887ce7c62b2a87249af8934b945a7';
+
+/// A friend's public music playlists on Pulsar.
+
+final class FriendPlaylistsFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<List<PulsarPlaylist>>, String> {
+  FriendPlaylistsFamily._()
+    : super(
+        retry: null,
+        name: r'friendPlaylistsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// A friend's public music playlists on Pulsar.
+
+  FriendPlaylistsProvider call(String accountId) =>
+      FriendPlaylistsProvider._(argument: accountId, from: this);
+
+  @override
+  String toString() => r'friendPlaylistsProvider';
+}
+
+/// A friend's music favourites on Pulsar.
+
+@ProviderFor(friendFavourites)
+final friendFavouritesProvider = FriendFavouritesFamily._();
+
+/// A friend's music favourites on Pulsar.
+
+final class FriendFavouritesProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<PlaylistItem>>,
+          List<PlaylistItem>,
+          FutureOr<List<PlaylistItem>>
+        >
+    with
+        $FutureModifier<List<PlaylistItem>>,
+        $FutureProvider<List<PlaylistItem>> {
+  /// A friend's music favourites on Pulsar.
+  FriendFavouritesProvider._({
+    required FriendFavouritesFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'friendFavouritesProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendFavouritesHash();
+
+  @override
+  String toString() {
+    return r'friendFavouritesProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<PlaylistItem>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<PlaylistItem>> create(Ref ref) {
+    final argument = this.argument as String;
+    return friendFavourites(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is FriendFavouritesProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$friendFavouritesHash() => r'd4aa0ba0aed2d16bd6f877fc400bfe6ac3924aa5';
+
+/// A friend's music favourites on Pulsar.
+
+final class FriendFavouritesFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<List<PlaylistItem>>, String> {
+  FriendFavouritesFamily._()
+    : super(
+        retry: null,
+        name: r'friendFavouritesProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// A friend's music favourites on Pulsar.
+
+  FriendFavouritesProvider call(String accountId) =>
+      FriendFavouritesProvider._(argument: accountId, from: this);
+
+  @override
+  String toString() => r'friendFavouritesProvider';
+}
+
+/// A friend's recent music scrobbles on Pulsar.
+
+@ProviderFor(friendRecentHistory)
+final friendRecentHistoryProvider = FriendRecentHistoryFamily._();
+
+/// A friend's recent music scrobbles on Pulsar.
+
+final class FriendRecentHistoryProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<PulsarScrobble>>,
+          List<PulsarScrobble>,
+          FutureOr<List<PulsarScrobble>>
+        >
+    with
+        $FutureModifier<List<PulsarScrobble>>,
+        $FutureProvider<List<PulsarScrobble>> {
+  /// A friend's recent music scrobbles on Pulsar.
+  FriendRecentHistoryProvider._({
+    required FriendRecentHistoryFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'friendRecentHistoryProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$friendRecentHistoryHash();
+
+  @override
+  String toString() {
+    return r'friendRecentHistoryProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<PulsarScrobble>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<PulsarScrobble>> create(Ref ref) {
+    final argument = this.argument as String;
+    return friendRecentHistory(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is FriendRecentHistoryProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$friendRecentHistoryHash() =>
+    r'eae36fc6a7956474ad0af3292e288dc2ec7e78a5';
+
+/// A friend's recent music scrobbles on Pulsar.
+
+final class FriendRecentHistoryFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<List<PulsarScrobble>>, String> {
+  FriendRecentHistoryFamily._()
+    : super(
+        retry: null,
+        name: r'friendRecentHistoryProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// A friend's recent music scrobbles on Pulsar.
+
+  FriendRecentHistoryProvider call(String accountId) =>
+      FriendRecentHistoryProvider._(argument: accountId, from: this);
+
+  @override
+  String toString() => r'friendRecentHistoryProvider';
 }
 
 /// The account's taste, aggregated by Pulsar over every scrobble the fleet

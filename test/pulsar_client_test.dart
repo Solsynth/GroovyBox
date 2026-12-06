@@ -668,5 +668,74 @@ void main() {
         );
       },
     );
+
+    test('friendsRecentPlays parses scrobbles from /pulsar/history/friends', () async {
+      RequestOptions? recorded;
+      final dio = Dio();
+      dio.httpClientAdapter = _MockDioAdapter((options) async {
+        recorded = options;
+        return _MockDioAdapter.json(
+          '[{"id":"s1","account_id":"u1","domain":"music","title":"Shelter",'
+          '"subtitle":"Porter Robinson","played_at":"2026-12-05T18:00:00Z"}]',
+          200,
+        );
+      });
+      final client = PulsarClient(dio: dio, baseUrl: 'https://fleet.example');
+
+      final list = await client.friendsRecentPlays(_session, take: 15);
+      expect(recorded!.path, endsWith('/pulsar/history/friends'));
+      expect(recorded!.queryParameters['domain'], 'music');
+      expect(recorded!.queryParameters['take'], 15);
+      expect(list, hasLength(1));
+      expect(list.single.title, 'Shelter');
+      expect(list.single.subtitle, 'Porter Robinson');
+      expect(list.single.accountId, 'u1');
+    });
+
+    test('userPlaylists and userFavourites hit user-scoped endpoints', () async {
+      final paths = <String>[];
+      final dio = Dio();
+      dio.httpClientAdapter = _MockDioAdapter((options) async {
+        paths.add(options.path);
+        if (options.path.endsWith('/collections')) {
+          return _MockDioAdapter.json(
+            '[{"id":"p1","account_id":"u2","name":"Night Drive","is_public":true}]',
+            200,
+          );
+        }
+        return _MockDioAdapter.json(
+          '{"id":"f1","kind":"favorites","items":[{"id":"i1","catalog_id":"c1",'
+          '"catalog_item":{"id":"c1","domain":"music","provider":"groovybox","title":"Sad Machine"}}],"total":1}',
+          200,
+        );
+      });
+      final client = PulsarClient(dio: dio, baseUrl: 'https://fleet.example');
+
+      final playlists = await client.userPlaylists(_session, 'u2');
+      final favs = await client.userFavourites(_session, 'u2');
+      expect(paths, [
+        'https://fleet.example/pulsar/users/u2/collections',
+        'https://fleet.example/pulsar/users/u2/favourites',
+      ]);
+      expect(playlists.single.name, 'Night Drive');
+      expect(playlists.single.accountId, 'u2');
+      expect(favs.single.catalogItem?.title, 'Sad Machine');
+    });
+
+    test('FriendListening.nowPlaying drops expired music activities', () {
+      final expired = FriendListening(
+        account: const FriendAccount(id: 'u1', name: 'alice'),
+        activities: [
+          PresenceActivity(
+            id: 'a1',
+            type: 'music',
+            accountId: 'u1',
+            title: 'Stale Song',
+            leaseExpiresAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          ),
+        ],
+      );
+      expect(expired.nowPlaying, isNull);
+    });
   });
 }

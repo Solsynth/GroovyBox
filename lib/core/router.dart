@@ -31,6 +31,10 @@ List<AutoRoute> _tabChildren(AutoRoute root) => [
     page: SolinkFavouritesRoute.page,
     path: 'solink-favourites',
   ),
+  AutoRoute(
+    page: FriendProfileRoute.page,
+    path: 'friends/:accountId',
+  ),
   AutoRoute(page: DownloadsRoute.page, path: 'downloads'),
   AutoRoute(page: SmartShuffleRoute.page, path: 'smart-shuffle'),
   AutoRoute(page: AboutRoute.page, path: 'about'),
