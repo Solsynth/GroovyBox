@@ -21,8 +21,10 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/player/sleep_timer.dart';
 import 'package:groovy_box/screens/video_mode.dart';
+import 'package:video_player/video_player.dart';
 import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/artwork.dart';
+import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
@@ -346,6 +348,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// each change would otherwise be its own prefs write.
   Timer? _volumeSaveTimer;
 
+  /// The inline video surface, while the current song is being watched.
+  ///
+  /// The audio deck keeps running underneath: this controller is muted and
+  /// follows the transport's position, so there is still exactly one source
+  /// of truth for playing, seeking and finishing a track.
+  VideoPlayerController? _videoController;
+
+  /// The song the video was resolved for, and the request in flight. A track
+  /// change invalidates both before the new row can paint.
+  String? _videoSongId;
+  bool _videoLoading = false;
+
+  /// Identifies the current resolve. Cancelling or asking again increments
+  /// this, so a late answer cannot replace the picture a newer request owns.
+  int _videoEpoch = 0;
+
   /// The player route's transition clock, when it is mounted under one.
   ///
   /// The swipe scrubs this rather than translating the body inside a static
@@ -522,6 +540,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _swap.removeStatusListener(_onSwapStatus);
     _swapT.dispose();
     _swap.dispose();
+    final video = _videoController;
+    _videoController = null;
+    if (video != null) unawaited(video.dispose());
     super.dispose();
   }
 
@@ -531,6 +552,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _showView(_PlayerView view) {
     final next = _view == view ? _PlayerView.cover : view;
     if (next == _view) return;
+    // The words and the queue take the cover's slot; a playing picture has
+    // nowhere to go there, so putting a pane up puts the sleeve back.
+    if (next != _PlayerView.cover &&
+        (_videoController != null || _videoLoading)) {
+      _closeVideo();
+    }
     final wasAlternate = _view != _PlayerView.cover;
     // Asking again for the pane that is still on its way out is not a new
     // hand-off: it is this one undone. The slot's fields stay as they are and
@@ -575,6 +602,146 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _swap.reverse();
     } else if (!_swap.isAnimating) {
       _swap.forward(from: 0);
+    }
+  }
+
+  /// Toggles the inline picture for [song].
+  ///
+  /// A second tap while resolving cancels the request; the audio deck never
+  /// stops, because the video is the muted picture over it.
+  void _toggleVideo(LibrarySong song) {
+    if (_videoLoading) {
+      _videoEpoch++;
+      setState(() {
+        _videoLoading = false;
+        _videoSongId = null;
+      });
+      return;
+    }
+    if (_videoController != null) {
+      _closeVideo();
+      return;
+    }
+    unawaited(_openVideo(song));
+  }
+
+  Future<void> _openVideo(LibrarySong song) async {
+    if (_videoLoading || _videoController != null) return;
+    final source = ref.read(librarySourceByIdProvider)[song.sourceId];
+    if (source is! VideoStreamSource || song.videoAspectRatio == null) return;
+
+    final epoch = ++_videoEpoch;
+    setState(() {
+      _videoLoading = true;
+      _videoSongId = song.id;
+    });
+
+    VideoPlayerController? pending;
+    try {
+      final stream = await source.resolveVideoStream(song);
+      if (stream == null) {
+        throw const LibraryException(
+          'This track has no video to watch.',
+          messageKey: 'videoModeUnavailable',
+        );
+      }
+      pending = VideoPlayerController.networkUrl(
+        stream.uri,
+        httpHeaders: stream.headers,
+        // The audio deck is the sound; a muted picture must not take the
+        // audio focus away from it on Android.
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      await pending.initialize();
+      if (!mounted || epoch != _videoEpoch) {
+        await pending.dispose();
+        return;
+      }
+      if (!_videoLoading ||
+          _videoSongId != song.id ||
+          ref.read(playbackProvider).current?.id != song.id) {
+        await pending.dispose();
+        if (mounted && epoch == _videoEpoch) {
+          setState(() {
+            _videoLoading = false;
+            _videoSongId = null;
+          });
+        }
+        return;
+      }
+      // The audio deck is the clock and the sound; the picture follows it.
+      await pending.setVolume(0);
+      final position = ref.read(playbackProvider).position;
+      if (position > Duration.zero) {
+        final end = pending.value.duration;
+        await pending.seekTo(
+          end > Duration.zero && position > end ? end : position,
+        );
+      }
+      if (ref.read(playbackProvider).playing) await pending.play();
+      if (!mounted || epoch != _videoEpoch || !_videoLoading) {
+        await pending.dispose();
+        return;
+      }
+      setState(() {
+        _videoController = pending;
+        _videoLoading = false;
+      });
+    } catch (error) {
+      if (pending != null && !identical(pending, _videoController)) {
+        unawaited(pending.dispose());
+      }
+      if (!mounted || epoch != _videoEpoch) return;
+      setState(() {
+        _videoLoading = false;
+        _videoSongId = null;
+      });
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(describeServerError(error))));
+    }
+  }
+
+  void _closeVideo() {
+    _videoEpoch++;
+    final controller = _videoController;
+    _videoController = null;
+    _videoLoading = false;
+    _videoSongId = null;
+    if (controller != null) unawaited(controller.dispose());
+    if (mounted) setState(() {});
+  }
+
+  /// Keeps the muted picture on the transport's clock.
+  ///
+  /// The audio state arrives once a second, close enough for a visual to stay
+  /// glued to the sound; a seek past a couple of seconds is the one case worth
+  /// correcting, and doing it on every tick would make the picture stutter.
+  void _syncVideo(({Duration position, bool playing, String? songId}) state) {
+    if (_videoSongId == null && !_videoLoading) return;
+    if (state.songId != _videoSongId) {
+      if (_videoController != null) {
+        _closeVideo();
+      } else if (_videoLoading) {
+        _videoEpoch++;
+        setState(() {
+          _videoLoading = false;
+          _videoSongId = null;
+        });
+      }
+      return;
+    }
+    final controller = _videoController;
+    if (controller == null) return;
+    if (state.playing != controller.value.isPlaying) {
+      if (state.playing) {
+        unawaited(controller.play());
+      } else {
+        unawaited(controller.pause());
+      }
+    }
+    final drift = (state.position - controller.value.position).abs();
+    if (drift > const Duration(seconds: 2)) {
+      unawaited(controller.seekTo(state.position));
     }
   }
 
@@ -717,6 +884,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // it. The scrubber and the transport watch the state themselves, so a
     // tick repaints two small rows instead of the whole window.
     final song = ref.watch(playbackProvider.select((state) => state.current));
+    ref.listen(
+      playbackProvider.select(
+        (state) => (
+          position: state.position,
+          playing: state.playing,
+          songId: state.current?.id,
+        ),
+      ),
+      (_, next) => _syncVideo(next),
+    );
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -742,6 +919,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         videoPlaybackSupported &&
         song.playing.videoAspectRatio != null &&
         videoSource is VideoStreamSource;
+    final videoController = _videoController;
+    final showingVideo = videoController != null || _videoLoading;
+    final video = videoController != null
+        ? VideoSurface(
+            controller: videoController,
+            onTogglePlay: () =>
+                ref.read(playbackProvider.notifier).togglePlayPause(),
+          )
+        : _videoLoading
+        ? const VideoLoading()
+        : null;
+    final videoAspect =
+        videoController?.value.aspectRatio ??
+        song.playing.videoAspectRatio ??
+        (16 / 9);
 
     // A station has no length and no end, so a scrubber over it would be a
     // control with nothing to move.
@@ -766,6 +958,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             leaving: leaving,
             swap: _swapT,
             morph: _morphT,
+            video: video,
+            videoAspect: videoAspect,
           )
         : _CompactPlayerBody(
             song: song,
@@ -775,6 +969,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             swap: _swapT,
             alternateAlive: _view != _PlayerView.cover,
             morph: _morphT,
+            video: video,
+            videoAspect: videoAspect,
           );
 
     return Focus(
@@ -912,6 +1108,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              // Its own screen comes before the level, so the
+                              // queue and lyric toggles keep the positions
+                              // they have always had.
+                              if (videoAvailable)
+                                IconButton(
+                                  tooltip: 'playerVideo'.tr(),
+                                  isSelected: showingVideo,
+                                  onPressed: () => _toggleVideo(song),
+                                  icon: const Icon(
+                                    Symbols.smart_display_rounded,
+                                  ),
+                                ),
                               const VolumeButton(),
                               // Only while the words are up: the way to replace
                               // them belongs beside the view that is showing
@@ -933,16 +1141,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                 onPressed: () => _showView(_PlayerView.lyrics),
                                 icon: const Icon(Symbols.lyrics_rounded),
                               ),
-                              if (videoAvailable)
-                                IconButton(
-                                  tooltip: 'playerVideo'.tr(),
-                                  onPressed: () => unawaited(
-                                    openVideoMode(context, ref, song),
-                                  ),
-                                  icon: const Icon(
-                                    Symbols.smart_display_rounded,
-                                  ),
-                                ),
                             ],
                           ),
                         ),
@@ -981,6 +1179,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  // The picture toggle sits before the level,
+                                  // leaving the queue and lyric toggles exactly
+                                  // where they were.
+                                  if (videoAvailable)
+                                    IconButton(
+                                      tooltip: 'playerVideo'.tr(),
+                                      isSelected: showingVideo,
+                                      onPressed: () => _toggleVideo(song),
+                                      icon: const Icon(
+                                        Symbols.smart_display_rounded,
+                                      ),
+                                    ),
                                   // The level beside the view toggles: the
                                   // compact row has no corner room where the
                                   // wide layout keeps it.
@@ -1009,16 +1219,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         _showView(_PlayerView.lyrics),
                                     icon: const Icon(Symbols.lyrics_rounded),
                                   ),
-                                  if (videoAvailable)
-                                    IconButton(
-                                      tooltip: 'playerVideo'.tr(),
-                                      onPressed: () => unawaited(
-                                        openVideoMode(context, ref, song),
-                                      ),
-                                      icon: const Icon(
-                                        Symbols.smart_display_rounded,
-                                      ),
-                                    ),
                                 ],
                               ),
                             ],
@@ -1061,6 +1261,8 @@ class _CompactPlayerBody extends StatelessWidget {
   final Animation<double> swap;
   final bool alternateAlive;
   final Animation<double> morph;
+  final Widget? video;
+  final double videoAspect;
 
   const _CompactPlayerBody({
     required this.song,
@@ -1070,6 +1272,8 @@ class _CompactPlayerBody extends StatelessWidget {
     required this.swap,
     required this.alternateAlive,
     required this.morph,
+    required this.video,
+    required this.videoAspect,
   });
 
   @override
@@ -1112,7 +1316,9 @@ class _CompactPlayerBody extends StatelessWidget {
         // gets the width the page can afford and the height that follows from
         // it, so the slot is the picture rather than a square with bars above
         // and below it. The tail still reserves its own room first.
-        final artAspect = song.playing.artAspectRatio ?? 1;
+        final artAspect = video != null
+            ? videoAspect
+            : song.playing.artAspectRatio ?? 1;
         final room = math.max(available - coverTail.total, 0.0);
         final double coverWidth;
         final double coverHeight;
@@ -1295,16 +1501,21 @@ class _CompactPlayerBody extends StatelessWidget {
                   // between the slot's center and the bar's sleeve.
                   Positioned.fromRect(
                     rect: artRect,
-                    child: _Cover(
-                      song: song,
-                      width: artRect.width,
-                      height: artRect.height,
-                      radius: artRadius,
-                      pixelSize: coverPixelSize,
-                      shadowOpacity: lerpDouble(0.20, 0.06, t)!,
-                      shadowBlur: lerpDouble(40, 6, t)!,
-                      shadowOffsetY: lerpDouble(10, 2, t)!,
-                    ),
+                    child: video != null
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(artRadius),
+                            child: video,
+                          )
+                        : _Cover(
+                            song: song,
+                            width: artRect.width,
+                            height: artRect.height,
+                            radius: artRadius,
+                            pixelSize: coverPixelSize,
+                            shadowOpacity: lerpDouble(0.20, 0.06, t)!,
+                            shadowBlur: lerpDouble(40, 6, t)!,
+                            shadowOffsetY: lerpDouble(10, 2, t)!,
+                          ),
                   ),
                 ],
               ),
@@ -1523,6 +1734,8 @@ class _WidePlayerBody extends StatelessWidget {
   final Widget? leaving;
   final Animation<double> swap;
   final Animation<double> morph;
+  final Widget? video;
+  final double videoAspect;
 
   const _WidePlayerBody({
     required this.song,
@@ -1531,6 +1744,8 @@ class _WidePlayerBody extends StatelessWidget {
     required this.leaving,
     required this.swap,
     required this.morph,
+    required this.video,
+    required this.videoAspect,
   });
 
   /// Clamps the cover's side so both the cover column and the right-hand
@@ -1608,14 +1823,18 @@ class _WidePlayerBody extends StatelessWidget {
         final controlsHeight = textScale * _kBodyTail;
         final maxCoverHeight = math.min(availHeight * 0.58, bodyHeight);
 
+        // The picture earns a wider column than the sleeve: its 16:9 frame is
+        // shorter at the same width, so the copy still has the right-hand
+        // column and the artwork actually grows when video mode opens.
+        final videoWide = video != null;
         final coverSizeAt0 = _clampedCoverSize(
           inner: coverInner,
-          fraction: 0.44,
+          fraction: videoWide ? 0.62 : 0.44,
           maxHeight: maxCoverHeight,
         );
         final coverSizeAt1 = _clampedCoverSize(
           inner: altInner,
-          fraction: 0.40,
+          fraction: videoWide ? 0.56 : 0.40,
           maxHeight: maxCoverHeight,
         );
 
@@ -1628,19 +1847,33 @@ class _WidePlayerBody extends StatelessWidget {
         // A wide video thumbnail keeps its own frame; music stays square. The
         // width is the measured column, and the shorter height leaves the
         // row's remaining space for the copy rather than blank bars.
-        final artAspect = song.playing.artAspectRatio ?? 1;
+        final artAspect = video != null
+            ? videoAspect
+            : song.playing.artAspectRatio ?? 1;
+        final coverFrameWidthAt0 = artAspect < 1
+            ? coverSizeAt0 * artAspect
+            : coverSizeAt0;
+        final coverFrameWidthAt1 = artAspect < 1
+            ? coverSizeAt1 * artAspect
+            : coverSizeAt1;
         final coverFrameHeightAt0 = artAspect > 1
             ? coverSizeAt0 / artAspect
             : coverSizeAt0;
         final coverFrameHeightAt1 = artAspect > 1
             ? coverSizeAt1 / artAspect
             : coverSizeAt1;
-        final cover = Center(
-          child: AspectRatio(
-            aspectRatio: artAspect,
-            child: _Cover(song: song, size: null, pixelSize: coverPixelSize),
-          ),
-        );
+        final cover = video != null
+            ? video!
+            : Center(
+                child: AspectRatio(
+                  aspectRatio: artAspect,
+                  child: _Cover(
+                    song: song,
+                    size: null,
+                    pixelSize: coverPixelSize,
+                  ),
+                ),
+              );
 
         final coverHeight = math.max(coverFrameHeightAt0, controlsHeight);
         final altHeight = math.max(
@@ -1654,7 +1887,12 @@ class _WidePlayerBody extends StatelessWidget {
             final t = morph.value;
             final width = lerpDouble(coverFrameWidth, altFrameWidth, t)!;
             final coverSize = lerpDouble(coverSizeAt0, coverSizeAt1, t)!;
-            final coverFrameHeight = lerpDouble(
+            final artFrameWidth = lerpDouble(
+              coverFrameWidthAt0,
+              coverFrameWidthAt1,
+              t,
+            )!;
+            final artFrameHeight = lerpDouble(
               coverFrameHeightAt0,
               coverFrameHeightAt1,
               t,
@@ -1681,7 +1919,7 @@ class _WidePlayerBody extends StatelessWidget {
             // it is the pane's height.
             final wordsHeight = math.max(
               lerpDouble(coverHeight, altHeight, t)!,
-              coverFrameHeight + (SolSpace.lg + controlsHeight) * leftControls,
+              artFrameHeight + (SolSpace.lg + controlsHeight) * leftControls,
             );
 
             // The leftover goes above and below rather than under the block:
@@ -1721,10 +1959,12 @@ class _WidePlayerBody extends StatelessWidget {
                             // its width is exactly the column's width, so the
                             // scrubber under it can never be wider than the
                             // art it rules.
-                            SizedBox(
-                              width: coverSize,
-                              height: coverFrameHeight,
-                              child: cover,
+                            Center(
+                              child: SizedBox(
+                                width: artFrameWidth,
+                                height: artFrameHeight,
+                                child: cover,
+                              ),
                             ),
                             if (leftControls > 0)
                               ClipRect(
