@@ -449,7 +449,12 @@
             return;
           }
         }
-        if (!msg || typeof msg !== 'object') return;
+        if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string' || msg.kind) {
+          // Apple's auth popup and MusicKit itself also post messages to this
+          // window, and our own event/response envelopes carry `kind`. Only an
+          // object carrying a bridge command type is an incoming command.
+          return;
+        }
 
         handleCommand(msg)
           .then(function (result) {
@@ -475,9 +480,23 @@
 
       // Entry point for iframe/window postMessage
       window.addEventListener('message', function (event) {
-        if (event.data && (typeof event.data === 'string' || typeof event.data === 'object')) {
-          onIncomingMessage(event.data);
+        if (!event.data) return;
+        let candidate = event.data;
+        if (typeof candidate === 'string') {
+          try {
+            candidate = JSON.parse(candidate);
+          } catch (_) {
+            return;
+          }
         }
+        if (
+          !candidate ||
+          typeof candidate !== 'object' ||
+          typeof candidate.type !== 'string'
+        ) {
+          return;
+        }
+        onIncomingMessage(candidate);
       });
 
       emitEvent('HOST_LOADED', { loaded: musicKitLoaded });
