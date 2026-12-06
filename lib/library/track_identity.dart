@@ -228,9 +228,9 @@ String trackFingerprint({
 /// How coarsely lengths are compared when deciding two items are one song.
 const fingerprintDurationBucket = 5;
 
-/// Credits in brackets vary by source (`(feat. X)`, `[Remastered 2011]`, `{Live}`)
-/// and say nothing about which song it is.
-final _bracketed = RegExp(r'[\(\[\{][^\)\]\}]*[\)\]\}]');
+/// Credits in brackets vary by source (`(feat. X)`, `[Remastered 2011]`, `{Live}`,
+/// `（Live）`, `【电影主题曲】`) and say nothing about which song it is.
+final _bracketed = RegExp(r'[\(\[\{（【「『][^\)\]\}）】」』]*[\)\]\}）】」』]');
 
 /// Common edition/remaster/live suffixes separated by dash or slash.
 /// e.g. " - Remastered", " - 2021 Remaster", " - Live", " - Radio Edit".

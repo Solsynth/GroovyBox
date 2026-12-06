@@ -170,6 +170,13 @@ class _SolinkFavouritesScreenState
     // wrong recording. The bar reads the same pairing the rows do.
     final list = favourites.value ?? const <PlaylistItem>[];
     final resolved = songs.value ?? const <LibrarySong?>[];
+    final songsNotifier = ref.read(solarFavouriteSongsProvider.notifier);
+    LibrarySong? songAt(int index, PlaylistItem item) {
+      if (resolved.length == list.length && index < resolved.length) {
+        return resolved[index];
+      }
+      return songsNotifier.cachedSong(item.catalogId);
+    }
     // The catalog id is a recording's identity here: it is what a removal
     // names, and it exists whether or not this device holds a copy. An album
     // or playlist row opens its page and is never part of a batch.
@@ -213,19 +220,14 @@ class _SolinkFavouritesScreenState
                       if (!rows[i].kind.isCollection) (i, rows[i]),
                   ];
                   final playable = [
-                    for (final (index, _) in tracks)
-                      if (index < resolved.length) ?resolved[index],
+                    for (final (index, item) in tracks) ?songAt(index, item),
                   ];
                   // Kept paired with its index in [resolved]: the search
                   // narrows the rows, but a row still reads the copy aligned
                   // with its place in the account's list.
                   final filteredTracks = [
                     for (final (index, item) in tracks)
-                      if (_matchesRow(
-                        item,
-                        index < resolved.length ? resolved[index] : null,
-                        _query,
-                      ))
+                      if (_matchesRow(item, songAt(index, item), _query))
                         (index, item),
                   ];
                   final totalDuration = totalPlaylistDuration(playable);
@@ -247,6 +249,18 @@ class _SolinkFavouritesScreenState
                       .whereType<String>()
                       .where((url) => url.isNotEmpty)
                       .firstOrNull;
+                  final dpr = MediaQuery.devicePixelRatioOf(context);
+                  warmArtwork(
+                    ref,
+                    [
+                      for (final song in playable)
+                        (sourceId: song.sourceId, artId: song.artId),
+                    ],
+                    size: LibraryArtwork.pixelsFor(48, dpr),
+                  );
+                  warmCachedImages(ref, [
+                    for (final item in rows) item.catalogItem?.artworkUrl,
+                  ]);
                   return [
                     if (rows.isNotEmpty)
                       SliverToBoxAdapter(
@@ -316,9 +330,7 @@ class _SolinkFavouritesScreenState
                             if (track == null || catalogId == null) {
                               return const SizedBox.shrink();
                             }
-                            final song = index < resolved.length
-                                ? resolved[index]
-                                : null;
+                            final song = songAt(index, item);
                             void onTap() {
                               if (_selection.active) {
                                 _selection.toggle(catalogId);
@@ -333,8 +345,8 @@ class _SolinkFavouritesScreenState
                                   );
                             }
 
-                            return PlaylistAnimatedRow(
-                              index: position,
+                            return KeyedSubtree(
+                              key: ValueKey(catalogId),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [

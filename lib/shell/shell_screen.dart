@@ -8,7 +8,6 @@ import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/library_sync/providers.dart';
-import 'package:groovy_box/pulsar/favourites.dart';
 import 'package:groovy_box/shell/tab_destinations.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/solarpass/providers.dart';
@@ -42,12 +41,9 @@ class ShellScreen extends StatelessWidget {
         // rebuilt.
         ref.read(playbackProvider);
         ref.read(solarpassScrobblerProvider);
-        // Both syncs travel between devices without being asked: the library
-        // mirror because play history is worthless a day late, and the
-        // favourites because the account is where a heart lives. Session-level
-        // listeners are what keep both alive across tab switches.
+        // Library sync travels between devices without being asked — carrying
+        // play history, library metadata, and Solink favourites together.
         ref.read(librarySyncAutoProvider);
-        ref.read(solarFavouritesAutoProvider);
 
         return AutoTabsRouter(
           // Each tab is an `AutoRouter` with its own stack, so pushing an

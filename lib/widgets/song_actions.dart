@@ -324,6 +324,17 @@ class _SongActionBarState extends ConsumerState<SongActionBar> {
     if (!actions.canFavourite && !actions.canAddToPlaylist) {
       return const SizedBox.shrink();
     }
+    if (actions.canFavourite) {
+      ref.listen<AsyncValue<bool>>(solarFavouriteStateProvider(widget.song), (
+        _,
+        next,
+      ) {
+        if (_busy) return;
+        if (next case AsyncData(:final value) when value != _favourite) {
+          setState(() => _favourite = value);
+        }
+      });
+    }
     final favourited = _favourite ?? false;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: SolSpace.xs),

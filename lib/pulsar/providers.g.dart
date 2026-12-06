@@ -1455,7 +1455,7 @@ final class PulsarFavouritesProvider
   PulsarFavourites create() => PulsarFavourites();
 }
 
-String _$pulsarFavouritesHash() => r'7b0c61276fb82e11f5051fd5805d03a3cfee9457';
+String _$pulsarFavouritesHash() => r'6c300340300b4280037e49045e379ba7b5d1a2e9';
 
 /// The account's favourites, as Pulsar holds them: the same heart the device
 /// keeps, in the fleet where a second device can read it.
@@ -1743,7 +1743,7 @@ final class SolarFavouriteSongsProvider
         argument: null,
         retry: null,
         name: r'solarFavouriteSongsProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -1757,7 +1757,7 @@ final class SolarFavouriteSongsProvider
 }
 
 String _$solarFavouriteSongsHash() =>
-    r'b23308d4c3c0a114fa2e9f28649241e70094adf7';
+    r'd5f1ae9cb4b71c6ba7fd6ccf30cd87332de65cd7';
 
 /// The account's favourites, resolved to the copies this device can play.
 ///

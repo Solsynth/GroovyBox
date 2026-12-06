@@ -24,6 +24,7 @@ import '../library/providers.dart';
 import '../library/source.dart';
 import '../library/source_identity.dart';
 import '../library/snapshot_cache.dart';
+import '../library/track_identity.dart';
 import '../solarpass/providers.dart';
 import 'client.dart';
 import 'favourites.dart';
@@ -647,7 +648,8 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     if (!ref.watch(networkStatusProvider)) return const [];
     final session = ref.watch(pulsarSessionProvider).value;
     if (session == null) return const [];
-    return ref.watch(pulsarClientProvider).favourites(session);
+    final items = await ref.watch(pulsarClientProvider).favourites(session);
+    return deduplicateSolarFavourites(items);
   }
 
   /// Pushes one decision to the account. Best effort by design: the device's
@@ -679,16 +681,19 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
         // the account can hold the same song under an old connection-scoped
         // key and the stable one the sync now writes. Leaving the second
         // behind makes the heart come straight back on the next pull.
-        for (final catalogId in await _catalogIdsFor(
+        final ids = await _catalogIdsFor(
           session,
           providerKey: key,
           title: song.title,
           artist: song.artist,
-        )) {
+          duration: song.duration,
+        );
+        for (final catalogId in ids) {
           await client.removeFavourite(session, catalogId);
         }
+        _dropFromState(ids);
       }
-      ref.invalidateSelf();
+      await _reloadWith(session);
     });
   }
 
@@ -730,17 +735,19 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
           ),
         );
       } else {
-        for (final catalogId in await _catalogIdsFor(
+        final ids = await _catalogIdsFor(
           session,
           providerKey: key,
           kind: favourite.kind,
           title: favourite.name,
           artist: favourite.subtitle,
-        )) {
+        );
+        for (final catalogId in ids) {
           await client.removeFavourite(session, catalogId);
         }
+        _dropFromState(ids);
       }
-      ref.invalidateSelf();
+      await _reloadWith(session);
     });
   }
 
@@ -758,6 +765,7 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     FavouriteKind? kind,
     String? title,
     String? artist,
+    Duration duration = Duration.zero,
   }) async {
     var items = await _items();
     var ids = _matchCatalogIds(
@@ -766,6 +774,7 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
       kind: kind,
       title: title,
       artist: artist,
+      duration: duration,
     );
     if (ids.isNotEmpty) return ids;
     // The list this device holds may predate the write — a heart just set on
@@ -788,6 +797,7 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
       kind: kind,
       title: title,
       artist: artist,
+      duration: duration,
     );
     return ids;
   }
@@ -798,10 +808,14 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     FavouriteKind? kind,
     String? title,
     String? artist,
+    Duration duration = Duration.zero,
   }) {
     final fingerprint = title == null || title.isEmpty
         ? null
         : solarFavouriteFingerprint(title, artist);
+    final trackIdentity = (kind == null && title != null && title.isNotEmpty)
+        ? TrackIdentity(title: title, artist: artist, duration: duration)
+        : null;
     final ids = <String>{};
     for (final item in items) {
       // A track's heart and an album's heart are separate opinions even when
@@ -814,7 +828,17 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
           fingerprint != null &&
           entry != null &&
           solarFavouriteFingerprint(entry.title, entry.subtitle) == fingerprint;
-      if (!byKey && !byFingerprint) continue;
+      final byRecording =
+          trackIdentity != null &&
+          entry != null &&
+          trackIdentity.couldBeSameRecording(
+            TrackIdentity(
+              title: entry.title,
+              artist: entry.subtitle,
+              duration: Duration(seconds: entry.durationSeconds ?? 0),
+            ),
+          );
+      if (!byKey && !byFingerprint && !byRecording) continue;
       // `catalog_id` is the usual handle, but some fleet versions only spell
       // the catalog record's own id. Either deletes the same entry; an empty
       // handle used to make the removal silently do nothing.
@@ -858,8 +882,37 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     if (session == null) return;
     await _tracked(() async {
       await ref.read(pulsarClientProvider).removeFavourite(session, catalogId);
-      ref.invalidateSelf();
+      _dropFromState([catalogId]);
+      await _reloadWith(session);
     });
+  }
+
+  /// Removes [catalogIds] from the current in-memory list immediately after
+  /// the server confirms deletion, so the UI updates without waiting for a
+  /// follow-up reload.
+  void _dropFromState(Iterable<String> catalogIds) {
+    final current = state.value;
+    if (current == null) return;
+    final drop = catalogIds.toSet();
+    if (drop.isEmpty) return;
+    state = AsyncData([
+      for (final item in current)
+        if (!drop.contains(item.catalogId) &&
+            !drop.contains(item.catalogItem?.id))
+          item,
+    ]);
+  }
+
+  /// Refreshes [state] directly using an already-validated [session], avoiding
+  /// a fire-and-forget `invalidateSelf()` that leaves stale data on screen.
+  Future<void> _reloadWith(OAuthSession session) async {
+    try {
+      final items = await ref.read(pulsarClientProvider).favourites(session);
+      if (!ref.mounted) return;
+      state = AsyncData(deduplicateSolarFavourites(items));
+    } catch (error) {
+      debugPrint('[Pulsar] Could not refresh favourites after mutation: $error');
+    }
   }
 
   /// Re-reads the account's list.
@@ -868,7 +921,8 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
     state = await AsyncValue.guard(() async {
       final session = ref.read(pulsarSessionProvider).value;
       if (session == null) return const <PlaylistItem>[];
-      return ref.read(pulsarClientProvider).favourites(session);
+      final items = await ref.read(pulsarClientProvider).favourites(session);
+      return deduplicateSolarFavourites(items);
     });
   }
 }
@@ -932,9 +986,30 @@ Future<bool> solarFavouriteState(Ref ref, LibrarySong song) async {
   final fingerprints = await ref.watch(
     solarFavouriteFingerprintsProvider.future,
   );
-  return fingerprints.contains(
+  if (fingerprints.contains(
     solarFavouriteFingerprint(song.title, song.artist),
-  );
+  )) {
+    return true;
+  }
+  // Cross-provider fallback: the same recording may be stored under another
+  // service's romanized or multi-artist spelling (e.g. Apple Music vs NetEase).
+  final favourites = await ref.watch(pulsarFavouritesProvider.future);
+  final identity = TrackIdentity.of(song);
+  for (final item in favourites) {
+    if (item.kind.isCollection) continue;
+    final track = item.catalogItem;
+    if (track == null) continue;
+    if (identity.couldBeSameRecording(
+      TrackIdentity(
+        title: track.title,
+        artist: track.subtitle,
+        duration: Duration(seconds: track.durationSeconds ?? 0),
+      ),
+    )) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The account's favourites, resolved to the copies this device can play.
@@ -948,20 +1023,51 @@ Future<bool> solarFavouriteState(Ref ref, LibrarySong song) async {
 /// time, and updates the list as each answer arrives: a page that waited for
 /// every search before drawing its first playable row made a long favourites
 /// list look empty until the user had scrolled through it.
-@riverpod
+@Riverpod(keepAlive: true)
 class SolarFavouriteSongs extends _$SolarFavouriteSongs {
+  /// Monotonic counter so a superseded background search never writes over a
+  /// newer build's resolved list.
+  int _generation = 0;
+
+  /// Process-lifetime cache of verified resolutions by catalog id, invalidated
+  /// only when the set of connected sources changes.
+  final Map<String, LibrarySong> _resolvedCache = {};
+  String _cachedSourcesKey = '';
+
+  /// Returns the cached playable song for [catalogId], if already resolved.
+  LibrarySong? cachedSong(String? catalogId) =>
+      catalogId == null ? null : _resolvedCache[catalogId];
+
   @override
   Future<List<LibrarySong?>> build() async {
+    final generation = ++_generation;
     final items = await ref.watch(pulsarFavouritesProvider.future);
     final resolver = ref.watch(solarFavouriteResolverProvider);
+    String sourcesKey = '';
+    try {
+      sourcesKey = ref.watch(
+        librarySourceByIdProvider.select((sources) {
+          final ids = sources.keys.toList()..sort();
+          return ids.join('\u0000');
+        }),
+      );
+    } catch (_) {
+      // Minimal test containers may override the resolver without wiring
+      // SharedPreferences / SourceStore.
+    }
+    if (sourcesKey != _cachedSourcesKey) {
+      _resolvedCache.clear();
+      _cachedSourcesKey = sourcesKey;
+    }
+
     final songs = await Future.wait([
       for (final item in items) _resolveLocal(resolver, item),
     ]);
     // A timer, not a microtask: the value this build returns has to be
     // published before a search may write over it.
     Timer.run(() {
-      if (!ref.mounted) return;
-      unawaited(_searchMissing(items, songs));
+      if (!ref.mounted || generation != _generation) return;
+      unawaited(_searchMissing(generation, items, songs));
     });
     return songs;
   }
@@ -969,26 +1075,39 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
   Future<LibrarySong?> _resolveLocal(
     SolarFavouriteResolver resolver,
     PlaylistItem item,
-  ) {
+  ) async {
     final track = item.catalogItem;
     // An album or a playlist is not a recording: there is nothing to resolve,
     // and asking for one as a track would put an unrelated song on its row.
     // The null keeps the list index-aligned with the account's order.
-    if (track == null || item.kind.isCollection) return Future.value(null);
-    return resolver.resolve(track);
+    if (track == null || item.kind.isCollection) return null;
+    final catalogId = item.catalogId;
+    if (catalogId != null) {
+      final cached = _resolvedCache[catalogId];
+      if (cached != null) return cached;
+    }
+    final song = await resolver.resolve(track);
+    if (song != null && catalogId != null) {
+      _resolvedCache[catalogId] = song;
+    }
+    return song;
   }
 
   /// Fills in the entries no link or known track could name.
   ///
-  /// Only as many searches as the budget allows, and only one at a time: each
-  /// is a request to every library, so a page open must not become a fan-out.
+  /// Only as many searches as the budget allows, and updates are batched so a
+  /// long list does not rebuild and flash on every single search response.
   Future<void> _searchMissing(
+    int generation,
     List<PlaylistItem> items,
     List<LibrarySong?> songs,
   ) async {
+    const batchSize = 6;
     var searches = 0;
+    var pendingChanges = 0;
     for (var i = 0; i < items.length; i++) {
-      if (searches >= solarFavouriteSearchBudget) return;
+      if (!ref.mounted || generation != _generation) return;
+      if (searches >= solarFavouriteSearchBudget) break;
       final item = items[i];
       final track = item.catalogItem;
       if (track == null || item.kind.isCollection || songs[i] != null) {
@@ -996,11 +1115,20 @@ class SolarFavouriteSongs extends _$SolarFavouriteSongs {
       }
       final song = await ref.read(solarFavouriteResolverProvider).search(track);
       searches++;
-      if (song == null || !ref.mounted) continue;
-      final next = [...songs];
-      next[i] = song;
+      if (!ref.mounted || generation != _generation) return;
+      if (song == null) continue;
       songs[i] = song;
-      state = AsyncData(next);
+      if (item.catalogId case final catalogId?) {
+        _resolvedCache[catalogId] = song;
+      }
+      pendingChanges++;
+      if (pendingChanges >= batchSize) {
+        state = AsyncData([...songs]);
+        pendingChanges = 0;
+      }
+    }
+    if (pendingChanges > 0 && ref.mounted && generation == _generation) {
+      state = AsyncData([...songs]);
     }
   }
 }

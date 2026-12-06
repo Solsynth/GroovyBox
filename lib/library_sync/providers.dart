@@ -15,6 +15,7 @@ import '../library/providers.dart';
 import '../library/store.dart';
 import '../player/audio_tuning.dart';
 import '../player/player.dart';
+import '../pulsar/favourites.dart';
 import '../solarpass/providers.dart';
 import 'client.dart';
 import 'engine.dart';
@@ -161,6 +162,9 @@ class LibrarySyncStatusView extends Notifier<LibrarySyncStatusViewState> {
         refreshSession: () =>
             ref.read(solarpassSessionProvider.notifier).validSession(),
       );
+      // Solink favourites travel with the library sync so both stay in step
+      // under one toggle and one manual trigger.
+      await ref.read(solarFavouritesStatusProvider.notifier).runNow();
     } finally {
       activity.end(token);
     }

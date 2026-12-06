@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
 import '../library_sync/providers.dart';
 import '../library_sync/store.dart';
+import '../pulsar/providers.dart';
 import '../solarpass/providers.dart';
 import '../widgets/common.dart';
 
@@ -21,9 +22,12 @@ class LibrarySyncSection extends ConsumerWidget {
     final session = ref.watch(solarpassSessionProvider).value;
     final syncState = ref.watch(librarySyncStateProvider);
     final view = ref.watch(librarySyncStatusViewProvider);
+    final favouritesCount = ref.watch(
+      pulsarFavouritesProvider.select((favs) => favs.value?.length),
+    );
     final isSignedIn = session != null;
     final running = view.running;
-    final subtitle = _subtitle(syncState, view);
+    final subtitle = _subtitle(syncState, view, favouritesCount);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -135,20 +139,33 @@ class LibrarySyncSection extends ConsumerWidget {
   String? _subtitle(
     LibrarySyncState syncState,
     LibrarySyncStatusViewState view,
+    int? favouritesCount,
   ) {
     if (!syncState.enabled) return 'settingsLibrarySyncDisabled'.tr();
     final lastRun = view.lastRun;
-    if (lastRun == null) return null;
-    if (!lastRun.succeeded) return 'settingsLibrarySyncFailed'.tr();
+    if (lastRun != null && !lastRun.succeeded) {
+      return 'settingsLibrarySyncFailed'.tr();
+    }
 
-    final minutes = DateTime.now().difference(lastRun.at).inMinutes;
-    final parts = <String>[
-      'settingsLibrarySyncLastSync'.plural(minutes < 1 ? 0 : minutes),
-    ];
+    final parts = <String>[];
+    if (lastRun != null) {
+      final minutes = DateTime.now().difference(lastRun.at).inMinutes;
+      parts.add(
+        'settingsLibrarySyncLastSync'.plural(minutes < 1 ? 0 : minutes),
+      );
+    }
     final devices = view.status?.deviceCount;
     if (devices != null && devices > 0) {
       parts.add('settingsLibrarySyncDevices'.plural(devices));
     }
-    return parts.join(' · ');
+    if (favouritesCount != null) {
+      parts.add(
+        'settingsSolarFavouritesCount'.plural(
+          favouritesCount,
+          args: ['$favouritesCount'],
+        ),
+      );
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 }

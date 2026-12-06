@@ -616,7 +616,7 @@
   "solarpassWaitingForApproval": "Waiting for authorization in browser...",
   "settingsSectionLibrarySync": "Library Sync",
   "settingsLibrarySync": "Sync this library",
-  "settingsLibrarySyncSubtitle": "Keep tracks, lyrics and play history on every device signed in to this account. Sources and their passwords never leave this device.",
+  "settingsLibrarySyncSubtitle": "Keep tracks, favourites, lyrics and play history on every device signed in to this account. Sources and their passwords never leave this device.",
   "settingsLibrarySyncNow": "Sync now",
   "settingsLibrarySyncDisabled": "Library Sync is off on this device.",
   "settingsLibrarySyncNeedsSignIn": "Sign in with Solarpass to sync your library.",

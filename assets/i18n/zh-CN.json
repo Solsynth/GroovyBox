@@ -615,7 +615,7 @@
   "solarpassWaitingForApproval": "正在等待浏览器授权...",
   "settingsSectionLibrarySync": "曲库同步",
   "settingsLibrarySync": "同步此曲库",
-  "settingsLibrarySyncSubtitle": "将歌曲、歌词与播放历史同步到登录同一账号的每台设备。曲库来源及其密码永远不会离开本设备。",
+  "settingsLibrarySyncSubtitle": "将歌曲、喜欢、歌词与播放历史同步到登录同一账号的每台设备。曲库来源及其密码永远不会离开本设备。",
   "settingsLibrarySyncNow": "立即同步",
   "settingsLibrarySyncDisabled": "本设备已关闭曲库同步。",
   "settingsLibrarySyncNeedsSignIn": "登录 Solarpass 后即可同步曲库。",

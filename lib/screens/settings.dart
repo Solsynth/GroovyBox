@@ -36,7 +36,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:solsynth_express/api.dart';
 
 import 'plugins_section.dart';
-import 'pulsar_section.dart';
 
 /// One card's outside inset, and one row's inside inset.
 ///
@@ -93,7 +92,6 @@ class SettingsScreen extends ConsumerWidget {
             const _OfflineSection(),
             const SolarpassSettingsSection(),
             const LibrarySyncSection(),
-            const SolarFavouritesSection(),
             const _DataSection(),
             const _UpdatesSection(),
             const _AboutSection(),
@@ -486,13 +484,7 @@ class _EqualizerSheet extends ConsumerWidget {
     // A sheet pushed by a tab's navigator lands under the shell's floating
     // chrome, so its content has to clear the dock and the tab capsule as
     // well as the home indicator.
-    final dockVisible = ref.watch(
-      playbackProvider.select((state) => state.current != null),
-    );
-    final bottomClearance = solChromeGeometry(
-      context,
-      dockVisible: dockVisible,
-    ).inset;
+    final bottomClearance = solSheetBottomInset(context);
 
     return SafeArea(
       top: false,
@@ -1267,7 +1259,11 @@ class _OfflineSectionState extends ConsumerState<_OfflineSection> {
               onTap: () =>
                   Navigator.of(sheetContext).pop(_kPickCustomFolderSentinel),
             ),
-            const SizedBox(height: SolSpace.sm),
+            SizedBox(
+              height:
+                  solSheetBottomInset(sheetContext, includeSafeArea: false) +
+                  SolSpace.sm,
+            ),
           ],
         ),
       ),

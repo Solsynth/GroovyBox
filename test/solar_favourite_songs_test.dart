@@ -95,4 +95,87 @@ void main() {
       _remote,
     ]);
   });
+
+  test('deduplicateSolarFavourites collapses duplicate tracks by fingerprint', () {
+    final items = [
+      PlaylistItem(
+        id: 'row-1',
+        catalogId: 'cat-1',
+        catalogItem: const CatalogItem(
+          id: 'cat-1',
+          domain: 'music',
+          provider: 'groovybox',
+          providerKey: 'apple:100',
+          title: 'Hyperballad',
+          subtitle: 'Björk',
+        ),
+      ),
+      PlaylistItem(
+        id: 'row-2',
+        catalogId: 'cat-2',
+        catalogItem: const CatalogItem(
+          id: 'cat-2',
+          domain: 'music',
+          provider: 'groovybox',
+          providerKey: 'subsonic:home:200',
+          title: 'Hyperballad (Remastered 2011)',
+          subtitle: 'Bjork',
+        ),
+      ),
+      _item('Other'),
+    ];
+
+    final deduped = deduplicateSolarFavourites(items);
+    expect(deduped.map((e) => e.catalogId), ['cat-1', 'cat-Other']);
+  });
+
+  test(
+    'deduplicateSolarFavourites recognizes same song across Apple Music and NetEase',
+    () {
+      final items = [
+        const PlaylistItem(
+          id: 'row-apple',
+          catalogId: 'cat-apple',
+          catalogItem: CatalogItem(
+            id: 'cat-apple',
+            domain: 'music',
+            provider: 'groovybox',
+            providerKey: 'apple:1440892',
+            title: 'Lemon',
+            subtitle: 'Kenshi Yonezu',
+            durationSeconds: 256,
+          ),
+        ),
+        const PlaylistItem(
+          id: 'row-netease',
+          catalogId: 'cat-netease',
+          catalogItem: CatalogItem(
+            id: 'cat-netease',
+            domain: 'music',
+            provider: 'groovybox',
+            providerKey: 'netease:536622304',
+            title: 'Lemon（电视剧《非自然死亡》主题曲）',
+            subtitle: '米津玄師',
+            durationSeconds: 255,
+          ),
+        ),
+        const PlaylistItem(
+          id: 'row-other',
+          catalogId: 'cat-other',
+          catalogItem: CatalogItem(
+            id: 'cat-other',
+            domain: 'music',
+            provider: 'groovybox',
+            providerKey: 'apple:7777',
+            title: 'Lemon',
+            subtitle: 'U2',
+            durationSeconds: 416,
+          ),
+        ),
+      ];
+
+      final deduped = deduplicateSolarFavourites(items);
+      expect(deduped.map((e) => e.catalogId), ['cat-apple', 'cat-other']);
+    },
+  );
 }

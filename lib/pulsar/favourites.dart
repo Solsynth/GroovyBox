@@ -215,7 +215,34 @@ class SolarFavouriteResolver {
       final matches = await _ref
           .read(libraryAggregatorProvider)
           .searchCatalogue(query, limit: 5);
-      return matches.firstOrNull;
+      if (matches.isEmpty) return null;
+      final target = TrackIdentity(
+        title: item.title,
+        artist: item.subtitle,
+        duration: Duration(seconds: item.durationSeconds ?? 0),
+      );
+      LibrarySong? matched;
+      for (final candidate in matches) {
+        if (target.matches(TrackIdentity.of(candidate))) {
+          matched = candidate;
+          break;
+        }
+      }
+      matched ??= matches
+          .where(
+            (candidate) =>
+                target.couldBeSameRecording(TrackIdentity.of(candidate)),
+          )
+          .firstOrNull;
+      if (matched != null) {
+        // Adopt the verified match into the local catalog so future opens
+        // resolve locally without repeating the network search.
+        final catalog = _ref.read(libraryCatalogProvider);
+        if (catalog != null) {
+          await catalog.adopt(matched).catchError((Object _) => 0);
+        }
+      }
+      return matched;
     } catch (error) {
       debugPrint('[Solar] Could not resolve "${item.title}": $error');
       return null;
@@ -234,6 +261,74 @@ class SolarFavouriteResolver {
 /// not split a heart in half.
 String solarFavouriteFingerprint(String title, String? subtitle) =>
     trackBaseFingerprint(title: title, artist: subtitle);
+
+/// Whether two Solink catalog track entries represent the same recording across
+/// different media library providers (e.g. Apple Music and NetEase Cloud Music).
+bool sameSolarFavouriteTrack(CatalogItem a, CatalogItem b) {
+  if (a.id.isNotEmpty && a.id == b.id) return true;
+  final aKey = a.providerKey;
+  final bKey = b.providerKey;
+  if (aKey != null && aKey.isNotEmpty && aKey == bKey) return true;
+  final aFp = solarFavouriteFingerprint(a.title, a.subtitle);
+  final bFp = solarFavouriteFingerprint(b.title, b.subtitle);
+  if (aFp.isNotEmpty && aFp == bFp) return true;
+  final aId = TrackIdentity(
+    title: a.title,
+    artist: a.subtitle,
+    duration: Duration(seconds: a.durationSeconds ?? 0),
+  );
+  final bId = TrackIdentity(
+    title: b.title,
+    artist: b.subtitle,
+    duration: Duration(seconds: b.durationSeconds ?? 0),
+  );
+  return aId.couldBeSameRecording(bId);
+}
+
+/// Collapses duplicate entries in a favourites list, keeping the first
+/// (newest) occurrence of each canonical recording (including cross-provider
+/// duplicates such as Apple Music vs NetEase Cloud Music) or collection key.
+List<PlaylistItem> deduplicateSolarFavourites(List<PlaylistItem> items) {
+  if (items.length <= 1) return items;
+  final seenKeys = <String>{};
+  final keptTracks = <CatalogItem>[];
+  final result = <PlaylistItem>[];
+  for (final item in items) {
+    final track = item.catalogItem;
+    String? key;
+    if (item.kind.isCollection) {
+      final pk = track?.providerKey;
+      if (pk != null && pk.isNotEmpty) {
+        key = '${item.kind.value}:pk:$pk';
+      } else if (item.catalogId != null && item.catalogId!.isNotEmpty) {
+        key = '${item.kind.value}:id:${item.catalogId}';
+      }
+      if (key != null && !seenKeys.add(key)) continue;
+      result.add(item);
+      continue;
+    }
+
+    final fp = track == null
+        ? ''
+        : solarFavouriteFingerprint(track.title, track.subtitle);
+    if (fp.isNotEmpty) {
+      key = 'track:fp:$fp';
+    } else if (track?.providerKey != null && track!.providerKey!.isNotEmpty) {
+      key = 'track:pk:${track.providerKey}';
+    } else if (item.catalogId != null && item.catalogId!.isNotEmpty) {
+      key = 'track:id:${item.catalogId}';
+    }
+    if (key != null && seenKeys.contains(key)) continue;
+    if (track != null &&
+        keptTracks.any((kept) => sameSolarFavouriteTrack(kept, track))) {
+      continue;
+    }
+    if (key != null) seenKeys.add(key);
+    if (track != null) keptTracks.add(track);
+    result.add(item);
+  }
+  return result;
+}
 
 /// Keeps the account's favourites and this device's in step.
 ///
@@ -452,15 +547,28 @@ class SolarFavouritesSync {
           if (item.catalogItem case final track?)
             solarFavouriteFingerprint(track.title, track.subtitle),
     };
+    final knownIdentities = [
+      for (final item in account)
+        if (!item.kind.isCollection)
+          if (item.catalogItem case final track?)
+            TrackIdentity(
+              title: track.title,
+              artist: track.subtitle,
+              duration: Duration(seconds: track.durationSeconds ?? 0),
+            ),
+    ];
     var pushed = 0;
     for (final favourite in await catalog.favourites()) {
       final song = favourite.song;
       if (song == null) continue;
       final key = pulsarTrackKey(song, sources);
+      final fingerprint = solarFavouriteFingerprint(song.title, song.artist);
       if (knownKeys.contains(key)) continue;
-      if (knownFingerprints.contains(
-        solarFavouriteFingerprint(song.title, song.artist),
-      )) {
+      if (fingerprint.isNotEmpty && knownFingerprints.contains(fingerprint)) {
+        continue;
+      }
+      final identity = TrackIdentity.of(song);
+      if (knownIdentities.any(identity.couldBeSameRecording)) {
         continue;
       }
       try {
@@ -469,6 +577,8 @@ class SolarFavouritesSync {
           SolarFavouriteResolver.payload(song, sources),
         );
         knownKeys.add(key);
+        if (fingerprint.isNotEmpty) knownFingerprints.add(fingerprint);
+        knownIdentities.add(identity);
         pushed++;
       } catch (error) {
         // One unreachable track must not stop the rest of the taste from
@@ -561,9 +671,11 @@ class SolarFavouritesSync {
       }
       // A search is the only expensive step, so only a search spends the
       // budget: links and known tracks cost a local query.
-      final maySearch = searches < solarFavouriteSearchBudget;
-      final song = await resolver.resolve(track, search: maySearch);
-      if (maySearch) searches++;
+      var song = await resolver.resolve(track);
+      if (song == null && searches < solarFavouriteSearchBudget) {
+        song = await resolver.search(track);
+        searches++;
+      }
       if (song == null) continue;
       final known = await catalog.favouriteOf(song) == true;
       await catalog.setFavourite(song, value: true);
@@ -618,10 +730,9 @@ class SolarFavouritesSync {
     for (final song in songs) {
       await catalog.setFavourite(song, value: true);
       final key = pulsarTrackKey(song, sources);
+      final fingerprint = solarFavouriteFingerprint(song.title, song.artist);
       if (knownKeys.contains(key)) continue;
-      if (knownFingerprints.contains(
-        solarFavouriteFingerprint(song.title, song.artist),
-      )) {
+      if (fingerprint.isNotEmpty && knownFingerprints.contains(fingerprint)) {
         continue;
       }
       try {
@@ -630,6 +741,7 @@ class SolarFavouritesSync {
           SolarFavouriteResolver.payload(song, sources),
         );
         knownKeys.add(key);
+        if (fingerprint.isNotEmpty) knownFingerprints.add(fingerprint);
         pushed++;
       } catch (error) {
         debugPrint('[Solar] Could not import "${song.title}": $error');
@@ -752,12 +864,15 @@ bool _sameCloudEntry(PlaylistItem a, PlaylistItem b) {
   final bHasKey = bKey != null && bKey.isNotEmpty;
   if (aHasKey && bHasKey && aKey == bKey) return true;
   if (aItem == null || bItem == null) return false;
+  if (!a.kind.isCollection) {
+    return sameSolarFavouriteTrack(aItem, bItem);
+  }
   final aFingerprint = solarFavouriteFingerprint(aItem.title, aItem.subtitle);
   final bFingerprint = solarFavouriteFingerprint(bItem.title, bItem.subtitle);
   if (aFingerprint.isEmpty || aFingerprint != bFingerprint) return false;
   // Two collections with different keys are different albums or playlists
   // that happen to share a name; only a missing key falls back to the name.
-  if (a.kind.isCollection && aHasKey && bHasKey) return false;
+  if (aHasKey && bHasKey) return false;
   return true;
 }
 
