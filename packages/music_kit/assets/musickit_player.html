@@ -329,8 +329,11 @@
             },
           };
           musicInstance = await window.MusicKit.configure(config);
-          if (payload.musicUserToken && !musicInstance.musicUserToken) {
+          if (payload.musicUserToken) {
             try {
+              // Force the token the host stored: a stale token left in the
+              // WebView's storage would otherwise win and every library
+              // queue would resolve against the wrong account.
               musicInstance.musicUserToken = payload.musicUserToken;
             } catch (_) {
               // MusicKit v3 may manage token storage internally.
@@ -411,7 +414,11 @@
             const firstIsLibrary = items.length > 0 && items[0] &&
               items[0].attributes && items[0].attributes.playParams &&
               items[0].attributes.playParams.isLibrary === true;
-            const descriptor = { startWith: startWith };
+            // Omit startWith at zero: MusicKit JS resolves it as a queue item
+            // id, and item 0 does not exist until setQueue has populated the
+            // queue (it threw "reading 'id' of undefined").
+            const descriptor = {};
+            if (startWith > 0) descriptor.startWith = startWith;
             if (itemType === 'stations' || itemType === 'station') {
               descriptor.station = ids[0];
             } else if (itemType === 'albums' || itemType === 'album') {
@@ -542,6 +549,8 @@
             const normalized = (err && typeof err === 'object')
               ? { code: err.code || 'ERR_BRIDGE', message: err.message || String(err) }
               : { code: 'ERR_BRIDGE', message: String(err) };
+            const label = msg.type ? msg.type + ': ' : '';
+            normalized.message = label + normalized.message;
             setStatus(normalized.message, true);
             reply(msg.id, null, normalized);
           });
