@@ -88,7 +88,8 @@ class PluginHost extends ChangeNotifier {
   bool knows(String pluginId) => controller.plugins.containsKey(pluginId);
 
   /// Where installed plugins live on disk (`{appSupport}/plugins`).
-  Future<String> pluginsDirectoryPath() => controller.resolvePluginsDirectoryPath();
+  Future<String> pluginsDirectoryPath() =>
+      controller.resolvePluginsDirectoryPath();
 
   // ---- lifecycle ------------------------------------------------------------
 
@@ -464,8 +465,11 @@ class PluginHost extends ChangeNotifier {
     DioExceptionType.receiveTimeout ||
     DioExceptionType.sendTimeout ||
     DioExceptionType.unknown => true,
-    DioExceptionType.badResponse =>
-      const {502, 503, 504}.contains(error.response?.statusCode),
+    DioExceptionType.badResponse => const {
+      502,
+      503,
+      504,
+    }.contains(error.response?.statusCode),
     _ => false,
   };
 
@@ -482,15 +486,100 @@ class PluginHost extends ChangeNotifier {
     for (final instance in controller.pluginList) {
       final manifest = await _rawManifest(instance);
       if (manifest == null) continue;
-      providers.addAll(
-        providersFromManifest(
-          pluginId: instance.manifest.id,
-          version: instance.manifest.version,
-          manifest: manifest,
-        ),
-      );
+      for (final provider in providersFromManifest(
+        pluginId: instance.manifest.id,
+        version: instance.manifest.version,
+        manifest: manifest,
+      )) {
+        providers.add(await _withIcon(instance, provider));
+      }
     }
     _providers = providers;
+  }
+
+  /// The provider with its manifest icon read into [PluginProvider.iconSvg].
+  ///
+  /// An icon is optional decoration: a missing file, a path outside the
+  /// plugin folder, or something that is not an SVG leaves the provider
+  /// usable and its row falls back to the extension mark. Only the icon is
+  /// lost, never the library.
+  Future<PluginProvider> _withIcon(
+    PluginInstance instance,
+    PluginProvider provider,
+  ) async {
+    if (provider.iconSvg case final inline?) {
+      return provider.withIconSvg(_validIcon(inline, instance.manifest.id));
+    }
+    if (provider.iconPath == null) return provider;
+    return provider.withIconSvg(await _readIcon(instance, provider.iconPath!));
+  }
+
+  Future<String?> _readIcon(PluginInstance instance, String declared) async {
+    // A plugin supplies a name inside its own folder, never an escape from
+    // it: the folder is the whole world the installer copied.
+    final relative = p.normalize(declared);
+    if (p.isAbsolute(relative) ||
+        relative == '..' ||
+        relative.startsWith('..${p.separator}')) {
+      debugPrint(
+        '[Plugin] ${instance.manifest.id}: ignoring icon outside its folder: $declared',
+      );
+      return null;
+    }
+
+    try {
+      final directory = instance.directoryPath;
+      final String text;
+      if (directory.startsWith('asset:')) {
+        text = await rootBundle.loadString(
+          '${directory.substring(6)}/${p.split(relative).join('/')}',
+        );
+      } else if (directory.isEmpty) {
+        return null;
+      } else {
+        final file = File(p.join(directory, relative));
+        // A symlink could still point outside the folder the path check
+        // cleared; resolve both sides before trusting the file.
+        final root = await Directory(directory).resolveSymbolicLinks();
+        final resolved = await file.resolveSymbolicLinks();
+        if (!p.isWithin(root, resolved)) {
+          debugPrint(
+            '[Plugin] ${instance.manifest.id}: ignoring icon linked outside its folder: $declared',
+          );
+          return null;
+        }
+        // A giant "icon" is a database, not a mark; refuse it before reading.
+        if (await file.length() > _kMaxIconBytes) {
+          debugPrint(
+            '[Plugin] ${instance.manifest.id}: icon is too large: $declared',
+          );
+          return null;
+        }
+        text = await file.readAsString();
+      }
+      return _validIcon(text, instance.manifest.id);
+    } catch (error) {
+      debugPrint(
+        '[Plugin] ${instance.manifest.id}: could not read icon $declared: $error',
+      );
+      return null;
+    }
+  }
+
+  static const _kMaxIconBytes = 512 * 1024;
+
+  /// A cheap sanity check before the SVG reaches the renderer. `flutter_svg`
+  /// reports malformed input through its error builder, but an empty or
+  /// binary file should not get that far.
+  String? _validIcon(String text, String pluginId) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || trimmed.length > _kMaxIconBytes) return null;
+    final head = trimmed.length > 512 ? trimmed.substring(0, 512) : trimmed;
+    if (!head.contains('<svg') && !head.contains('<?xml')) {
+      debugPrint('[Plugin] $pluginId: icon is not SVG');
+      return null;
+    }
+    return trimmed;
   }
 
   Future<Map<String, dynamic>?> _rawManifest(PluginInstance instance) async {

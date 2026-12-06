@@ -39,7 +39,8 @@ the plugin's own failure and every other library keeps working.
       "id": "myprovider",
       "name": "My provider",
       "requiresAuth": false,
-      "functions": ["search", "streamUri", "lyrics"]
+      "functions": ["search", "streamUri", "lyrics"],
+      "icon": "myprovider.svg"
     }
   ]
 }
@@ -51,6 +52,33 @@ functions you implement — omit it to mean "all of them", or list a subset so
 the app answers the rest with emptiness instead of calling a function you never
 wrote. The ids under `dev.groovybox.*` belong to the plugins above; pick your
 own reverse-domain id.
+
+### Icons
+
+A provider may name an SVG with `"icon": "myprovider.svg"`. The path is
+relative to the plugin folder and is copied with the rest of the plugin; it
+appears in the setup picker, the connected-library rows and the source filter.
+A file outside the folder is ignored, and a missing or unreadable icon leaves
+the library usable with the app's extension mark.
+
+The key belongs inside a provider entry: the runtime already gives a
+top-level `icon` a different meaning (a Material Symbols name).
+
+If you would rather keep everything in `manifest.json`, use `"iconSvg"` in
+the provider entry with the SVG markup itself:
+
+```json
+"providers": [
+  {
+    "id": "myprovider",
+    "name": "My provider",
+    "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#2eb0c7\"/></svg>"
+  }
+]
+```
+
+Use `currentColor` for parts that should follow the app's theme. SVG scripts
+and external resources are not run; the markup is only drawn.
 
 ### main.js
 

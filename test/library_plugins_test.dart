@@ -58,6 +58,7 @@ Directory _pluginFolder({
   required String name,
   required String source,
   List<Map<String, Object?>> providers = const [],
+  Map<String, String> files = const {},
 }) {
   final dir = Directory.systemTemp.createTempSync('groovybox_plugin_');
   addTearDown(() => dir.deleteSync(recursive: true));
@@ -72,6 +73,11 @@ Directory _pluginFolder({
     }),
   );
   File(p.join(dir.path, 'main.js')).writeAsStringSync(source);
+  for (final entry in files.entries) {
+    final file = File(p.join(dir.path, entry.key));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(entry.value);
+  }
   return dir;
 }
 
@@ -404,6 +410,82 @@ function connect(args) {
     );
     // Nothing was asked of the network for a plugin that is not installed.
     expect(stubOf(host).requests, isEmpty);
+  });
+
+  test(
+    'a provider icon is read from its folder and reaches the source',
+    () async {
+      final host = await boot();
+      final folder = _pluginFolder(
+        id: 'dev.groovybox.icon',
+        name: 'Icon',
+        providers: [
+          {
+            'id': 'icon',
+            'functions': ['search'],
+            'icon': 'artwork/mark.svg',
+          },
+        ],
+        files: {
+          'artwork/mark.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>',
+        },
+        source: 'function search(args) { return {ok: true, songs: []}; }',
+      );
+      expect(await host.installFromFolder(folder.path), isTrue);
+
+      final provider = host.providers.single;
+      expect(provider.iconSvg, contains('<circle'));
+      // A stored connection borrows the installed plugin's current mark, so a
+      // reinstall changes the row without rewriting the config.
+      final source = PluginSource(
+        _config('dev.groovybox.icon', 'icon'),
+        host: host,
+      );
+      expect(source.iconSvg, contains('<circle'));
+    },
+  );
+
+  test('a provider can carry its icon inline', () async {
+    final host = await boot();
+    final folder = _pluginFolder(
+      id: 'dev.groovybox.inline',
+      name: 'Inline',
+      providers: [
+        {
+          'id': 'one',
+          'functions': ['search'],
+          'iconSvg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>',
+        },
+        {
+          'id': 'two',
+          'functions': ['search'],
+        },
+      ],
+      source: 'function search(args) { return {ok: true, songs: []}; }',
+    );
+    expect(await host.installFromFolder(folder.path), isTrue);
+    expect(host.providers, hasLength(2));
+    expect(host.providers.first.iconSvg, contains('<rect'));
+    // No plugin-level fallback: the runtime already owns that key.
+    expect(host.providers.last.iconSvg, isNull);
+  });
+
+  test('an icon that escapes the plugin folder is ignored', () async {
+    final host = await boot();
+    final folder = _pluginFolder(
+      id: 'dev.groovybox.escape',
+      name: 'Escape',
+      providers: [
+        {
+          'id': 'escape',
+          'functions': ['search'],
+          'icon': '../outside.svg',
+        },
+      ],
+      source: 'function search(args) { return {ok: true, songs: []}; }',
+    );
+    expect(await host.installFromFolder(folder.path), isTrue);
+    expect(host.providers.single.iconSvg, isNull);
   });
 
   test('the md5 channel answers synchronously', () async {

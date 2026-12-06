@@ -17,6 +17,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/solarpass/login_dialog.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -835,8 +836,10 @@ class _ProviderPicker extends StatelessWidget {
             value: option,
             child: Row(
               children: [
-                Icon(
-                  option.icon,
+                LibraryIcon(
+                  asset: option.iconAsset,
+                  svg: option.iconSvg,
+                  fallback: option.icon,
                   size: 20,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

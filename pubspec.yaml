@@ -156,6 +156,9 @@ flutter:
     # wordmark is `assets/images/icon-rounded.png`), so it ships as an asset
     # as well as being baked into the platform icons.
     - assets/images/
+    # Provider marks: one SVG per built-in library, drawn wherever a library
+    # is named (setup picker, settings rows, source filter).
+    - assets/images/providers/
 
 
 flutter_launcher_icons:

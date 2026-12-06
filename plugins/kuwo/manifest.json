@@ -11,7 +11,8 @@
       "id": "kuwo",
       "name": "Kuwo Music",
       "requiresAuth": false,
-      "functions": ["search", "streamUri", "lyrics"]
+      "functions": ["search", "streamUri", "lyrics"],
+      "icon": "icon.svg"
     }
   ]
 }

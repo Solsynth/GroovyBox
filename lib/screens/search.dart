@@ -18,6 +18,7 @@ import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
@@ -562,8 +563,10 @@ Future<void> _showSourcesSheet(
                               .setExcluded(source.id, !included);
                         },
                         controlAffinity: ListTileControlAffinity.trailing,
-                        secondary: Icon(
-                          source.kind.mark ?? Symbols.cloud_rounded,
+                        secondary: LibraryIcon(
+                          asset: source.iconAsset,
+                          svg: source.iconSvg,
+                          fallback: source.kind.mark ?? Symbols.cloud_rounded,
                         ),
                         title: Text(
                           source.displayName,

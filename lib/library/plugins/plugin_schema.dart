@@ -10,7 +10,8 @@
 ///     "id": "kugou",
 ///     "name": "Kugou Music",
 ///     "requiresAuth": false,
-///     "functions": ["search", "streamUri", "lyrics"]
+///     "functions": ["search", "streamUri", "lyrics"],
+///     "icon": "kugou.svg"
 ///   }
 /// ]
 /// ```
@@ -20,6 +21,11 @@
 /// plugin that only streams stays a two-function file and the app answers its
 /// other reads with emptiness instead of calling a function that does not
 /// exist.
+///
+/// [PluginProvider.iconPath] and [PluginProvider.iconSvg] are the two ways a
+/// provider supplies a mark: a path relative to the plugin folder, or an
+/// inline SVG. The keys live inside a provider entry because the runtime
+/// already uses a top-level `icon` for a Material Symbols name.
 ///
 /// The JS entry point is synchronous — no `await`, no `fetch` — because every
 /// network step belongs to the host: a function answers either its result
@@ -55,6 +61,18 @@ class PluginProvider {
   /// The plugin's own version, for the settings row.
   final String version;
 
+  /// A path to an SVG inside the plugin folder, from the manifest's `icon`.
+  ///
+  /// The host resolves it while discovering providers; this field is kept so
+  /// the declaration survives a provider being rebuilt with [iconSvg].
+  final String? iconPath;
+
+  /// The provider's inline SVG, already read from the manifest or its folder.
+  ///
+  /// Null means the provider declared no icon at all, or its declaration
+  /// could not be read. The UI then draws [LibraryKind.pickerIcon] instead.
+  final String? iconSvg;
+
   const PluginProvider({
     required this.pluginId,
     required this.providerId,
@@ -62,10 +80,24 @@ class PluginProvider {
     required this.version,
     this.requiresAuth = false,
     this.functions = const {},
+    this.iconPath,
+    this.iconSvg,
   });
 
   /// Whether [fn] is implemented, and therefore safe to call.
   bool declares(String fn) => functions.isEmpty || functions.contains(fn);
+
+  /// The same provider with [iconSvg] resolved, keeping its declaration.
+  PluginProvider withIconSvg(String? svg) => PluginProvider(
+    pluginId: pluginId,
+    providerId: providerId,
+    name: name,
+    version: version,
+    requiresAuth: requiresAuth,
+    functions: functions,
+    iconPath: iconPath,
+    iconSvg: svg,
+  );
 
   /// Whether two providers name the same library.
   ///
@@ -103,7 +135,9 @@ List<PluginProvider> providersFromManifest({
   final seen = <String>{};
   for (final entry in raw) {
     if (entry is! Map) {
-      debugPrint('[Plugin] $pluginId: skipping a provider that is not an object');
+      debugPrint(
+        '[Plugin] $pluginId: skipping a provider that is not an object',
+      );
       continue;
     }
     final id = entry['id'];
@@ -130,10 +164,18 @@ List<PluginProvider> providersFromManifest({
                   if (fn is String && fn.isNotEmpty) fn,
               }
             : const {},
+        iconPath: _nonEmptyString(entry['icon']),
+        iconSvg: _nonEmptyString(entry['iconSvg']),
       ),
     );
   }
   return providers;
+}
+
+String? _nonEmptyString(Object? value) {
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
 }
 
 /// The one host function a plugin needs besides its own JS: a synchronous

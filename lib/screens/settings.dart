@@ -26,6 +26,7 @@ import 'package:groovy_box/solarpass/solarpass_section.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:groovy_box/widgets/release_sheet.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -694,7 +695,12 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
               waitDuration: const Duration(milliseconds: 500),
               child: ListTile(
                 contentPadding: _rowPadding,
-                leading: Icon(source.kind.mark ?? Symbols.cloud_rounded),
+                leading: LibraryIcon(
+                  asset: source.iconAsset,
+                  svg: source.iconSvg,
+                  fallback: source.kind.mark ?? Symbols.cloud_rounded,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
                 title: Text(source.displayName),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1211,9 +1217,8 @@ class _OfflineSectionState extends ConsumerState<_OfflineSection> {
               ),
               child: Text(
                 'settingsDownloadLocationChoose'.tr(),
-                style: Theme.of(
-                  sheetContext,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(sheetContext).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             ListTile(
@@ -1229,14 +1234,13 @@ class _OfflineSectionState extends ConsumerState<_OfflineSection> {
               trailing: normalizedCurrent == normalizedDefault
                   ? const Icon(Symbols.check_rounded)
                   : null,
-              onTap: () => Navigator.of(sheetContext).pop(_kResetDefaultSentinel),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_kResetDefaultSentinel),
             ),
             for (var i = 0; i < externalDirs.length; i++)
               ListTile(
                 leading: Icon(
-                  i == 0
-                      ? Symbols.storage_rounded
-                      : Symbols.sd_storage_rounded,
+                  i == 0 ? Symbols.storage_rounded : Symbols.sd_storage_rounded,
                 ),
                 title: Text(
                   i == 0

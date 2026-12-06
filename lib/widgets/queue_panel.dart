@@ -7,6 +7,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:groovy_box/widgets/lyrics_editor.dart';
 import 'package:groovy_box/widgets/lyrics_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -277,34 +278,58 @@ class PlaybackInfoSheet extends ConsumerWidget {
     // the same thing the lyrics pane would go check on demand.
     final lyricsOrigin = ref.watch(lyricsOriginProvider(song)).value;
     final lyricsOriginLabel = (lyricsOrigin ?? LyricsOrigin.none).labelKey.tr();
-    final rows = <(IconData, String, String)>[
-      (Symbols.music_note_rounded, 'playbackInfoTitle'.tr(), playing.title),
-      (Symbols.person_rounded, 'playbackInfoArtist'.tr(), playing.subtitle),
+    Widget icon(IconData symbol) =>
+        Icon(symbol, size: 18, color: colorScheme.onSurfaceVariant);
+    final rows = <(Widget, String, String)>[
+      (
+        icon(Symbols.music_note_rounded),
+        'playbackInfoTitle'.tr(),
+        playing.title,
+      ),
+      (
+        icon(Symbols.person_rounded),
+        'playbackInfoArtist'.tr(),
+        playing.subtitle,
+      ),
       if (playing.album != null)
-        (Symbols.album_rounded, 'playbackInfoAlbum'.tr(), playing.album!),
+        (icon(Symbols.album_rounded), 'playbackInfoAlbum'.tr(), playing.album!),
       if (source != null)
         (
-          source.kind.mark ?? Symbols.cloud_rounded,
+          LibraryIcon(
+            asset: source.iconAsset,
+            svg: source.iconSvg,
+            fallback: source.kind.mark ?? Symbols.cloud_rounded,
+            size: 18,
+            color: colorScheme.onSurfaceVariant,
+          ),
           'playbackInfoSource'.tr(),
           source.identityLabel,
         ),
       (
-        Symbols.schedule_rounded,
+        icon(Symbols.schedule_rounded),
         'playbackInfoDuration'.tr(),
         formatDuration(song.duration),
       ),
       if (playing.year != null)
         (
-          Symbols.calendar_month_rounded,
+          icon(Symbols.calendar_month_rounded),
           'playbackInfoYear'.tr(),
           '${playing.year}',
         ),
       if (playing.genre != null)
-        (Symbols.category_rounded, 'playbackInfoGenre'.tr(), playing.genre!),
+        (
+          icon(Symbols.category_rounded),
+          'playbackInfoGenre'.tr(),
+          playing.genre!,
+        ),
       // Lyrics as metadata, not text: where the words come from, or that
       // there are none. The words themselves are the lyrics pane's job; this
       // sheet only describes the track.
-      (Symbols.lyrics_rounded, 'playbackInfoLyrics'.tr(), lyricsOriginLabel),
+      (
+        icon(Symbols.lyrics_rounded),
+        'playbackInfoLyrics'.tr(),
+        lyricsOriginLabel,
+      ),
     ];
 
     return SafeArea(
@@ -334,11 +359,7 @@ class PlaybackInfoSheet extends ConsumerWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Icon(
-                        icon,
-                        size: 18,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      child: icon,
                     ),
                     const SizedBox(width: SolSpace.md),
                     Expanded(

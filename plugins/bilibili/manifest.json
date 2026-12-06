@@ -11,7 +11,8 @@
       "id": "bilibili",
       "name": "Bilibili",
       "requiresAuth": false,
-      "functions": ["search", "streamUri"]
+      "functions": ["search", "streamUri"],
+      "icon": "icon.svg"
     }
   ]
 }

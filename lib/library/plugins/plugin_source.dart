@@ -55,6 +55,14 @@ class PluginSource extends LibrarySource
   @override
   String get addressLabel => '';
 
+  /// The mark the provider declared in its manifest, read by the host.
+  ///
+  /// Read through [_provider] rather than stored on the config: an icon is a
+  /// property of the installed plugin, so reinstalling it with a new mark
+  /// updates every connection without touching the database.
+  @override
+  String? get iconSvg => _provider?.iconSvg;
+
   /// The provider this config was connected to, when its plugin still declares
   /// it. Null means the manifest changed under a stored config.
   PluginProvider? get _provider => host?.providers

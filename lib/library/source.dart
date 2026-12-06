@@ -81,6 +81,23 @@ enum LibraryKind {
     LibraryKind.plugin => Symbols.extension_rounded,
   };
 
+  /// The provider's own mark, shipped with the app.
+  ///
+  /// A brand mark beats a generic Material symbol wherever the provider is
+  /// named: the setup menu, the connected-library rows and the source filter.
+  /// [pickerIcon] stays the fallback for a platform or a theme where the asset
+  /// cannot be drawn, and for [LibraryKind.plugin], whose icon belongs to the
+  /// installed plugin rather than to the kind.
+  String? get iconAsset => switch (this) {
+    LibraryKind.netease => 'assets/images/providers/netease.svg',
+    LibraryKind.subsonic => 'assets/images/providers/subsonic.svg',
+    LibraryKind.jellyfin => 'assets/images/providers/jellyfin.svg',
+    LibraryKind.appleMusic => 'assets/images/providers/apple-music.svg',
+    LibraryKind.youtubeMusic => 'assets/images/providers/youtube-music.svg',
+    LibraryKind.local => 'assets/images/providers/local.svg',
+    LibraryKind.plugin => null,
+  };
+
   /// Setup field placeholder.
   String get addressHint => addressHintKey.tr();
 }
@@ -159,6 +176,20 @@ abstract class LibrarySource {
   /// Null means the kind's own mark (or name, for a kind without one) is the
   /// right label.
   String? get playSourceLabel => null;
+
+  /// The provider's mark, when this source has one of its own.
+  ///
+  /// A built-in source borrows its kind's shipped asset; a plugin overrides
+  /// [iconSvg] instead, with the SVG its manifest declared. The two are
+  /// separate because one is an asset the app owns and the other is text the
+  /// plugin supplied.
+  String? get iconAsset => kind.iconAsset;
+
+  /// A plugin provider's own SVG, already read from its install folder.
+  ///
+  /// Null for a built-in source, and for a plugin that declares no icon: the
+  /// caller then falls back to [LibraryKind.pickerIcon].
+  String? get iconSvg => null;
 
   /// The address shown next to a source in Settings. Empty when there is
   /// nothing to show: an Apple Music account has no server address.
@@ -618,7 +649,12 @@ sealed class SetupOption {
 
   String get label;
 
+  /// The icon the picker should draw; [icon] is the fallback.
   IconData get icon;
+
+  String? get iconAsset;
+
+  String? get iconSvg;
 }
 
 class BuiltInOption extends SetupOption {
@@ -631,6 +667,12 @@ class BuiltInOption extends SetupOption {
 
   @override
   IconData get icon => kind.pickerIcon;
+
+  @override
+  String? get iconAsset => kind.iconAsset;
+
+  @override
+  String? get iconSvg => null;
 
   /// The dropdown compares its value by equality, and the selected option is
   /// rebuilt on every frame; identity would make it look unselected.
@@ -652,6 +694,14 @@ class PluginOption extends SetupOption {
 
   @override
   IconData get icon => Symbols.extension_rounded;
+
+  /// A plugin without an icon of its own falls back to the extension mark,
+  /// not to another provider's asset.
+  @override
+  String? get iconAsset => null;
+
+  @override
+  String? get iconSvg => provider.iconSvg;
 
   /// The dropdown holds one of these as its selected value and compares by
   /// equality, so two options for one provider must be the same option.
