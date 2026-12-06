@@ -323,6 +323,11 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                               (SolRadius.xxl - SolRadius.pill) *
                                   _sheetCurve.value,
                         ),
+                        // The capsule's own edge is the progress ring while
+                        // the track is still opening or buffering: the dock
+                        // has no room for a second indicator, and a lap of the
+                        // pill reads as "on the way" without moving anything.
+                        loading: playback.preparing,
                         // Leading inset matches the artwork's own corner, so
                         // the cover sits square in the capsule's left end. A
                         // sheet keeps the same padding: its own list has the
@@ -529,6 +534,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                         onPressed: controller.togglePlayPause,
                                         icon: PlayPauseIcon(
                                           playing: playback.playing,
+                                          loading: playback.preparing,
                                         ),
                                       ),
                                     ],

@@ -1577,14 +1577,17 @@ class _WidePlayerBody extends StatelessWidget {
 /// too. The flight ends exactly on the sleeve's box, at the sleeve's radius,
 /// so the landing reads as the cover settling rather than as a second copy
 /// appearing beside it.
-class _DockBar extends StatelessWidget {
+class _DockBar extends ConsumerWidget {
   final LibrarySong song;
   final Widget scrubber;
 
   const _DockBar({required this.song, required this.scrubber});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loading = ref.watch(
+      playbackProvider.select((state) => state.preparing),
+    );
     final theme = Theme.of(context);
     final playing = song.playing;
     // Same arithmetic the cover's flight lands on, at the same type size.
@@ -1604,6 +1607,7 @@ class _DockBar extends StatelessWidget {
         // scrolls under it: no margin, and the page's field is what it
         // refracts.
         radius: const BorderRadius.all(Radius.circular(SolRadius.sheet)),
+        loading: loading,
         contentPadding: EdgeInsets.fromLTRB(
           _kDockPad,
           _kDockPad,

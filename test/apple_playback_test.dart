@@ -316,6 +316,24 @@ void main() {
     expect(kit.calls, contains('play'));
   });
 
+  test('the transport reports loading until the platform starts', () async {
+    final transport = container.read(playbackProvider.notifier);
+    await transport.playQueue([song]);
+
+    // Configure, setQueue and play are all awaits; the dock paints its ring
+    // while they run instead of looking like a press that did nothing.
+    expect(container.read(playbackProvider).loading, isTrue);
+    expect(container.read(playbackProvider).preparing, isTrue);
+
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+
+    final state = container.read(playbackProvider);
+    expect(state.playing, isTrue);
+    expect(state.loading, isFalse);
+    expect(state.preparing, isFalse);
+  });
+
   test(
     'the whole run is handed over, so the system can advance on its own',
     () async {

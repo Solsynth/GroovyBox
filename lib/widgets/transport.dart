@@ -16,9 +16,19 @@ import 'package:material_ui/material_ui.dart';
 /// one press rather than two icons trading places.
 class PlayPauseIcon extends StatelessWidget {
   final bool playing;
+
+  /// Show a spinner instead of the play/pause glyph while the track is being
+  /// opened or buffered. The button stays the same size, so the transport does
+  /// not jump when the first sample lands.
+  final bool loading;
   final double size;
 
-  const PlayPauseIcon({super.key, required this.playing, this.size = 24});
+  const PlayPauseIcon({
+    super.key,
+    required this.playing,
+    this.loading = false,
+    this.size = 24,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +47,19 @@ class PlayPauseIcon extends StatelessWidget {
           ),
         );
       },
-      child: playing
+      child: loading
+          ? SizedBox.square(
+              key: const ValueKey('loading'),
+              dimension: size,
+              child: Padding(
+                padding: EdgeInsets.all(size * 0.14),
+                child: const CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: Colors.white,
+                ),
+              ),
+            )
+          : playing
           ? Icon(
               Symbols.pause_rounded,
               key: const ValueKey('pause'),
@@ -193,6 +215,7 @@ class Transport extends ConsumerWidget {
       playbackProvider.select(
         (state) => (
           playing: state.playing,
+          loading: state.preparing,
           advances: canAdvance(state, infinite: infinite),
         ),
       ),
@@ -221,7 +244,11 @@ class Transport extends ConsumerWidget {
             visualDensity: compact ? VisualDensity.compact : null,
             iconSize: playSize,
             padding: EdgeInsets.all(compact ? 10 : SolSpace.lg),
-            icon: PlayPauseIcon(playing: state.playing, size: playSize),
+            icon: PlayPauseIcon(
+              playing: state.playing,
+              loading: state.loading,
+              size: playSize,
+            ),
           ),
           SizedBox(width: gap),
           IconButton(

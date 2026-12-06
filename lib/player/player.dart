@@ -55,6 +55,15 @@ class PlaybackState {
   final int? currentIndex;
   final bool playing;
   final bool buffering;
+
+  /// Whether the transport is still opening or preparing the current track.
+  ///
+  /// A stream is a network read, and the platform players configure a token,
+  /// a queue and now and then a whole WebView before their first sample. The
+  /// UI uses this to show progress while that happens, separate from a pause:
+  /// [playing] is still false until sound is actually on its way.
+  final bool loading;
+
   final Duration position;
   final Duration duration;
   final bool shuffle;
@@ -84,6 +93,7 @@ class PlaybackState {
     this.currentIndex,
     this.playing = false,
     this.buffering = false,
+    this.loading = false,
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.shuffle = false,
@@ -126,6 +136,14 @@ class PlaybackState {
     return TrackIdentity.of(now).matches(TrackIdentity.of(song));
   }
 
+  /// Whether the current track still needs work before it can sound: it is
+  /// being opened, or the player is waiting for more of the stream.
+  ///
+  /// The dock paints its outline as a spinner while this is true, so a slow
+  /// library or a cold platform player reads as "on the way" rather than as a
+  /// press that did nothing.
+  bool get preparing => loading || buffering;
+
   bool get hasNext =>
       queue.isNotEmpty && (currentIndex ?? -1) < queue.length - 1;
 
@@ -137,6 +155,7 @@ class PlaybackState {
     int? currentIndex,
     bool? playing,
     bool? buffering,
+    bool? loading,
     Duration? position,
     Duration? duration,
     bool? shuffle,
@@ -152,6 +171,7 @@ class PlaybackState {
     currentIndex: clearIndex ? null : currentIndex ?? this.currentIndex,
     playing: playing ?? this.playing,
     buffering: buffering ?? this.buffering,
+    loading: loading ?? this.loading,
     position: position ?? this.position,
     duration: duration ?? this.duration,
     shuffle: shuffle ?? this.shuffle,
@@ -447,12 +467,20 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       player.stream.playing.listen((playing) {
         if (!isActive()) return;
         if (_currentTrackErrored) return;
-        state = state.copyWith(playing: playing);
+        // The first `playing` ends the opening hand-over: the player has the
+        // track and has started it. A pause later only flips `playing`.
+        state = state.copyWith(
+          playing: playing,
+          loading: playing ? false : state.loading,
+        );
         _publish();
       }),
       player.stream.buffering.listen((buffering) {
         if (!isActive()) return;
         if (_currentTrackErrored) return;
+        // Buffering can go false once before playback starts, so this does not
+        // end the open; the `playing` event above (or the first position
+        // tick) does. While it is true, [preparing] keeps the spinner up.
         state = state.copyWith(buffering: buffering);
         _publish();
       }),
@@ -537,6 +565,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     state = state.copyWith(
       playing: false,
       buffering: false,
+      loading: false,
       playbackFailed: true,
     );
     _publish();
@@ -947,6 +976,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       currentIndex: preload.index,
       playing: true,
       buffering: false,
+      loading: false,
       playbackFailed: false,
       position: position > Duration.zero ? position : Duration.zero,
       duration: reported > Duration.zero
@@ -1012,6 +1042,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       currentIndex: preload.index,
       playing: true,
       buffering: false,
+      loading: false,
       playbackFailed: false,
       position: Duration.zero,
       duration: reported > Duration.zero
@@ -1046,7 +1077,12 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   }
 
   void _onPosition(Duration position) {
-    state = state.copyWith(position: position);
+    // A clock that has moved is the strongest statement that the track is
+    // audible; it also covers a backend that never delivers a status event.
+    state = state.copyWith(
+      position: position,
+      loading: position > Duration.zero ? false : state.loading,
+    );
     // The system player has no "completed" event the plugin forwards, so the
     // end of the last *reachable* track is read off the clock: one trigger per
     // track, only when a real duration is known, and never while the system
@@ -1314,6 +1350,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     } else {
       await _player.pause();
     }
+    _setLoading(false);
     _publish();
     _saveSession();
   }
@@ -1637,6 +1674,17 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// Whether a newer open has already claimed playback.
   bool _superseded(int ticket) => _disposed || ticket != _openTicket;
 
+  /// Marks the current track as still being opened/prepared.
+  ///
+  /// Kept apart from [PlaybackState.buffering]: that is the player waiting for
+  /// more of a stream it has already started, while this is the whole
+  /// hand-over — minting a URL, configuring MusicKit, or raising a WebView.
+  /// Both read as "not ready yet" in the UI.
+  void _setLoading(bool loading) {
+    if (state.loading == loading) return;
+    state = state.copyWith(loading: loading);
+  }
+
   /// Opens the row at the current index through its library's stream
   /// endpoint, falling back to alternate sources that host the same canonical
   /// track if the primary source is missing or offline.
@@ -1653,6 +1701,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     _hasOpenedCurrent = true;
     _currentTrackErrored = false;
     _appleCompleted = false;
+    _setLoading(true);
     if (state.playbackFailed) {
       state = state.copyWith(playbackFailed: false);
     }
@@ -1832,12 +1881,16 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           if (!_appleMode) return;
           switch (status) {
             case ApplePlayerStatus.playing:
-              state = state.copyWith(playing: true);
+              state = state.copyWith(playing: true, loading: false);
             case ApplePlayerStatus.paused:
             case ApplePlayerStatus.interrupted:
               state = state.copyWith(playing: false);
             case ApplePlayerStatus.stopped:
-              state = state.copyWith(playing: false, buffering: false);
+              state = state.copyWith(
+                playing: false,
+                buffering: false,
+                loading: false,
+              );
             case ApplePlayerStatus.seeking:
               state = state.copyWith(buffering: true);
           }
@@ -1866,13 +1919,15 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         } else {
           await _apple!.open([toPlay], 0);
         }
+        // Nothing the system player could resolve: `open()` returns without
+        // starting, and no status event will ever close the spinner.
+        if (!_apple!.isLoaded) _setLoading(false);
       } catch (error) {
+        _setLoading(false);
         logAppleFailure(error);
       }
       if (_appleOwnsVolume) {
-        unawaited(
-          _apple?.setVolume((state.volume / 100).clamp(0.0, 1.0)),
-        );
+        unawaited(_apple?.setVolume((state.volume / 100).clamp(0.0, 1.0)));
       }
       return true;
     }
@@ -1954,6 +2009,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     state = state.copyWith(
       playing: false,
       buffering: false,
+      loading: false,
       position: Duration.zero,
       playbackFailed: true,
     );
@@ -2479,8 +2535,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         shuffle: session.shuffle,
         repeatMode: repeat,
         playing: false,
-        volumeIsSystemControlled:
-            restoredIsPlatform && !restoredOwnsVolume,
+        volumeIsSystemControlled: restoredIsPlatform && !restoredOwnsVolume,
       );
       _publish();
     } catch (_) {
