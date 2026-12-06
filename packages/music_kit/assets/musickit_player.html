@@ -316,6 +316,25 @@
         const payload = msg.payload || {};
 
         if (type === 'INIT') {
+          // A second INIT on the playback WebView must not call
+          // MusicKit.configure again; the instance is already live and
+          // authorized. Just adopt the host's token and report readiness.
+          if (musicInstance) {
+            if (payload.musicUserToken) {
+              try {
+                musicInstance.musicUserToken = payload.musicUserToken;
+              } catch (_) {
+                // MusicKit v3 may manage token storage internally.
+              }
+            }
+            const readyData = {
+              isAuthorized: Boolean(musicInstance.isAuthorized),
+              musicUserToken: musicInstance.musicUserToken || '',
+              storefrontId: musicInstance.storefrontId || '',
+            };
+            emitEvent('READY', readyData);
+            return readyData;
+          }
           await waitForMusicKit();
           const devToken = payload.developerToken || '';
           if (!devToken) {

@@ -49,6 +49,7 @@ class MusicKitWebPlayer(
         val type: String,
         val payload: JSONObject,
         val result: MethodChannel.Result? = null,
+        val onResponse: ((JSONObject?, JSONObject?) -> Unit)? = null,
     )
 
     private var webView: WebView? = null
@@ -59,6 +60,9 @@ class MusicKitWebPlayer(
     private var musicUserToken = ""
     private var appName = "GroovyBox"
     private var appBuild = "1.0.0"
+
+    private var pendingAuth: ((String?, String?) -> Unit)? = null
+    private var authorizing = false
 
     private val queuedCommands = mutableListOf<PendingCommand>()
     private val pendingResponses = mutableMapOf<String, (JSONObject?, JSONObject?) -> Unit>()
@@ -108,9 +112,35 @@ class MusicKitWebPlayer(
         if (hostLoaded) sendInit()
     }
 
+    /**
+     * Runs MusicKit JS `authorize()` in the player WebView itself.
+     *
+     * Authorizing in a separate WebView and copying the token does not work:
+     * MusicKit JS's `musicUserToken` is effectively read-only, so the player
+     * stayed unauthorized and served previews. This keeps one instance for
+     * both the sign-in and the playback.
+     */
+    fun authorize(
+        developerToken: String,
+        appName: String?,
+        appBuild: String?,
+        callback: (String?, String?) -> Unit,
+    ) {
+        this.developerToken = developerToken
+        this.appName = appName ?: "GroovyBox"
+        this.appBuild = appBuild ?: "1.0.0"
+        pendingAuth = callback
+        when {
+            ready -> requestAuthorize()
+            hostLoaded -> sendInit()
+        }
+    }
+
     fun dispose() {
         queuedCommands.clear()
         pendingResponses.clear()
+        pendingAuth = null
+        authorizing = false
         webView?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
@@ -260,9 +290,22 @@ class MusicKitWebPlayer(
             "READY" -> {
                 ready = true
                 readAuth(data)
-                flushQueue()
+                if (pendingAuth != null) {
+                    if (musicUserToken.isNotEmpty() &&
+                        data?.optBoolean("isAuthorized") == true
+                    ) {
+                        completeAuth()
+                    } else {
+                        requestAuthorize()
+                    }
+                } else {
+                    flushQueue()
+                }
             }
-            "AUTH_CHANGED" -> readAuth(data)
+            "AUTH_CHANGED" -> {
+                readAuth(data)
+                completeAuth()
+            }
             "STATE_CHANGED" -> {
                 lastState = toMap(data)
                 onState(lastState)
@@ -272,10 +315,12 @@ class MusicKitWebPlayer(
                 duration = data?.optDouble("currentPlaybackDuration", duration) ?: duration
             }
             "QUEUE_CHANGED" -> onQueue(toMap(data))
-            "ERROR" -> onError(
-                data?.optString("code").orEmpty().ifEmpty { "ERR_BRIDGE" },
-                data?.optString("message").orEmpty().ifEmpty { "Apple Music WebView error" }
-            )
+            "ERROR" -> {
+                val code = data?.optString("code").orEmpty().ifEmpty { "ERR_BRIDGE" }
+                val message = data?.optString("message").orEmpty().ifEmpty { "Apple Music WebView error" }
+                failAuth(message)
+                onError(code, message)
+            }
         }
     }
 
@@ -291,6 +336,40 @@ class MusicKitWebPlayer(
         if (token.isNotEmpty()) musicUserToken = token
     }
 
+    private fun requestAuthorize() {
+        if (authorizing) return
+        authorizing = true
+        sendCommand(
+            "AUTHORIZE",
+            JSONObject(),
+            onResponse = { response, error ->
+                if (error != null) {
+                    failAuth(
+                        error.optString("message").ifEmpty { "Apple Music sign-in failed." }
+                    )
+                } else {
+                    readAuth(response)
+                    completeAuth()
+                }
+            }
+        )
+    }
+
+    private fun completeAuth() {
+        val callback = pendingAuth ?: return
+        if (musicUserToken.isEmpty()) return
+        pendingAuth = null
+        authorizing = false
+        callback(musicUserToken, null)
+    }
+
+    private fun failAuth(message: String) {
+        val callback = pendingAuth ?: return
+        pendingAuth = null
+        authorizing = false
+        callback(null, message)
+    }
+
     private fun sendInit() {
         val payload = JSONObject()
             .put("developerToken", developerToken)
@@ -304,34 +383,41 @@ class MusicKitWebPlayer(
         type: String,
         payload: JSONObject,
         result: MethodChannel.Result? = null,
+        onResponse: ((JSONObject?, JSONObject?) -> Unit)? = null,
     ) {
         if (!ready && type != "INIT") {
-            queuedCommands.add(PendingCommand(type, payload, result))
+            queuedCommands.add(PendingCommand(type, payload, result, onResponse))
             return
         }
         val id = (nextCommandId++).toString()
-        if (result != null) {
+        if (result != null || onResponse != null) {
             val timeout = Runnable {
                 if (pendingResponses.remove(id) != null) {
-                    result.error(
-                        "ERR_PLAYER",
-                        "Apple Music WebView did not answer. Check the MusicKit log.",
-                        null
+                    val message = "Apple Music WebView did not answer. Check the MusicKit log."
+                    result?.error("ERR_PLAYER", message, null)
+                    onResponse?.invoke(
+                        null,
+                        JSONObject().put("code", "ERR_PLAYER").put("message", message)
                     )
                 }
             }
             mainHandler.postDelayed(timeout, 15_000)
             pendingResponses[id] = { response, error ->
                 mainHandler.removeCallbacks(timeout)
-                if (error != null) {
-                    result.error(
-                        error.optString("code").ifEmpty { "ERR_BRIDGE" },
-                        error.optString("message").ifEmpty { "Apple Music WebView command failed" },
-                        null
-                    )
-                } else {
-                    result.success(if (type == "GET_LYRICS") response?.optString("ttml") else null)
+                if (result != null) {
+                    if (error != null) {
+                        result.error(
+                            error.optString("code").ifEmpty { "ERR_BRIDGE" },
+                            error.optString("message").ifEmpty { "Apple Music WebView command failed" },
+                            null
+                        )
+                    } else {
+                        result.success(
+                            if (type == "GET_LYRICS") response?.optString("ttml") else null
+                        )
+                    }
                 }
+                onResponse?.invoke(response, error)
             }
         }
         val envelope = JSONObject()
@@ -348,7 +434,9 @@ class MusicKitWebPlayer(
     private fun flushQueue() {
         val queued = queuedCommands.toList()
         queuedCommands.clear()
-        for (command in queued) sendCommand(command.type, command.payload, command.result)
+        for (command in queued) {
+            sendCommand(command.type, command.payload, command.result, command.onResponse)
+        }
     }
 
     private fun toMap(json: JSONObject?): Map<String, Any?> {

@@ -489,8 +489,8 @@ class MusicKitPlugin :
             result.error(ERR_NO_DEVELOPER_TOKEN, msg, null)
             return
         }
-        val currentActivity = activity
-        if (currentActivity == null) {
+        val player = ensureWebPlayer()
+        if (player == null) {
             result.error(ERR_NO_ACTIVITY, "No active Android Activity for Apple Music web sign-in.", null)
             return
         }
@@ -499,13 +499,31 @@ class MusicKitPlugin :
             return
         }
         pendingWebAuthResult = result
-        val intent = Intent(currentActivity, MusicKitWebAuthActivity::class.java).apply {
-            putExtra(MusicKitWebAuthActivity.EXTRA_DEVELOPER_TOKEN, developerToken)
-            putExtra(MusicKitWebAuthActivity.EXTRA_APP_NAME, call.argument<String>("appName") ?: "GroovyBox")
-            putExtra(MusicKitWebAuthActivity.EXTRA_APP_BUILD, call.argument<String>("appBuild") ?: "1.0.0")
+        Log.i(TAG, "Starting MusicKit JS web sign-in in the player WebView")
+        // Authorize in the same MusicKit JS instance that will play. Copying
+        // the token into a second WebView leaves that instance unauthorized,
+        // which is why it served previews.
+        player.authorize(
+            developerToken,
+            call.argument<String>("appName") ?: "GroovyBox",
+            call.argument<String>("appBuild") ?: "1.0.0",
+        ) { token, error ->
+            val pending = pendingWebAuthResult
+            pendingWebAuthResult = null
+            when {
+                !token.isNullOrEmpty() -> {
+                    musicUserToken = token
+                    prefs.edit().putString(KEY_USER_TOKEN, token).apply()
+                    Log.i(TAG, "Apple Music web authorized: tokenLength=${token.length}")
+                    pending?.success(token)
+                }
+                !error.isNullOrEmpty() -> {
+                    Log.e(TAG, "Apple Music web sign-in failed: $error")
+                    pending?.error(ERR_AUTH_FAILED, error, null)
+                }
+                else -> pending?.success(null)
+            }
         }
-        Log.i(TAG, "Opening MusicKit JS web sign-in")
-        currentActivity.startActivityForResult(intent, REQUEST_CODE_APPLE_MUSIC_WEB_AUTH)
     }
 
     private fun launchNativeAuth(
