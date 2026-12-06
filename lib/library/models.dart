@@ -212,6 +212,7 @@ class LibrarySong {
     if (artId != null) 'artId': artId,
     'durationMs': duration.inMilliseconds,
     if (album != null) 'album': album,
+    if (track != null) 'track': track,
     if (discNumber != null) 'discNumber': discNumber,
     if (year != null) 'year': year,
     if (genre != null) 'genre': genre,

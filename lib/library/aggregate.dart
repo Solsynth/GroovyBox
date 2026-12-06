@@ -145,13 +145,15 @@ class LibraryAggregator {
   Stream<List<LibrarySong>> searchProgressively(
     String query, {
     int limit = 40,
+    List<LibrarySource>? overrides,
   }) async* {
+    final targets = overrides ?? sources;
     final merged = <LibrarySong>[];
     final seen = <String>{};
     final failed = <String>{};
     Object? firstFailure;
     await for (final done in _settled(
-      sources,
+      targets,
       (source) => source.search(query, limit: limit),
     )) {
       final result = done.result;
@@ -162,16 +164,16 @@ class LibraryAggregator {
         }
         if (merged.isNotEmpty) yield List<LibrarySong>.unmodifiable(merged);
       } else if (result != null) {
-        final sourceId = sources[done.index].id;
+        final sourceId = targets[done.index].id;
         failed.add(sourceId);
         firstFailure ??= result;
         onFailure?.call(sourceId, result);
       }
     }
-    for (final source in sources) {
+    for (final source in targets) {
       if (!failed.contains(source.id)) onSuccess?.call(source.id);
     }
-    if (failed.length == sources.length && firstFailure != null) {
+    if (failed.length == targets.length && firstFailure != null) {
       throw firstFailure;
     }
     if (merged.isEmpty) yield const <LibrarySong>[];
@@ -222,14 +224,16 @@ class LibraryAggregator {
   Stream<LibraryGroups> searchGroupsProgressively(
     String query, {
     int limit = 20,
+    List<LibrarySource>? overrides,
   }) async* {
+    final targets = overrides ?? sources;
     final seenArtists = <String>{};
     final seenAlbums = <String>{};
     final artists = <LibraryArtist>[];
     final albums = <LibraryAlbum>[];
     var emitted = false;
     await for (final done in _settled(
-      sources,
+      targets,
       (source) =>
           source.searchGroups(query, limit: limit).catchError((Object error) {
             debugPrint('[Library] groups on ${source.id}: $error');

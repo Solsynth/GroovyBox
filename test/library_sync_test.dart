@@ -223,6 +223,7 @@ class _Device {
   final _FakeServer server;
   final SharedPreferences prefs;
   late final LibraryDatabase db;
+  int invalidateCount = 0;
 
   LibraryCatalog get catalog => LibraryCatalog(db);
   LyricsStore get lyrics => LyricsStore(db);
@@ -242,7 +243,7 @@ class _Device {
     connectedSourceIds: () => const ['subsonic-1'],
     readSettings: () => const {'themeMode': 'system'},
     applySettings: (_) async {},
-    invalidate: () {},
+    invalidate: () => invalidateCount++,
   );
 
   Future<SyncRunResult> run() => engine().run(session: const _Session());
@@ -453,5 +454,43 @@ void main() {
     expect(await deviceB.db.select(deviceB.db.tracks).get(), isEmpty);
     expect(await deviceB.db.select(deviceB.db.lyricsEntries).get(), isEmpty);
     expect(await deviceB.db.select(deviceB.db.playEvents).get(), isEmpty);
+  });
+
+  test('pushing own playback does not invalidate when nothing new is pulled', () async {
+    final trackId = await deviceA.catalog.adopt(
+      const LibrarySong(
+        sourceId: 'subsonic-1',
+        id: 'song-1',
+        title: 'Yellow',
+        artist: 'Coldplay',
+        duration: Duration(seconds: 266),
+      ),
+    );
+    await deviceA.catalog.recordPlay(
+      trackId: trackId,
+      sourceId: 'subsonic-1',
+      startedAt: DateTime.utc(2026, 1, 1, 10, 0, 0),
+      listened: const Duration(seconds: 120),
+      position: const Duration(seconds: 120),
+      completed: true,
+    );
+
+    final pushResult = await deviceA.run();
+    expect(pushResult.error, isNull, reason: pushResult.error);
+    expect(pushResult.pushed, greaterThan(0));
+    expect(pushResult.pulled, 0);
+    expect(deviceA.invalidateCount, 0);
+
+    // Another device pulling those remote changes must invalidate once.
+    final pullResult = await deviceB.run();
+    expect(pullResult.error, isNull, reason: pullResult.error);
+    expect(pullResult.pulled, greaterThan(0));
+    expect(deviceB.invalidateCount, 1);
+
+    // A subsequent no-op sync on device B must not invalidate again.
+    final noopResult = await deviceB.run();
+    expect(noopResult.error, isNull, reason: noopResult.error);
+    expect(noopResult.pulled, 0);
+    expect(deviceB.invalidateCount, 1);
   });
 }

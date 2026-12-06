@@ -564,6 +564,10 @@ class PlaylistSearchBar extends StatelessWidget {
   final int totalCount;
   final int matchedCount;
 
+  /// The placeholder, when the list is not a playlist: an album says it
+  /// searches the album rather than borrowing the playlist's wording.
+  final String? hintText;
+
   const PlaylistSearchBar({
     super.key,
     required this.controller,
@@ -571,6 +575,7 @@ class PlaylistSearchBar extends StatelessWidget {
     required this.onChanged,
     required this.totalCount,
     required this.matchedCount,
+    this.hintText,
   });
 
   @override
@@ -591,7 +596,7 @@ class PlaylistSearchBar extends StatelessWidget {
           isDense: true,
           filled: true,
           fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.72),
-          hintText: 'playlistSearchHint'.tr(),
+          hintText: hintText ?? 'playlistSearchHint'.tr(),
           hintStyle: theme.textTheme.bodyMedium?.copyWith(
             fontSize: 13.5,
             color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75),
@@ -791,6 +796,166 @@ class PlaylistTrackDivider extends StatelessWidget {
       child: Container(
         height: 0.5,
         color: colorScheme.outlineVariant.withValues(alpha: 0.16),
+      ),
+    );
+  }
+}
+
+/// One track placed into its album's disc order.
+typedef AlbumDiscEntry<T> = ({int disc, int indexInDisc, T item});
+
+/// A resolved album tracklist, ordered by disc and track number when explicit
+/// multi-disc metadata is present, or with discs inferred when track numbers
+/// reset back to 1.
+class AlbumDiscLayout<T> {
+  const AlbumDiscLayout({
+    required this.ordered,
+    required this.entries,
+    required this.isMultiDisc,
+  });
+
+  /// Tracks in canonical playback order (disc, then track).
+  final List<T> ordered;
+
+  /// Each track paired with its resolved 1-based disc number and 0-based
+  /// position within that disc, parallel to [ordered].
+  final List<AlbumDiscEntry<T>> entries;
+
+  /// True when the album spans more than one disc, or carries a disc number
+  /// greater than 1 (such as a partial Disc 2).
+  final bool isMultiDisc;
+}
+
+/// Groups and orders an album's tracks into discs.
+///
+/// When explicit disc numbers identify multiple discs (or any disc > 1), tracks
+/// are stably sorted by `(disc, track, originalIndex)`. When disc tags are
+/// absent or all `1`, source order is preserved and disc boundaries are
+/// inferred whenever track numbers reset to `1` after a higher track number.
+AlbumDiscLayout<T> resolveAlbumDiscs<T>(
+  List<T> items, {
+  required int? Function(T item) discOf,
+  required int? Function(T item) trackOf,
+}) {
+  if (items.isEmpty) {
+    return AlbumDiscLayout<T>(
+      ordered: const [],
+      entries: const [],
+      isMultiDisc: false,
+    );
+  }
+
+  final explicitDiscs = <int>{};
+  for (final item in items) {
+    final d = discOf(item);
+    if (d != null && d > 0) explicitDiscs.add(d);
+  }
+  final hasExplicitMultiDisc =
+      explicitDiscs.length > 1 || explicitDiscs.any((d) => d > 1);
+
+  final List<({int disc, T item})> resolved;
+  if (hasExplicitMultiDisc) {
+    final indexed = [
+      for (var i = 0; i < items.length; i++)
+        (
+          index: i,
+          disc: (discOf(items[i]) ?? 1) > 0 ? (discOf(items[i]) ?? 1) : 1,
+          track: trackOf(items[i]),
+          item: items[i],
+        ),
+    ];
+    indexed.sort((a, b) {
+      final discCmp = a.disc.compareTo(b.disc);
+      if (discCmp != 0) return discCmp;
+      final aTrack = a.track != null && a.track! > 0 ? a.track! : 1 << 30;
+      final bTrack = b.track != null && b.track! > 0 ? b.track! : 1 << 30;
+      final trackCmp = aTrack.compareTo(bTrack);
+      if (trackCmp != 0) return trackCmp;
+      return a.index.compareTo(b.index);
+    });
+    resolved = [for (final e in indexed) (disc: e.disc, item: e.item)];
+  } else {
+    var currentDisc = 1;
+    int? prevTrack;
+    resolved = [];
+    for (final item in items) {
+      final t = trackOf(item);
+      if (t != null && t > 0) {
+        if (prevTrack != null && prevTrack > 1 && t == 1) {
+          currentDisc++;
+        }
+        prevTrack = t;
+      }
+      resolved.add((disc: currentDisc, item: item));
+    }
+  }
+
+  final distinctDiscs = <int>{};
+  final countsByDisc = <int, int>{};
+  final entries = <AlbumDiscEntry<T>>[];
+  final ordered = <T>[];
+  for (final e in resolved) {
+    distinctDiscs.add(e.disc);
+    final idx = countsByDisc[e.disc] ?? 0;
+    countsByDisc[e.disc] = idx + 1;
+    entries.add((disc: e.disc, indexInDisc: idx, item: e.item));
+    ordered.add(e.item);
+  }
+
+  final isMultiDisc =
+      distinctDiscs.length > 1 || distinctDiscs.any((d) => d > 1);
+
+  return AlbumDiscLayout<T>(
+    ordered: ordered,
+    entries: entries,
+    isMultiDisc: isMultiDisc,
+  );
+}
+
+/// Section header separating discs on a multi-disc album (`Disc 1`, `Disc 2`,
+/// ...).
+class AlbumDiscHeader extends StatelessWidget {
+  final int disc;
+  final bool isFirst;
+  final EdgeInsetsGeometry? padding;
+
+  const AlbumDiscHeader({
+    super.key,
+    required this.disc,
+    this.isFirst = false,
+    this.padding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Padding(
+      padding:
+          padding ??
+          EdgeInsets.fromLTRB(
+            SolSpace.xxl,
+            isFirst ? SolSpace.md : SolSpace.xl,
+            SolSpace.xxl,
+            SolSpace.xs,
+          ),
+      child: Row(
+        children: [
+          Icon(
+            Symbols.album_rounded,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: SolSpace.sm),
+          Text(
+            'albumsDiscHeader'.tr(args: ['$disc']),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: colorScheme.onSurface,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
       ),
     );
   }

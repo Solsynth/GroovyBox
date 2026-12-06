@@ -45,7 +45,7 @@ final class DownloadsControllerProvider
 }
 
 String _$downloadsControllerHash() =>
-    r'909ba0d304b1a0e8fbad3b13e2b5ed7d7bd2aedc';
+    r'1d54503e9aa745a18a174c3edc092ca707895918';
 
 /// What every download is doing right now, keyed `'sourceId:externalId'`.
 
@@ -271,19 +271,22 @@ final class DownloadServiceProvider
   }
 }
 
-String _$downloadServiceHash() => r'5f902cc8a4d63b79592c76b1ff6929c7da52edbd';
+String _$downloadServiceHash() => r'4bcb6095bd9e5d45007e1100c1542377be250bd1';
 
-/// Where downloads live, injected by `main` beside the local music directory.
+/// Where downloads live: the user's chosen folder when set, otherwise the
+/// default folder injected by `main` beside the local music directory.
 
 @ProviderFor(downloadDirectory)
 final downloadDirectoryProvider = DownloadDirectoryProvider._();
 
-/// Where downloads live, injected by `main` beside the local music directory.
+/// Where downloads live: the user's chosen folder when set, otherwise the
+/// default folder injected by `main` beside the local music directory.
 
 final class DownloadDirectoryProvider
     extends $FunctionalProvider<String?, String?, String?>
     with $Provider<String?> {
-  /// Where downloads live, injected by `main` beside the local music directory.
+  /// Where downloads live: the user's chosen folder when set, otherwise the
+  /// default folder injected by `main` beside the local music directory.
   DownloadDirectoryProvider._()
     : super(
         from: null,
@@ -317,7 +320,7 @@ final class DownloadDirectoryProvider
   }
 }
 
-String _$downloadDirectoryHash() => r'853d23e762fe1a9ff512f7507fc36b813e84ef15';
+String _$downloadDirectoryHash() => r'86252b4031a4e22b7d8b06aa8b6e2f4be1ef6a77';
 
 /// Every downloaded track, newest first.
 

@@ -130,7 +130,7 @@ class LibrarySyncEngine {
         lastPullAt: wireTime(DateTime.now()),
       );
       await state.save(finalState);
-      invalidate();
+      if (pulled > 0) invalidate();
       return SyncRunResult(at: startedAt, pushed: pushed, pulled: pulled);
     } catch (error) {
       debugPrint('[LibrarySync] run failed: $error');
@@ -374,8 +374,7 @@ class LibrarySyncEngine {
         }
         final trackId = fingerprintOf[link.trackFingerprint];
         if (trackId == null) continue;
-        await _applyLink(database, link, trackId);
-        applied++;
+        if (await _applyLink(database, link, trackId)) applied++;
       }
     }
 
@@ -393,8 +392,7 @@ class LibrarySyncEngine {
       for (final play in page.plays) {
         final trackId = fingerprintOf[play.trackFingerprint];
         if (trackId == null) continue;
-        await _applyPlay(database, play, trackId);
-        applied++;
+        if (await _applyPlay(database, play, trackId)) applied++;
       }
     }
 
@@ -571,7 +569,7 @@ class LibrarySyncEngine {
     return true;
   }
 
-  Future<void> _applyLink(
+  Future<bool> _applyLink(
     LibraryDatabase database,
     SyncLink link,
     int trackId,
@@ -587,7 +585,7 @@ class LibrarySyncEngine {
             .getSingleOrNull();
     if (existing != null && !lastSeenAt.isAfter(existing.lastSeenAt)) {
       // Nothing newer: leave the local link, including its track, alone.
-      return;
+      return false;
     }
     await database
         .into(database.trackLinks)
@@ -616,6 +614,7 @@ class LibrarySyncEngine {
             ],
           ),
         );
+    return true;
   }
 
   Future<bool> _applyLyrics(
@@ -673,13 +672,13 @@ class LibrarySyncEngine {
     return true;
   }
 
-  Future<void> _applyPlay(
+  Future<bool> _applyPlay(
     LibraryDatabase database,
     SyncPlay play,
     int trackId,
   ) async {
     final startedAt = DateTime.tryParse(play.startedAt);
-    if (startedAt == null) return;
+    if (startedAt == null) return false;
     final existing =
         await (database.select(database.playEvents)..where(
               (row) =>
@@ -700,7 +699,7 @@ class LibrarySyncEngine {
               touchedAt: Value(DateTime.tryParse(play.clock)),
             ),
           );
-      return;
+      return true;
     }
     // Two devices' progress folds into the wider one; a play is never dropped.
     final listened = play.listenedMs > existing.listenedMs
@@ -713,7 +712,7 @@ class LibrarySyncEngine {
     if (listened == existing.listenedMs &&
         position == existing.positionMs &&
         completed == existing.completed) {
-      return;
+      return false;
     }
     await (database.update(
       database.playEvents,
@@ -725,6 +724,7 @@ class LibrarySyncEngine {
         touchedAt: Value(DateTime.tryParse(play.clock) ?? existing.touchedAt),
       ),
     );
+    return true;
   }
 
   Future<int> _applyRemoved(LibraryDatabase database, PullPage page) async {

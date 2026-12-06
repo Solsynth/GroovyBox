@@ -83,8 +83,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sources = ref.watch(librarySourcesWithLocalProvider);
-    final stores = ref.watch(extendableSourcesProvider);
+    final excluded = ref.watch(searchExcludedSourcesProvider);
+    final allSources = ref.watch(librarySourcesWithLocalProvider);
+    final allStores = ref.watch(extendableSourcesProvider);
+    final sources = [
+      for (final source in allSources)
+        if (!excluded.contains(source.id)) source,
+    ];
+    final stores = [
+      for (final source in allStores)
+        if (!excluded.contains(source.id)) source,
+    ];
 
     return Scaffold(
       body: ContentFrame(
@@ -103,7 +112,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 onTabChanged: (next) => setState(() => _tab = next),
               ),
             ),
-            if (sources.isEmpty)
+            if (allSources.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: EmptyState(
@@ -114,6 +123,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     onPressed: () => context.router.push(const SetupRoute()),
                     icon: const Icon(Symbols.add_rounded, size: 18),
                     label: Text('searchConnect').tr(),
+                  ),
+                ),
+              )
+            else if (sources.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                  icon: Symbols.filter_alt_off_rounded,
+                  title: 'searchAllExcludedTitle'.tr(),
+                  message: 'searchAllExcluded'.tr(),
+                  action: FilledButton.icon(
+                    onPressed: () => ref
+                        .read(searchExcludedSourcesProvider.notifier)
+                        .includeAll(),
+                    icon: const Icon(Symbols.filter_alt_rounded, size: 18),
+                    label: Text('searchSourcesIncludeAll').tr(),
                   ),
                 ),
               )
@@ -150,7 +175,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       SolSpace.md,
                     ),
                     child: Text(
-                      'searchStoresUnavailable'.tr(),
+                      allStores.isEmpty
+                          ? 'searchStoresUnavailable'.tr()
+                          : 'searchStoresAllExcluded'.tr(),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -167,9 +194,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 }
 
-/// Apple Music-inspired search header: pill-shaped [SearchBar] paired with a
-/// segmented pill scope switcher (`Library` | `Explore`) on the right for wide
-/// screens, or stacked cleanly on narrow screens.
+/// Apple Music-inspired search header: a pill-shaped [SearchBar], the source
+/// filter and a segmented scope switcher (`Library` | `Explore`) sharing one
+/// row at every width. On the narrowest screens the switcher drops its labels
+/// for icons so the field keeps room to breathe.
 class _SearchTopHeader extends StatelessWidget {
   final TextEditingController controller;
   final String draft;
@@ -191,7 +219,9 @@ class _SearchTopHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 600;
+    final iconOnly = width < 420;
 
     final searchField = SearchBar(
       controller: controller,
@@ -251,32 +281,18 @@ class _SearchTopHeader extends StatelessWidget {
       onChanged: onChanged,
     );
 
-    final switcher = _SearchScopePill(selected: tab, onChanged: onTabChanged);
-
-    if (!wide) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
-          SolSpace.xl,
-          SolSpace.lg,
-          SolSpace.xl,
-          SolSpace.sm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            searchField,
-            const SizedBox(height: SolSpace.md),
-            Center(child: switcher),
-          ],
-        ),
-      );
-    }
+    final switcher = _SearchScopePill(
+      selected: tab,
+      onChanged: onTabChanged,
+      compact: narrow,
+      iconOnly: iconOnly,
+    );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        SolSpace.xxl,
+      padding: EdgeInsets.fromLTRB(
+        narrow ? SolSpace.page : SolSpace.pageWide,
         SolSpace.lg,
-        SolSpace.xxl,
+        narrow ? SolSpace.page : SolSpace.pageWide,
         SolSpace.sm,
       ),
       child: Row(
@@ -290,7 +306,9 @@ class _SearchTopHeader extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: SolSpace.lg),
+          SizedBox(width: narrow ? SolSpace.sm : SolSpace.lg),
+          const _SearchSourcesButton(),
+          const SizedBox(width: SolSpace.sm),
           switcher,
         ],
       ),
@@ -299,20 +317,38 @@ class _SearchTopHeader extends StatelessWidget {
 }
 
 /// Compact Apple Music-style pill switcher (`Library` | `Explore`).
+///
+/// [compact] tightens the segments for narrow screens; [iconOnly] trades the
+/// labels for icons (with tooltips) when even that would crowd the field.
 class _SearchScopePill extends StatelessWidget {
   final _SearchTab selected;
   final ValueChanged<_SearchTab> onChanged;
+  final bool compact;
+  final bool iconOnly;
 
-  const _SearchScopePill({required this.selected, required this.onChanged});
+  const _SearchScopePill({
+    required this.selected,
+    required this.onChanged,
+    this.compact = false,
+    this.iconOnly = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    Widget segment(_SearchTab value, String label) {
+    Widget segment(_SearchTab value, String label, IconData icon) {
       final active = selected == value;
-      return Material(
+      final style = theme.textTheme.labelMedium?.copyWith(
+        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+        color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
+      );
+      final content = iconOnly
+          ? Icon(icon, size: 18, color: style?.color)
+          : Text(label, style: style);
+
+      final tappable = Material(
         type: MaterialType.transparency,
         child: InkWell(
           onTap: () => onChanged(value),
@@ -320,8 +356,8 @@ class _SearchScopePill extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(
-              horizontal: SolSpace.lg,
+            padding: EdgeInsets.symmetric(
+              horizontal: iconOnly || compact ? SolSpace.md : SolSpace.lg,
               vertical: SolSpace.sm,
             ),
             decoration: BoxDecoration(
@@ -339,18 +375,14 @@ class _SearchScopePill extends StatelessWidget {
                     ]
                   : null,
             ),
-            child: Text(
-              label,
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: active
-                    ? colorScheme.onSurface
-                    : colorScheme.onSurfaceVariant,
-              ),
-            ),
+            child: content,
           ),
         ),
       );
+
+      // The icons carry the tooltip, and with it the only label a reader or a
+      // screen reader gets in this mode.
+      return iconOnly ? Tooltip(message: label, child: tappable) : tappable;
     }
 
     return Container(
@@ -366,12 +398,200 @@ class _SearchScopePill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          segment(_SearchTab.library, 'searchTabLibrary'.tr()),
-          segment(_SearchTab.explore, 'searchTabExplore'.tr()),
+          segment(
+            _SearchTab.library,
+            'searchTabLibrary'.tr(),
+            Symbols.library_music_rounded,
+          ),
+          segment(
+            _SearchTab.explore,
+            'searchTabExplore'.tr(),
+            Symbols.travel_explore_rounded,
+          ),
         ],
       ),
     );
   }
+}
+
+/// Opens the sheet that decides which connected libraries search may ask.
+///
+/// The dot is the only persistent sign that results are filtered, so an empty
+/// answer can be traced back to this choice instead of being read as an empty
+/// library.
+class _SearchSourcesButton extends ConsumerWidget {
+  const _SearchSourcesButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sources = ref.watch(librarySourceByIdProvider).values.toList();
+    if (sources.isEmpty) return const SizedBox.shrink();
+    final excluded = ref.watch(searchExcludedSourcesProvider);
+    final hidden = [
+      for (final source in sources)
+        if (excluded.contains(source.id)) source,
+    ];
+    final colorScheme = Theme.of(context).colorScheme;
+    final filtered = hidden.isNotEmpty;
+
+    return Tooltip(
+      message: filtered
+          ? 'searchSourcesFiltered'.tr(args: ['${hidden.length}'])
+          : 'searchSources'.tr(),
+      child: Material(
+        color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.72),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _showSourcesSheet(context, sources),
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Symbols.filter_alt_rounded,
+                  size: 18,
+                  color: filtered
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                ),
+                if (filtered)
+                  Positioned(
+                    top: 7,
+                    right: 7,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: colorScheme.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The source checklist shown over search.
+///
+/// Toggling writes through [SearchExcludedSources] immediately, so the sheet
+/// stays open while several libraries are adjusted and the page behind it is
+/// already asking the right ones when it closes.
+Future<void> _showSourcesSheet(
+  BuildContext context,
+  List<LibrarySource> sources,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+      ),
+      child: Consumer(
+        builder: (context, ref, _) {
+          final theme = Theme.of(context);
+          final excluded = ref.watch(searchExcludedSourcesProvider);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SolSpace.lg,
+                  SolSpace.xs,
+                  SolSpace.lg,
+                  SolSpace.xxs,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'searchSources'.tr(),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (excluded.isNotEmpty)
+                      TextButton(
+                        onPressed: () => ref
+                            .read(searchExcludedSourcesProvider.notifier)
+                            .includeAll(),
+                        child: Text('searchSourcesIncludeAll'.tr()),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SolSpace.lg,
+                  0,
+                  SolSpace.lg,
+                  SolSpace.sm,
+                ),
+                child: Text(
+                  'searchSourcesHint'.tr(),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final source in sources)
+                      CheckboxListTile(
+                        value: !excluded.contains(source.id),
+                        onChanged: (included) {
+                          if (included == null) return;
+                          ref
+                              .read(searchExcludedSourcesProvider.notifier)
+                              .setExcluded(source.id, !included);
+                        },
+                        controlAffinity: ListTileControlAffinity.trailing,
+                        secondary: Icon(
+                          source.kind.mark ?? Symbols.cloud_rounded,
+                        ),
+                        title: Text(
+                          source.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          [
+                            source.kind.label,
+                            if (source.addressLabel.isNotEmpty)
+                              source.addressLabel,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: SolSpace.lg,
+                        ),
+                      ),
+                    const SizedBox(height: SolSpace.sm),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }
 
 /// What the libraries hold, as three Apple Music-style shelves: circular

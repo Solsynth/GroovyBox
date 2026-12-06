@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/dashboard_layout.dart';
@@ -178,10 +180,12 @@ class SongShelf extends StatelessWidget {
   }
 }
 
-/// Apple Music Home "Top Picks" shelf: tall portrait poster cards with
-/// full-bleed artwork, bottom gradient scrim, eyebrow label, bold title and
-/// subtitle overlaid inside the card.
+/// Apple Music Home "Top Picks" shelf: tall portrait poster cards with 1:1
+/// square artwork, blurred-artwork bottom panel, metadata and a quick play
+/// button inside the card.
 class FeaturedSongShelf extends StatelessWidget {
+  static const double height = 316;
+
   final List<LibrarySong> songs;
   final String? eyebrow;
 
@@ -190,7 +194,7 @@ class FeaturedSongShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 292,
+      height: height,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
@@ -604,7 +608,7 @@ class SmartShuffleShelf extends ConsumerWidget {
                 )
               : FeaturedSongShelf(songs: plan.queue),
           loading: () => const SizedBox(
-            height: 292,
+            height: FeaturedSongShelf.height,
             child: Center(child: CircularProgressIndicator()),
           ),
           // A retry re-reads what the mix is drawn from; the plan follows.
@@ -616,8 +620,9 @@ class SmartShuffleShelf extends ConsumerWidget {
   }
 }
 
-/// Tall Apple Music Home poster card: full-bleed artwork with bottom gradient
-/// scrim, overline eyebrow, bold title and subtitle.
+/// Tall Apple Music Home poster card: 1:1 square artwork above a
+/// blurred-artwork bottom panel with eyebrow, bold title, subtitle and a quick
+/// play button.
 class FeaturedPosterCard extends ConsumerStatefulWidget {
   final LibrarySong song;
   final List<LibrarySong>? queue;
@@ -638,6 +643,8 @@ class FeaturedPosterCard extends ConsumerStatefulWidget {
 
 class _FeaturedPosterCardState extends ConsumerState<FeaturedPosterCard> {
   bool _hovered = false;
+
+  void _play() => _playSong(ref, widget.song, widget.queue, widget.queueIndex);
 
   @override
   Widget build(BuildContext context) {
@@ -688,107 +695,163 @@ class _FeaturedPosterCardState extends ConsumerState<FeaturedPosterCard> {
                   child: Material(
                     color: theme.colorScheme.surfaceContainerHighest,
                     child: InkWell(
-                      onTap: () => _playSong(
-                        ref,
-                        song,
-                        widget.queue,
-                        widget.queueIndex,
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
+                      onTap: _play,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          LibraryArtwork(
-                            sourceId: song.sourceId,
-                            artId: song.artId,
-                            pixelSize: 640,
-                            radius: 0,
-                          ),
-                          // Bottom gradient scrim for legible Apple Music overlay.
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0.35, 0.72, 1.0],
-                                colors: [
-                                  Colors.transparent,
-                                  Colors.black.withValues(alpha: 0.56),
-                                  Colors.black.withValues(alpha: 0.88),
-                                ],
-                              ),
+                          AspectRatio(
+                            aspectRatio: 1,
+                            child: LibraryArtwork(
+                              sourceId: song.sourceId,
+                              artId: song.artId,
+                              pixelSize: 640,
+                              radius: 0,
                             ),
                           ),
-                          // Subtle hover play badge in top-right corner.
-                          Positioned(
-                            top: SolSpace.md,
-                            right: SolSpace.md,
-                            child: AnimatedOpacity(
-                              opacity: _hovered ? 1 : 0,
-                              duration: const Duration(milliseconds: 150),
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.54),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Symbols.play_arrow_rounded,
-                                  size: 20,
-                                  fill: 1,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Overlaid bottom metadata.
-                          Positioned(
-                            left: SolSpace.lg,
-                            right: SolSpace.lg,
-                            bottom: SolSpace.lg,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
+                          Expanded(
+                            child: Stack(
+                              fit: StackFit.expand,
                               children: [
-                                if (eyebrow != null && eyebrow.isNotEmpty) ...[
-                                  Text(
-                                    eyebrow,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.78,
+                                // Blurred artwork continuation for the bottom
+                                // metadata section.
+                                RepaintBoundary(
+                                  child: ClipRect(
+                                    child: ImageFiltered(
+                                      imageFilter: ImageFilter.blur(
+                                        sigmaX: 28,
+                                        sigmaY: 28,
+                                        tileMode: TileMode.mirror,
                                       ),
-                                      fontWeight: FontWeight.w600,
+                                      child: Transform.scale(
+                                        scale: 1.3,
+                                        alignment: Alignment.bottomCenter,
+                                        child: LibraryArtwork(
+                                          sourceId: song.sourceId,
+                                          artId: song.artId,
+                                          pixelSize: 128,
+                                          radius: 0,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                ],
-                                Text(
-                                  song.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.2,
                                   ),
                                 ),
-                                if (subtitle != null &&
-                                    subtitle != eyebrow) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    subtitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.82,
-                                      ),
-                                      height: 1.25,
+                                // Subtle dark gradient scrim for reliable text
+                                // and button contrast over bright covers.
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.black.withValues(alpha: 0.32),
+                                        Colors.black.withValues(alpha: 0.58),
+                                      ],
                                     ),
                                   ),
-                                ],
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: SolSpace.md,
+                                    vertical: SolSpace.sm,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (eyebrow != null &&
+                                                eyebrow.isNotEmpty) ...[
+                                              Text(
+                                                eyebrow,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: theme
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.76,
+                                                          ),
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      height: 1.2,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                            ],
+                                            Text(
+                                              song.title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.w800,
+                                                    height: 1.18,
+                                                  ),
+                                            ),
+                                            if (subtitle != null &&
+                                                subtitle != eyebrow) ...[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                subtitle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: theme.textTheme.bodySmall
+                                                    ?.copyWith(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.82,
+                                                          ),
+                                                      height: 1.2,
+                                                    ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: SolSpace.sm),
+                                      Tooltip(
+                                        message: 'playerPlayNow'.tr(),
+                                        child: Material(
+                                          color: Colors.white.withValues(
+                                            alpha: _hovered ? 0.28 : 0.18,
+                                          ),
+                                          shape: CircleBorder(
+                                            side: BorderSide(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.24,
+                                              ),
+                                              width: 0.5,
+                                            ),
+                                          ),
+                                          clipBehavior: Clip.antiAlias,
+                                          child: InkWell(
+                                            onTap: _play,
+                                            customBorder: const CircleBorder(),
+                                            child: const SizedBox.square(
+                                              dimension: 36,
+                                              child: Icon(
+                                                Symbols.play_arrow_rounded,
+                                                size: 22,
+                                                fill: 1,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ],
                             ),
                           ),

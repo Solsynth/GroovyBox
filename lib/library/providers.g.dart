@@ -1177,7 +1177,7 @@ final class CatalogSearchProvider
   }
 }
 
-String _$catalogSearchHash() => r'b020d40432e02813f6a5fcb153df4355c1c60656';
+String _$catalogSearchHash() => r'0861a7c02c95d718360ec9d47d06023e9dde836d';
 
 /// A store search, fanned out over every library that has a store.
 ///
@@ -2205,7 +2205,7 @@ final class SearchSongsProvider
   }
 }
 
-String _$searchSongsHash() => r'7367384827f962ba944f07d6b9a5329e557aaeaa';
+String _$searchSongsHash() => r'c386a7894cbadb69a616d527107ef452e3350341';
 
 /// The songs the libraries hold that match [query], emitted as each answers.
 ///
@@ -2338,7 +2338,7 @@ final class SearchGroupsProvider
   }
 }
 
-String _$searchGroupsHash() => r'53cba86a8b1a65ac95888a0b4174748237638ca5';
+String _$searchGroupsHash() => r'0caa04a37f675ddcd3b6e935c8e9a43a475f3434';
 
 /// The artists and albums the libraries hold that match [query].
 ///

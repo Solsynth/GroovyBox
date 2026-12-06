@@ -9,12 +9,13 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
-import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
@@ -51,6 +52,8 @@ class AlbumDetailScreen extends ConsumerStatefulWidget {
 
 class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   final _selection = TrackSelection();
+  final _searchController = TextEditingController();
+  String _query = '';
 
   @override
   void initState() {
@@ -60,10 +63,16 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
 
   @override
   void dispose() {
+    _searchController.dispose();
     _selection
       ..removeListener(_onSelectionChanged)
       ..dispose();
     super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() => _query = '');
   }
 
   void _onSelectionChanged() {
@@ -108,12 +117,32 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
             ),
           );
     final profile = metadata.value;
-    final list = tracks.value ?? const <LibrarySong>[];
+    final discLayout = resolveAlbumDiscs(
+      tracks.value ?? const <LibrarySong>[],
+      discOf: (song) => song.discNumber,
+      trackOf: (song) => song.track,
+    );
+    final list = discLayout.ordered;
     // The fleet's tracklist describes the record; it is not a set of files.
     // It stands in only when this device holds none of the album, because
     // mixing rows that cannot play into a playable list would make "play
     // all" silently skip half the record.
-    final fleetTracks = list.isEmpty ? profile?.tracks ?? const [] : const [];
+    final fleetDiscLayout = resolveAlbumDiscs(
+      list.isEmpty
+          ? profile?.tracks ?? const <PulsarAlbumTrack>[]
+          : const <PulsarAlbumTrack>[],
+      discOf: (track) => track.disc,
+      trackOf: (track) => track.position > 0 ? track.position : null,
+    );
+    final fleetTracks = fleetDiscLayout.entries;
+    // Kept paired with its position in the record: the search narrows the
+    // rows, but the number and the queue still name the track's place in the
+    // album rather than its place in the filtered view.
+    final filtered = [
+      for (var i = 0; i < discLayout.entries.length; i++)
+        if (matchesPlaylistQuery(discLayout.entries[i].item, _query))
+          (index: i, entry: discLayout.entries[i]),
+    ];
     final keys = [for (final song in list) DownloadsController.keyOf(song)];
     final barOffset = solFloatingBarOffset(context);
     final extraBottom = _selection.active
@@ -147,7 +176,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
               // and a page that opened on "this album is empty" over a title
               // it already knew was saying less than it could.
               SliverToBoxAdapter(
-                child: CollectionHero(
+                child: PlaylistHero(
                   sourceId: sourceId,
                   artId: firstSong?.artId ?? info?.artId,
                   // The server's own cover wins when it has one; with neither,
@@ -160,9 +189,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                       title ??
                       info?.name ??
                       'albumsDetailTitleFallback'.tr(),
-                  eyebrow: 'albumsEyebrow'.tr(),
+                  subtitle: artist ?? 'commonUnknownArtist'.tr(),
                   meta: [
-                    artist ?? 'commonUnknownArtist'.tr(),
                     // The fleet knows the release date even when the library's
                     // tags carry no year.
                     if (firstSong?.year != null)
@@ -178,27 +206,22 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         firstSong!.albumArtist != firstSong.artist)
                       firstSong.albumArtist!,
                   ].join('  ·  '),
-                  actions: [
-                    if (list.isNotEmpty) ...[
-                      FilledButton.icon(
-                        onPressed: () =>
+                  fallbackIcon: Symbols.album,
+                  onPlay: list.isEmpty
+                      ? null
+                      : () =>
                             ref.read(playbackProvider.notifier).playQueue(list),
-                        icon: const Icon(Symbols.play_arrow_rounded, size: 20),
-                        label: Text('albumsPlayAlbum'.tr()),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip: 'libraryShuffle'.tr(),
-                        onPressed: () {
+                  onShuffle: list.isEmpty
+                      ? null
+                      : () {
                           final notifier = ref.read(playbackProvider.notifier);
                           notifier.playQueue(list);
                           notifier.setShuffle(true);
                         },
-                        icon: const Icon(Symbols.shuffle_rounded),
-                      ),
-                      CollectionDownloadButton(songs: list),
-                      if (!_selection.active)
-                        SelectionToggleButton(selection: _selection),
-                    ],
+                  secondaryActions: [
+                    CollectionDownloadButton(songs: list),
+                    if (list.isNotEmpty && !_selection.active)
+                      SelectionToggleButton(selection: _selection),
                     // The heart is outside the playable guard: a record the
                     // device cannot stream is still one the user may like, and
                     // the account is where that opinion lives.
@@ -260,84 +283,134 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 // Nothing to list and nothing to describe it: the record really
                 // is unavailable. When the fleet has the tracklist, that block
                 // below says so instead of two contradicting messages.
-                data: (_) =>
-                    list.isEmpty && fleetTracks.isEmpty && profile == null
-                    ? [
-                        SliverToBoxAdapter(
-                          child: EmptyState(
-                            compact: true,
-                            icon: Symbols.album,
-                            title: 'albumsDetailEmptyTitle'.tr(),
-                            message: 'albumsDetailEmptyMessage'.tr(),
+                data: (_) {
+                  if (list.isEmpty && fleetTracks.isEmpty && profile == null) {
+                    return [
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          compact: true,
+                          icon: Symbols.album,
+                          title: 'albumsDetailEmptyTitle'.tr(),
+                          message: 'albumsDetailEmptyMessage'.tr(),
+                        ),
+                      ),
+                    ];
+                  }
+                  // A record the device cannot play has no tracklist to
+                  // search; the fleet's description stands in below instead.
+                  if (list.isEmpty) return const [];
+                  return [
+                    SliverToBoxAdapter(
+                      child: PlaylistSearchBar(
+                        controller: _searchController,
+                        query: _query,
+                        onChanged: (value) => setState(() => _query = value),
+                        totalCount: list.length,
+                        matchedCount: filtered.length,
+                        hintText: 'albumsSearchHint'.tr(),
+                      ),
+                    ),
+                    if (filtered.isEmpty)
+                      SliverToBoxAdapter(
+                        child: EmptyState(
+                          compact: true,
+                          icon: Symbols.search_off_rounded,
+                          title: 'playlistSearchNoMatchesTitle'.tr(),
+                          message: 'playlistSearchNoMatchesMessage'.tr(),
+                          action: TextButton(
+                            onPressed: _clearSearch,
+                            child: Text('commonClear'.tr()),
                           ),
                         ),
-                      ]
-                    : [
-                        SliverList.builder(
-                          itemCount: list.length,
-                          itemBuilder: (context, index) {
-                            final song = list[index];
-                            final key = DownloadsController.keyOf(song);
-                            final ticked = _selection.contains(key);
-                            return SongTrackRow(
-                              song: song,
-                              // An album is a sequence: the number is the
-                              // position in the record, which the title does
-                              // not carry. The cover would be the same square
-                              // twelve times, so the number takes its place.
-                              // In selection mode the same slot becomes the
-                              // tick, so the row does not move.
-                              leading: _selection.active
-                                  ? Semantics(
-                                      button: true,
-                                      selected: ticked,
-                                      child: Icon(
-                                        ticked
-                                            ? Symbols.check_circle_rounded
-                                            : Symbols.radio_button_unchecked,
-                                        size: 20,
-                                        color: ticked
-                                            ? Theme.of(context)
-                                                  .colorScheme
-                                                  .primary
-                                            : Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                      ),
-                                    )
-                                  : Text(
-                                      '${song.track ?? index + 1}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelMedium
-                                          ?.copyWith(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
+                      )
+                    else ...[
+                      const SliverToBoxAdapter(
+                        child: PlaylistTrackTableHeader(),
+                      ),
+                      SliverList.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (context, position) {
+                          final row = filtered[position];
+                          final index = row.index;
+                          final entry = row.entry;
+                          final song = entry.item;
+                          final key = DownloadsController.keyOf(song);
+                          final showDiscHeader =
+                              discLayout.isMultiDisc &&
+                              (position == 0 ||
+                                  filtered[position - 1].entry.disc !=
+                                      entry.disc);
+                          final nextIsSameDisc =
+                              position < filtered.length - 1 &&
+                              (!discLayout.isMultiDisc ||
+                                  filtered[position + 1].entry.disc ==
+                                      entry.disc);
+                          return PlaylistAnimatedRow(
+                            index: position,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (showDiscHeader)
+                                  AlbumDiscHeader(
+                                    disc: entry.disc,
+                                    isFirst: position == 0,
+                                  ),
+                                SongTrackRow(
+                                  song: song,
+                                  // An album is a sequence: the number is the
+                                  // position in the record, which the title
+                                  // does not carry.
+                                  leading: Text(
+                                    '${song.track ?? entry.indexInDisc + 1}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                  ),
+                                  artwork: SelectionCover(
+                                    selection: _selection,
+                                    rowKey: key,
+                                    child: LibraryArtwork(
+                                      sourceId: song.sourceId,
+                                      artId: song.artId,
+                                      size: 46,
+                                      radius: SolRadius.xs,
+                                      fallbackIcon: Symbols.album,
                                     ),
-                              subtitle:
-                                  song.artist ?? 'commonUnknownArtist'.tr(),
-                              trailing: formatDuration(song.duration),
-                              queue: list,
-                              queueIndex: index,
-                              showMenu: !_selection.active,
-                              onTap: () {
-                                if (_selection.active) {
-                                  _selection.toggle(key);
-                                  return;
-                                }
-                                ref
-                                    .read(playbackProvider.notifier)
-                                    .playQueue(list, startIndex: index);
-                              },
-                            );
-                          },
-                        ),
-                      ],
+                                  ),
+                                  subtitle:
+                                      song.artist ?? 'commonUnknownArtist'.tr(),
+                                  trailing: formatDuration(song.duration),
+                                  queue: list,
+                                  queueIndex: index,
+                                  showMenu: !_selection.active,
+                                  onTap: () {
+                                    if (_selection.active) {
+                                      _selection.toggle(key);
+                                      return;
+                                    }
+                                    ref
+                                        .read(playbackProvider.notifier)
+                                        .playQueue(list, startIndex: index);
+                                  },
+                                ),
+                                if (nextIsSameDisc)
+                                  const PlaylistTrackDivider(indent: 112),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ];
+                },
                 loading: () => const [
                   SliverToBoxAdapter(
                     child: Padding(
@@ -380,43 +453,58 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 SliverList.builder(
                   itemCount: fleetTracks.length,
                   itemBuilder: (context, index) {
-                    final track = fleetTracks[index];
-                    return ListTile(
-                      leading: Text(
-                        '${track.position == 0 ? index + 1 : track.position}',
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                      ),
-                      title: Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: track.artist == null
-                          ? null
-                          : Text(
-                              track.artist!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                      trailing: track.length > Duration.zero
-                          ? Text(
-                              formatDuration(track.length),
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                            )
-                          : null,
+                    final entry = fleetTracks[index];
+                    final track = entry.item;
+                    final showDiscHeader =
+                        fleetDiscLayout.isMultiDisc &&
+                        (index == 0 ||
+                            fleetTracks[index - 1].disc != entry.disc);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showDiscHeader)
+                          AlbumDiscHeader(
+                            disc: entry.disc,
+                            isFirst: index == 0,
+                          ),
+                        ListTile(
+                          leading: Text(
+                            '${track.position == 0 ? entry.indexInDisc + 1 : track.position}',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                          title: Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: track.artist == null
+                              ? null
+                              : Text(
+                                  track.artist!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                          trailing: track.length > Duration.zero
+                              ? Text(
+                                  formatDuration(track.length),
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                )
+                              : null,
+                        ),
+                      ],
                     );
                   },
                 ),

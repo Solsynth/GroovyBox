@@ -352,16 +352,18 @@ Future<void> _applySettings(Ref ref, Map<String, dynamic> values) async {
   }
 }
 
-/// Invalidates the same providers a restored backup does, so a pull shows up.
+/// Invalidates the local-database providers a pull may have changed.
+///
+/// Remote-source providers (`librarySourcesProvider`, `librarySourceByIdProvider`,
+/// `recentAlbumsProvider`, `randomSongsProvider`, `playlistsProvider`) are left
+/// untouched: Library Sync only writes to local database tables and never alters
+/// connected sources or remote server catalogues, so invalidating them would
+/// tear down adapters and reload the dashboard on every background sync.
 void _invalidateLibraries(Ref ref) {
-  ref.invalidate(librarySourcesProvider);
-  ref.invalidate(librarySourceByIdProvider);
   ref.invalidate(libraryStatsProvider);
   ref.invalidate(storedLyricsProvider);
   ref.invalidate(listeningStatsProvider);
-  ref.invalidate(recentAlbumsProvider);
-  ref.invalidate(randomSongsProvider);
-  ref.invalidate(playlistsProvider);
+  ref.invalidate(librarySongsProvider);
 }
 
 Map<String, dynamic> _decode(String raw) {

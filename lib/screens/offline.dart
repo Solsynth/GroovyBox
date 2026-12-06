@@ -9,6 +9,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -293,7 +294,13 @@ class _OfflineAlbumSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final songs = [for (final track in album.tracks) track.song];
+    final discLayout = resolveAlbumDiscs(
+      album.tracks,
+      discOf: (track) => track.song.discNumber,
+      trackOf: (track) => track.song.track,
+    );
+    final orderedTracks = discLayout.entries;
+    final songs = [for (final entry in orderedTracks) entry.item.song];
     final height = MediaQuery.sizeOf(context).height * 0.72;
 
     return SafeArea(
@@ -362,28 +369,49 @@ class _OfflineAlbumSheet extends ConsumerWidget {
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.only(bottom: SolSpace.md),
-                itemCount: album.tracks.length,
+                itemCount: orderedTracks.length,
                 itemBuilder: (context, index) {
-                  final track = album.tracks[index];
-                  return SongTrackRow(
-                    song: track.song,
-                    subtitle: [
-                      track.song.artist ?? 'commonUnknownArtist'.tr(),
-                      downloadSizeLine(track),
-                    ].join('  ·  '),
-                    artwork: DownloadedArtwork(
-                      artPath: track.artPath,
-                      size: 40,
-                    ),
-                    trailing: formatDuration(track.song.duration),
-                    queue: songs,
-                    queueIndex: index,
-                    onTap: () {
-                      ref
-                          .read(playbackProvider.notifier)
-                          .playQueue(songs, startIndex: index);
-                      Navigator.of(context).maybePop();
-                    },
+                  final entry = orderedTracks[index];
+                  final track = entry.item;
+                  final showDiscHeader =
+                      discLayout.isMultiDisc &&
+                      (index == 0 ||
+                          orderedTracks[index - 1].disc != entry.disc);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showDiscHeader)
+                        AlbumDiscHeader(
+                          disc: entry.disc,
+                          isFirst: index == 0,
+                          padding: EdgeInsets.fromLTRB(
+                            SolSpace.lg,
+                            index == 0 ? SolSpace.xs : SolSpace.md,
+                            SolSpace.lg,
+                            SolSpace.xs,
+                          ),
+                        ),
+                      SongTrackRow(
+                        song: track.song,
+                        subtitle: [
+                          track.song.artist ?? 'commonUnknownArtist'.tr(),
+                          downloadSizeLine(track),
+                        ].join('  ·  '),
+                        artwork: DownloadedArtwork(
+                          artPath: track.artPath,
+                          size: 40,
+                        ),
+                        trailing: formatDuration(track.song.duration),
+                        queue: songs,
+                        queueIndex: index,
+                        onTap: () {
+                          ref
+                              .read(playbackProvider.notifier)
+                              .playQueue(songs, startIndex: index);
+                          Navigator.of(context).maybePop();
+                        },
+                      ),
+                    ],
                   );
                 },
               ),

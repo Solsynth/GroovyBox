@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/player/sleep_timer.dart';
+import 'package:groovy_box/screens/player_screen.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -227,6 +230,110 @@ void main() {
         expect(active.volume, 100);
         expect(container.read(playbackProvider).playing, isTrue);
       });
+    },
+    timeout: timeout,
+  );
+
+  Future<ProviderContainer> pumpPlayer(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final active = _FakePlayer();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        libraryDatabaseProvider.overrideWithValue(null),
+        librarySourcesProvider.overrideWithValue([_Source()]),
+        playbackProvider.overrideWith(() => Playback(active)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(playbackProvider.notifier).playQueue([_song]);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const PlayerScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  testWidgets(
+    'active sleep timer shows a bottom-edge floating dock; tap twice cancels',
+    (tester) async {
+      final container = await pumpPlayer(tester);
+
+      expect(find.byKey(const ValueKey('sleep-timer-dock')), findsNothing);
+
+      await container.read(sleepTimerProvider.notifier).start(15);
+      await tester.pumpAndSettle();
+
+      final dockFinder = find.byKey(const ValueKey('sleep-timer-dock'));
+      expect(dockFinder, findsOneWidget);
+      expect(find.text('15:00'), findsOneWidget);
+
+      // Seated near the bottom screen edge (well below the volume HUD at 144).
+      final dockRect = tester.getRect(dockFinder);
+      expect(932 - dockRect.bottom, lessThan(40));
+
+      // First tap arms cancellation without cancelling.
+      await tester.tap(find.text('15:00'));
+      await tester.pump();
+      expect(container.read(sleepTimerProvider), isNotNull);
+      expect(find.text('Tap again to cancel'), findsOneWidget);
+
+      // Letting the confirmation window expire returns to the countdown.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(container.read(sleepTimerProvider), isNotNull);
+      expect(find.text('Tap again to cancel'), findsNothing);
+
+      // Tapping twice cancels the sleep timer and hides the dock.
+      await tester.tap(dockFinder);
+      await tester.pump();
+      expect(find.text('Tap again to cancel'), findsOneWidget);
+      await tester.tap(find.text('Tap again to cancel'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(sleepTimerProvider), isNull);
+      expect(dockFinder, findsNothing);
+    },
+    timeout: timeout,
+  );
+
+  testWidgets(
+    'sleep timer sheet allows setting a custom duration',
+    (tester) async {
+      final container = await pumpPlayer(tester);
+
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sleep timer'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField), '25');
+      await tester.pump();
+      await tester.tap(find.text('Set'));
+      await tester.pumpAndSettle();
+
+      final timer = container.read(sleepTimerProvider);
+      expect(timer, isNotNull);
+      expect(timer!.minutes, 25);
+      expect(find.byKey(const ValueKey('sleep-timer-dock')), findsOneWidget);
+
+      // Clean up the periodic ticker before exiting the test.
+      await container.read(sleepTimerProvider.notifier).cancel();
+      await tester.pumpAndSettle();
     },
     timeout: timeout,
   );

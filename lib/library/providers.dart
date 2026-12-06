@@ -498,6 +498,51 @@ List<ExtendableSource> extendableSources(Ref ref) => [
     if (source is ExtendableSource) source,
 ];
 
+/// The connected sources the user has left out of search.
+///
+/// Search is the one page that fans out over every library at once, so it is
+/// also the one place where a noisy or slow library can be silenced without
+/// disconnecting it. The ids are kept in prefs, not in a page's state: leaving
+/// a source out is a choice about the account, not about one visit to the
+/// search page.
+final searchExcludedSourcesProvider =
+    NotifierProvider<SearchExcludedSources, Set<String>>(
+      SearchExcludedSources.new,
+    );
+
+class SearchExcludedSources extends Notifier<Set<String>> {
+  static const _key = 'app_search_excluded_sources';
+
+  @override
+  Set<String> build() {
+    final saved = ref.watch(sharedPreferencesProvider).getStringList(_key);
+    return saved?.toSet() ?? const {};
+  }
+
+  /// Includes or leaves out one source.
+  Future<void> setExcluded(String sourceId, bool excluded) async {
+    final next = {...state};
+    if (excluded) {
+      next.add(sourceId);
+    } else {
+      next.remove(sourceId);
+    }
+    if (next.length == state.length && next.containsAll(state)) return;
+    state = next;
+    await _save(next);
+  }
+
+  Future<void> includeAll() async {
+    if (state.isEmpty) return;
+    state = const {};
+    await ref.read(sharedPreferencesProvider).remove(_key);
+  }
+
+  Future<void> _save(Set<String> next) => ref
+      .read(sharedPreferencesProvider)
+      .setStringList(_key, next.toList()..sort());
+}
+
 /// A store search, fanned out over every library that has a store.
 ///
 /// Empty query = no request: the field is the whole flow, so typing is what
@@ -511,7 +556,11 @@ Stream<CatalogSearch> catalogSearch(Ref ref, String query) async* {
     yield const CatalogSearch();
     return;
   }
-  final sources = ref.watch(extendableSourcesProvider);
+  final excluded = ref.watch(searchExcludedSourcesProvider);
+  final sources = [
+    for (final source in ref.watch(extendableSourcesProvider))
+      if (!excluded.contains(source.id)) source,
+  ];
   if (sources.isEmpty) {
     yield const CatalogSearch();
     return;
@@ -885,10 +934,15 @@ Future<LibraryAlbum?> discoveredAlbum(
 Stream<List<LibrarySong>> searchSongs(Ref ref, String query) {
   final trimmed = query.trim();
   if (trimmed.isEmpty) return Stream.value(const []);
-  if (ref.watch(librarySourcesWithLocalProvider).isEmpty) {
-    return Stream.value(const []);
-  }
-  return ref.watch(libraryAggregatorProvider).searchProgressively(trimmed);
+  final excluded = ref.watch(searchExcludedSourcesProvider);
+  final sources = [
+    for (final source in ref.watch(librarySourcesWithLocalProvider))
+      if (!excluded.contains(source.id)) source,
+  ];
+  if (sources.isEmpty) return Stream.value(const []);
+  return ref
+      .watch(libraryAggregatorProvider)
+      .searchProgressively(trimmed, overrides: sources);
 }
 
 /// The artists and albums the libraries hold that match [query].
@@ -909,12 +963,15 @@ Stream<List<LibrarySong>> searchSongs(Ref ref, String query) {
 Stream<LibraryGroups> searchGroups(Ref ref, String query) {
   final trimmed = query.trim();
   if (trimmed.isEmpty) return Stream.value(const LibraryGroups());
-  if (ref.watch(librarySourcesWithLocalProvider).isEmpty) {
-    return Stream.value(const LibraryGroups());
-  }
+  final excluded = ref.watch(searchExcludedSourcesProvider);
+  final sources = [
+    for (final source in ref.watch(librarySourcesWithLocalProvider))
+      if (!excluded.contains(source.id)) source,
+  ];
+  if (sources.isEmpty) return Stream.value(const LibraryGroups());
   return ref
       .watch(libraryAggregatorProvider)
-      .searchGroupsProgressively(trimmed);
+      .searchGroupsProgressively(trimmed, overrides: sources);
 }
 
 /// The local library, opened in `main` and injected into the container.

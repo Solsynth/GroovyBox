@@ -13,9 +13,9 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
-import 'package:groovy_box/widgets/collection_hero.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
@@ -47,6 +47,8 @@ class SolinkFavouritesScreen extends ConsumerStatefulWidget {
 class _SolinkFavouritesScreenState
     extends ConsumerState<SolinkFavouritesScreen> {
   final _selection = TrackSelection();
+  final _searchController = TextEditingController();
+  String _query = '';
 
   @override
   void initState() {
@@ -56,14 +58,34 @@ class _SolinkFavouritesScreenState
 
   @override
   void dispose() {
+    _searchController.dispose();
     _selection
       ..removeListener(_onSelectionChanged)
       ..dispose();
     super.dispose();
   }
 
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() => _query = '');
+  }
+
   void _onSelectionChanged() {
     if (mounted) setState(() {});
+  }
+
+  /// Matches a favourite against the in-page search, using the device's own
+  /// copy when it has one and the account's description when it does not: a
+  /// recording no library holds still has a title and an artist to find.
+  bool _matchesRow(PlaylistItem item, LibrarySong? song, String rawQuery) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (song != null && matchesPlaylistQuery(song, q)) return true;
+    final track = item.catalogItem;
+    if (track == null) return false;
+    if (track.title.toLowerCase().contains(q)) return true;
+    final subtitle = track.subtitle?.toLowerCase();
+    return subtitle != null && subtitle.contains(q);
   }
 
   /// The ticked rows' playable copies, in the account's order.
@@ -194,6 +216,19 @@ class _SolinkFavouritesScreenState
                     for (final (index, _) in tracks)
                       if (index < resolved.length) ?resolved[index],
                   ];
+                  // Kept paired with its index in [resolved]: the search
+                  // narrows the rows, but a row still reads the copy aligned
+                  // with its place in the account's list.
+                  final filteredTracks = [
+                    for (final (index, item) in tracks)
+                      if (_matchesRow(
+                        item,
+                        index < resolved.length ? resolved[index] : null,
+                        _query,
+                      ))
+                        (index, item),
+                  ];
+                  final totalDuration = totalPlaylistDuration(playable);
                   final collectionsList =
                       collections.value ?? const <CollectionFavourite>[];
                   if (rows.isEmpty && collectionsList.isEmpty) {
@@ -215,92 +250,124 @@ class _SolinkFavouritesScreenState
                   return [
                     if (rows.isNotEmpty)
                       SliverToBoxAdapter(
-                        child: CollectionHero(
+                        child: PlaylistHero(
                           artworkUrl: cover,
-                          source: 'settingsSectionSolarNetwork'.tr(),
                           title: 'libraryCloudFavourites'.tr(),
-                          eyebrow: 'settingsSectionSolarNetwork'.tr(),
+                          subtitle: creator,
                           meta: [
-                            if (creator != null && creator.isNotEmpty) creator,
+                            'settingsSectionSolarNetwork'.tr(),
                             'playlistsTrackCount'.plural(rows.length),
+                            if (totalDuration > Duration.zero)
+                              formatListeningTime(totalDuration),
                           ].join('  ·  '),
                           fallbackIcon: Symbols.favorite_rounded,
-                          actions: [
-                            FilledButton.icon(
-                              onPressed: playable.isEmpty
-                                  ? null
-                                  : () => ref
-                                        .read(playbackProvider.notifier)
-                                        .playQueue(playable),
-                              icon: const Icon(
-                                Symbols.play_arrow_rounded,
-                                size: 20,
-                              ),
-                              label: Text('commonPlay'.tr()),
-                            ),
-                            IconButton.filledTonal(
-                              tooltip: 'libraryShuffle'.tr(),
-                              onPressed: playable.isEmpty
-                                  ? null
-                                  : () {
-                                      final notifier = ref.read(
-                                        playbackProvider.notifier,
-                                      );
-                                      notifier.playQueue(playable);
-                                      notifier.setShuffle(true);
-                                    },
-                              icon: const Icon(Symbols.shuffle_rounded),
-                            ),
+                          onPlay: playable.isEmpty
+                              ? null
+                              : () => ref
+                                    .read(playbackProvider.notifier)
+                                    .playQueue(playable),
+                          onShuffle: playable.isEmpty
+                              ? null
+                              : () {
+                                  final notifier = ref.read(
+                                    playbackProvider.notifier,
+                                  );
+                                  notifier.playQueue(playable);
+                                  notifier.setShuffle(true);
+                                },
+                          secondaryActions: [
                             SelectionToggleButton(selection: _selection),
                           ],
                         ),
                       ),
-                    if (tracks.isNotEmpty)
-                      SliverList.builder(
-                        itemCount: tracks.length,
-                        itemBuilder: (context, position) {
-                          final (index, item) = tracks[position];
-                          final track = item.catalogItem;
-                          final catalogId = item.catalogId;
-                          if (track == null || catalogId == null) {
-                            return const SizedBox.shrink();
-                          }
-                          final song = index < resolved.length
-                              ? resolved[index]
-                              : null;
-                          void onTap() {
-                            if (_selection.active) {
-                              _selection.toggle(catalogId);
-                              return;
-                            }
-                            if (song == null || playable.isEmpty) return;
-                            ref
-                                .read(playbackProvider.notifier)
-                                .playQueue(
-                                  playable,
-                                  startIndex: playable.indexOf(song),
-                                );
-                          }
-
-                          return _CloudFavouriteRow(
-                            track: track,
-                            song: song,
-                            onPlay: onTap,
-                            artwork: SelectionCover(
-                              selection: _selection,
-                              rowKey: catalogId,
-                              child: _CloudFavouriteCover(
-                                track: track,
-                                song: song,
-                              ),
-                            ),
-                            onLongPress: _selection.active
-                                ? null
-                                : () => _remove(catalogId, track, song),
-                          );
-                        },
+                    if (tracks.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: PlaylistSearchBar(
+                          controller: _searchController,
+                          query: _query,
+                          onChanged: (value) => setState(() => _query = value),
+                          totalCount: tracks.length,
+                          matchedCount: filteredTracks.length,
+                        ),
                       ),
-                    if (collectionsList.isNotEmpty) ...[
+                      if (filteredTracks.isEmpty)
+                        SliverToBoxAdapter(
+                          child: EmptyState(
+                            compact: true,
+                            icon: Symbols.search_off_rounded,
+                            title: 'playlistSearchNoMatchesTitle'.tr(),
+                            message: 'playlistSearchNoMatchesMessage'.tr(),
+                            action: TextButton(
+                              onPressed: _clearSearch,
+                              child: Text('commonClear'.tr()),
+                            ),
+                          ),
+                        )
+                      else ...[
+                        const SliverToBoxAdapter(
+                          child: PlaylistTrackTableHeader(),
+                        ),
+                        SliverList.builder(
+                          itemCount: filteredTracks.length,
+                          itemBuilder: (context, position) {
+                            final (index, item) = filteredTracks[position];
+                            final track = item.catalogItem;
+                            final catalogId = item.catalogId;
+                            if (track == null || catalogId == null) {
+                              return const SizedBox.shrink();
+                            }
+                            final song = index < resolved.length
+                                ? resolved[index]
+                                : null;
+                            void onTap() {
+                              if (_selection.active) {
+                                _selection.toggle(catalogId);
+                                return;
+                              }
+                              if (song == null || playable.isEmpty) return;
+                              ref
+                                  .read(playbackProvider.notifier)
+                                  .playQueue(
+                                    playable,
+                                    startIndex: playable.indexOf(song),
+                                  );
+                            }
+
+                            return PlaylistAnimatedRow(
+                              index: position,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _CloudFavouriteRow(
+                                    track: track,
+                                    song: song,
+                                    onPlay: onTap,
+                                    artwork: SelectionCover(
+                                      selection: _selection,
+                                      rowKey: catalogId,
+                                      child: _CloudFavouriteCover(
+                                        track: track,
+                                        song: song,
+                                      ),
+                                    ),
+                                    onLongPress: _selection.active
+                                        ? null
+                                        : () => _remove(catalogId, track, song),
+                                  ),
+                                  if (position < filteredTracks.length - 1)
+                                    const PlaylistTrackDivider(),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                    // Collections are not tracks: a search is about finding a
+                    // recording, so the section steps aside while one is open
+                    // rather than sitting there unfiltered.
+                    if (_query.trim().isEmpty &&
+                        collectionsList.isNotEmpty) ...[
                       SliverToBoxAdapter(
                         child: SectionHeader(
                           title: 'libraryCloudFavouriteCollections'.tr(),

@@ -56,7 +56,7 @@ final class SleepTimerProvider
   }
 }
 
-String _$sleepTimerHash() => r'58a9e269d30146fe042cbc3d11289c2cc85eab41';
+String _$sleepTimerHash() => r'068c21d5adf29f9629f88edafaa20f5fd19b27f7';
 
 /// Arms, retires and counts down the sleep timer.
 ///

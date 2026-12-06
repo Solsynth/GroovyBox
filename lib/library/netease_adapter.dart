@@ -1379,7 +1379,7 @@ class NeteaseSource extends LibrarySource
         milliseconds: (json['dt'] ?? json['duration'] as num?)?.toInt() ?? 0,
       ),
       track: (json['no'] as num?)?.toInt(),
-      discNumber: (json['cd'] is num) ? (json['cd'] as num).toInt() : null,
+      discNumber: _discNumber(json['cd']),
       year: _year(json),
       // Fee 1 is VIP-only, 4 is a paid album, 8 is a low-quality free trial;
       // none of these change what the row shows, so they are not kept.
@@ -1476,6 +1476,21 @@ class NeteaseSource extends LibrarySource
     if (url.startsWith('//')) return 'https:$url';
     if (url.startsWith('http://')) return 'https://${url.substring(7)}';
     return url;
+  }
+
+  /// NetEase encodes disc numbers in `cd` as zero-padded strings (`"01"`,
+  /// `"02"`), plain integers, or occasionally `"1/2"`.
+  static int? _discNumber(Object? raw) {
+    if (raw is num) {
+      final value = raw.toInt();
+      return value > 0 ? value : null;
+    }
+    if (raw is String) {
+      final head = raw.trim().split('/').first.trim();
+      final value = int.tryParse(head);
+      return value != null && value > 0 ? value : null;
+    }
+    return null;
   }
 
   static int? _year(Map<String, dynamic> json) {

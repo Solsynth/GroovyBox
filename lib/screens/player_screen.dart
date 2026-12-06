@@ -835,6 +835,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             ],
                           ),
                         ),
+                      // Floating sleep-timer pill near the bottom screen edge,
+                      // styled like the volume HUD but seated below it.
+                      const Positioned(
+                        bottom: SolSpace.sm,
+                        left: SolSpace.xl,
+                        right: SolSpace.xl,
+                        child: _SleepTimerDock(),
+                      ),
                     ],
                   ),
                 ),
@@ -2103,9 +2111,231 @@ class _SleepTimerMenuItem extends ConsumerWidget {
   }
 }
 
-/// The durations the sleep timer offers, in minutes. A sleep timer is set and
-/// forgotten; a picker that asks for a custom number is a form, not a switch.
+/// The preset durations the sleep timer offers, in minutes.
 const _kSleepTimerChoices = [15, 30, 45, 60, 90];
+
+/// Upper bound for a custom sleep timer duration, in minutes (10 hours).
+const int _kSleepTimerMaxMinutes = 600;
+
+/// Window after the first tap on the sleep-timer dock during which a second
+/// tap cancels the timer.
+const _kSleepCancelConfirmWindow = Duration(seconds: 3);
+
+/// Formats the sleep timer's remaining countdown as `MM:SS` (or `H:MM:SS` once
+/// an hour or more remains).
+String _formatSleepRemaining(Duration remaining) {
+  final totalSeconds = remaining.inSeconds.clamp(0, 86400);
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final mm = minutes.toString().padLeft(2, '0');
+  final ss = seconds.toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
+}
+
+/// Floating bottom-edge pill shown on the player while a sleep timer is armed.
+///
+/// Mirrors the volume HUD's inverted pill, seated closer to the bottom edge so
+/// it stays clear of the transport and the volume overlay. Tap once to arm
+/// cancellation, and tap again within [_kSleepCancelConfirmWindow] to cancel.
+class _SleepTimerDock extends ConsumerStatefulWidget {
+  const _SleepTimerDock();
+
+  @override
+  ConsumerState<_SleepTimerDock> createState() => _SleepTimerDockState();
+}
+
+class _SleepTimerDockState extends ConsumerState<_SleepTimerDock> {
+  bool _confirmCancel = false;
+  Timer? _confirmTimer;
+
+  @override
+  void dispose() {
+    _confirmTimer?.cancel();
+    super.dispose();
+  }
+
+  void _resetConfirm() {
+    _confirmTimer?.cancel();
+    _confirmTimer = null;
+    if (_confirmCancel && mounted) {
+      setState(() => _confirmCancel = false);
+    } else {
+      _confirmCancel = false;
+    }
+  }
+
+  void _onTap() {
+    if (_confirmCancel) {
+      _resetConfirm();
+      unawaited(ref.read(sleepTimerProvider.notifier).cancel());
+      return;
+    }
+    _confirmTimer?.cancel();
+    setState(() => _confirmCancel = true);
+    _confirmTimer = Timer(_kSleepCancelConfirmWindow, () {
+      if (!mounted) return;
+      setState(() => _confirmCancel = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<SleepTimerState?>(sleepTimerProvider, (_, next) {
+      if (next == null) _resetConfirm();
+    });
+
+    final timer = ref.watch(sleepTimerProvider);
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
+    return AnimatedSwitcher(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.35),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        ),
+      ),
+      child: timer == null
+          ? const SizedBox.shrink()
+          : Center(
+              key: const ValueKey('sleep-timer-dock'),
+              child: _buildPill(context, timer, reduceMotion),
+            ),
+    );
+  }
+
+  Widget _buildPill(
+    BuildContext context,
+    SleepTimerState timer,
+    bool reduceMotion,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final foreground = scheme.onInverseSurface;
+    final countdown = _formatSleepRemaining(timer.remaining);
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: _confirmCancel
+          ? 'playerSleepTimerTapAgain'.tr()
+          : 'playerSleepTimerDockLabel'.tr(args: [countdown]),
+      child: Material(
+        color: scheme.inverseSurface,
+        elevation: 3,
+        shadowColor: scheme.shadow.withValues(alpha: 0.24),
+        borderRadius: SolRadius.pillRadius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _onTap,
+          borderRadius: SolRadius.pillRadius,
+          splashColor: foreground.withValues(alpha: 0.12),
+          highlightColor: foreground.withValues(alpha: 0.08),
+          child: AnimatedSize(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SolSpace.lg,
+                vertical: SolSpace.sm,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _confirmCancel
+                        ? Symbols.close_rounded
+                        : Symbols.bedtime_rounded,
+                    size: 18,
+                    color: foreground,
+                  ),
+                  const SizedBox(width: SolSpace.sm),
+                  Text(
+                    _confirmCancel
+                        ? 'playerSleepTimerTapAgain'.tr()
+                        : countdown,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: _confirmCancel
+                          ? null
+                          : const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<int?> _askCustomSleepMinutes(
+  BuildContext context, {
+  int? initialMinutes,
+}) async {
+  var typed = initialMinutes?.toString() ?? '';
+  int? parse(String raw) {
+    final value = int.tryParse(raw.trim());
+    if (value == null || value < 1 || value > _kSleepTimerMaxMinutes) {
+      return null;
+    }
+    return value;
+  }
+
+  return showDialog<int>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        final parsed = parse(typed);
+        return AlertDialog(
+          title: Text('playerSleepTimerCustom'.tr()),
+          content: TextFormField(
+            initialValue: typed,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText: 'playerSleepTimerCustomHint'.tr(),
+            ),
+            onChanged: (value) => setDialogState(() => typed = value),
+            onFieldSubmitted: (value) {
+              final result = parse(value);
+              if (result != null) Navigator.of(dialogContext).pop(result);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text('commonCancel'.tr()),
+            ),
+            FilledButton(
+              onPressed: parsed == null
+                  ? null
+                  : () => Navigator.of(dialogContext).pop(parsed),
+              child: Text('playerSleepTimerConfirm'.tr()),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 class _SleepTimerSheet extends ConsumerWidget {
   const _SleepTimerSheet();
@@ -2122,6 +2352,8 @@ class _SleepTimerSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final timer = ref.watch(sleepTimerProvider);
     final notifier = ref.read(sleepTimerProvider.notifier);
+    final isCustomActive =
+        timer != null && !_kSleepTimerChoices.contains(timer.minutes);
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -2148,6 +2380,25 @@ class _SleepTimerSheet extends ConsumerWidget {
                 notifier.start(minutes);
               },
             ),
+          ListTile(
+            leading: const Icon(Symbols.schedule_rounded),
+            title: Text('playerSleepTimerCustom'.tr()),
+            subtitle: isCustomActive
+                ? Text('playerSleepTimerMinutes'.plural(timer.minutes))
+                : null,
+            trailing: isCustomActive
+                ? const Icon(Symbols.check_rounded)
+                : null,
+            onTap: () async {
+              final minutes = await _askCustomSleepMinutes(
+                context,
+                initialMinutes: isCustomActive ? timer.minutes : null,
+              );
+              if (minutes == null) return;
+              if (context.mounted) Navigator.of(context).pop();
+              await notifier.start(minutes);
+            },
+          ),
           if (timer != null)
             ListTile(
               leading: const Icon(Symbols.close_rounded),
