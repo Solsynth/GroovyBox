@@ -3,8 +3,6 @@ import 'dart:convert';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -400,7 +398,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         : 'setupConnect'.tr(),
                   ),
           ),
-        if (adapter is AppleMusicAdapter && !_isAndroidNative) ...[
+        if (adapter is AppleMusicAdapter) ...[
           const SizedBox(height: SolSpace.sm),
           OutlinedButton(
             onPressed: _busy ? null : _connectAppleViaWeb,
@@ -600,13 +598,6 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       SnackBar(content: Text('setupConnected'.tr(args: [config.displayName]))),
     );
   }
-
-  /// Android has no MusicKit JS bridge: the plugin does not implement
-  /// `authorizeViaWeb`, and the platform silently falls back to the native
-  /// SDK. Offering a second "Web (MusicKit JS)" button there only re-runs the
-  /// same sign-in under a misleading label.
-  bool get _isAndroidNative =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   /// Non-Apple platforms have no system MusicKit token: Pulsar mints one for a
   /// signed-in Solar Network account, unless a build baked one in.
