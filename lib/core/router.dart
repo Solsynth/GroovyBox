@@ -15,10 +15,7 @@ List<AutoRoute> _tabChildren(AutoRoute root) => [
     page: PlaylistDetailRoute.page,
     path: 'playlists/:sourceId/:playlistId',
   ),
-  AutoRoute(
-    page: ArtistDetailRoute.page,
-    path: 'artists/:sourceId/:artistId',
-  ),
+  AutoRoute(page: ArtistDetailRoute.page, path: 'artists/:sourceId/:artistId'),
   AutoRoute(
     page: PulsarPlaylistDetailRoute.page,
     path: 'cloud-playlists/:playlistId',
@@ -27,15 +24,10 @@ List<AutoRoute> _tabChildren(AutoRoute root) => [
     page: OwnedPlaylistDetailRoute.page,
     path: 'owned-playlists/:playlistId',
   ),
-  AutoRoute(
-    page: SolinkFavouritesRoute.page,
-    path: 'solink-favourites',
-  ),
-  AutoRoute(
-    page: FriendProfileRoute.page,
-    path: 'friends/:accountId',
-  ),
+  AutoRoute(page: SolinkFavouritesRoute.page, path: 'solink-favourites'),
+  AutoRoute(page: FriendProfileRoute.page, path: 'friends/:accountId'),
   AutoRoute(page: DownloadsRoute.page, path: 'downloads'),
+  AutoRoute(page: MediaLibraryRoute.page, path: 'libraries/:sourceId'),
   AutoRoute(page: SmartShuffleRoute.page, path: 'smart-shuffle'),
   AutoRoute(page: AboutRoute.page, path: 'about'),
 ];

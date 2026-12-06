@@ -11,6 +11,7 @@ import 'provider_options.dart';
 import 'subsonic_adapter.dart';
 import 'netease_adapter.dart';
 import 'ytmusic_adapter.dart';
+import 'plugins/plugin_adapter.dart';
 import 'plugins/plugin_host.dart';
 import 'plugins/plugin_source.dart';
 import 'plugins/plugin_schema.dart';
@@ -613,6 +614,13 @@ abstract interface class LibraryAdapter {
 /// special case. [connect] stays the contract for an adapter whose login is
 /// one synchronous call with an address and a secret.
 abstract interface class InteractiveLoginAdapter implements LibraryAdapter {
+  /// Whether this connection actually signs in through [loginSteps].
+  ///
+  /// A plugin adapter implements this interface for every provider so the
+  /// setup page has one type to cast, but only a QR provider answers true.
+  /// NetEase, whose login is always a scan, keeps the default.
+  bool get usesInteractiveLogin => true;
+
   /// The login steps, in display order.
   ///
   /// Each step is one of the shapes [LoginStep] names. The screen walks the
@@ -622,6 +630,51 @@ abstract interface class InteractiveLoginAdapter implements LibraryAdapter {
   /// Completes the login and returns the config to store, or throws
   /// [LibraryException] when the user aborted or the service refused.
   Future<SourceConfig> completeLogin(String baseUrl, List<LoginStep> steps);
+}
+
+/// A provider whose sign-in form is declared rather than fixed in code.
+///
+/// A plugin declares its login in its manifest (`credentials`, `token`,
+/// `cookie` or a `webview` page and the cookies that prove the sign-in
+/// finished). The setup page and a connected library's own page render those
+/// fields from this interface, so a new provider needs no screen change.
+abstract interface class DeclaredSignInAdapter implements LibraryAdapter {
+  /// What the provider asks for.
+  ProviderAuthType get authType;
+
+  /// The typed inputs for a credentials, token or cookie login.
+  List<ProviderAuthField> get authFields;
+
+  /// An explanation shown above the form; empty when there is none.
+  String get authNote;
+
+  /// The key a user-typed server address is stored under, if this provider
+  /// needs one. Null for a provider that talks to a fixed service.
+  String? get authAddressKey;
+
+  String get authAddressLabel;
+  String get authAddressHint;
+
+  /// Connects from values keyed by [ProviderAuthField.key].
+  Future<SourceConfig> connectWithFields({
+    required String baseUrl,
+    required Map<String, String> values,
+  });
+
+  /// Opens the provider's own page and returns the signed-in config, or null
+  /// when the user closed the sheet.
+  Future<SourceConfig?> connectWithWebView({String baseUrl = ''});
+}
+
+/// A connection that can re-run a native WebView sign-in.
+///
+/// Separate from [DeclaredSignInAdapter] because YouTube Music has done this
+/// since before plugins could: the library page offers the same button
+/// wherever the capability exists, without naming a concrete adapter.
+abstract interface class WebSignInAdapter implements LibraryAdapter {
+  bool get supportsWebSignIn;
+
+  Future<SourceConfig?> connectViaWebView({String baseUrl = ''});
 }
 
 /// One interactive login step.
@@ -715,6 +768,60 @@ final Map<LibraryKind, LibraryAdapter> libraryAdapters = {
   LibraryKind.appleMusic: AppleMusicAdapter(),
 };
 
+/// Kinds that are now offered through the plugin picker instead of the
+/// built-in one.
+///
+/// Their adapters stay in [libraryAdapters] for two jobs: a stored config from
+/// before the move still resolves, and the plugin declaration delegates to the
+/// same code. The picker enumerates the declarations, so a new connection is
+/// stored as [LibraryKind.plugin] with the same auth inside.
+const pluginProvidedKinds = {LibraryKind.netease, LibraryKind.youtubeMusic};
+
+/// The app's own plugin-shaped declarations for [pluginProvidedKinds].
+///
+/// A function rather than a constant because the labels are translated, and a
+/// language switch has to reach the picker without a restart.
+List<PluginProvider> builtinPluginProviders() => [
+  PluginProvider(
+    pluginId: 'dev.groovybox.netease',
+    providerId: 'netease',
+    name: LibraryKind.netease.label,
+    version: 'built-in',
+    builtinKind: LibraryKind.netease.name,
+    functions: const {},
+    auth: PluginAuth(
+      type: ProviderAuthType.qr,
+      addressKey: 'bridge',
+      addressLabel: 'setupServerAddress',
+      addressHint: LibraryKind.netease.addressHintKey,
+      prompt: 'setupNeteaseScanQr',
+    ),
+  ),
+  PluginProvider(
+    pluginId: 'dev.groovybox.youtube-music',
+    providerId: 'youtube-music',
+    name: LibraryKind.youtubeMusic.label,
+    version: 'built-in',
+    builtinKind: LibraryKind.youtubeMusic.name,
+    functions: const {},
+    auth: const PluginAuth(
+      type: ProviderAuthType.webView,
+      webUrl: 'https://music.youtube.com',
+      targetHost: 'music.youtube.com',
+      requiredCookies: ['SAPISID', '__Secure-3PAPISID'],
+      cookieName: 'cookie',
+      note: 'setupYoutubeMusicNote',
+      fields: [
+        ProviderAuthField(
+          key: 'cookie',
+          label: 'setupYoutubeMusicCookieLabel',
+          hint: 'setupYoutubeMusicCookieHint',
+        ),
+      ],
+    ),
+  ),
+];
+
 /// One row of the setup picker: a built-in kind, or a provider an installed
 /// plugin contributes.
 ///
@@ -797,7 +904,8 @@ class PluginOption extends SetupOption {
 /// none either (the plugin is a per-config fact).
 List<SetupOption> setupOptions(List<PluginProvider> plugins) => [
   for (final entry in libraryAdapters.entries)
-    if (entry.value.isAvailable) BuiltInOption(entry.key),
+    if (entry.value.isAvailable && !pluginProvidedKinds.contains(entry.key))
+      BuiltInOption(entry.key),
   for (final provider in plugins) PluginOption(provider),
 ];
 
@@ -815,15 +923,35 @@ LibrarySource librarySourceFromConfig(
 }) {
   if (config.kind == LibraryKind.plugin) {
     final host = PluginHost.instance;
-    // No runtime (an unsupported platform) or a plugin that was uninstalled is
-    // a source that reports itself missing, never a crash at resolve time.
-    return PluginSource(
-      config,
-      host: host,
-      missing: host == null || !host.knows(config.baseUrl),
-    );
+    final provider = pluginProviderForConfig(config);
+    if (provider != null) {
+      return PluginAdapter(
+        provider,
+        host: host,
+      ).sourceFor(config, cache: cache);
+    }
+    // No runtime (an unsupported platform), a plugin that was uninstalled, or
+    // a manifest that no longer declares the provider is a source that reports
+    // itself missing, never a crash at resolve time.
+    return PluginSource(config, host: host, missing: true);
   }
   return libraryAdapters[config.kind]!.sourceFor(config, cache: cache);
+}
+
+/// The declaration a stored plugin config names, when this build has it.
+///
+/// The two migrated providers are declarations too, so a plugin-shaped NetEase
+/// or YouTube config finds its adapter here exactly as an installed JS plugin
+/// finds its host.
+PluginProvider? pluginProviderForConfig(SourceConfig config) {
+  final providerId = config.auth['providerId'];
+  return [...builtinPluginProviders(), ...?PluginHost.instance?.providers]
+      .where(
+        (provider) =>
+            provider.pluginId == config.baseUrl &&
+            provider.providerId == providerId,
+      )
+      .firstOrNull;
 }
 
 /// `'<kind>-<base36 microseconds>'`; collision-free within a device.

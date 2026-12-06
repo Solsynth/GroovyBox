@@ -53,7 +53,7 @@ void main() {
 
     expect(find.text(LibraryKind.youtubeMusic.label), findsOneWidget);
     expect(find.text('setupYoutubeMusicNote'.tr()), findsOneWidget);
-    expect(find.text('setupYoutubeMusicSignIn'.tr()), findsOneWidget);
+    expect(find.text('setupSignInWeb'.tr()), findsOneWidget);
     expect(find.text('setupServerAddress'.tr()), findsNothing);
   });
 

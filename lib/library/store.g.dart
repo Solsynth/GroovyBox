@@ -53,7 +53,7 @@ final class SourceStoreProvider
   }
 }
 
-String _$sourceStoreHash() => r'a663058c9d24eda39d7cbe332f32181e651c00aa';
+String _$sourceStoreHash() => r'72596eb363990885fb127ad78850ff80bc07fdda';
 
 /// Every connected library, in the order the user added them.
 ///

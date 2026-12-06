@@ -16,10 +16,8 @@ import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
-import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
-import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/player/audio_tuning.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
 import 'package:groovy_box/solarpass/providers.dart';
@@ -28,7 +26,6 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
-import 'package:groovy_box/widgets/provider_options.dart';
 import 'package:groovy_box/widgets/release_sheet.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -655,7 +652,8 @@ String _equalizerPresetLabel(EqualizerPreset preset) => switch (preset) {
   EqualizerPreset.custom => 'settingsEqualizerPresetCustom'.tr(),
 };
 
-/// The connected libraries: the only place one is renamed or removed.
+/// The connected libraries: one row per connection, and the way into its own
+/// page, where it is renamed, signed in again, configured or removed.
 class _LibrariesSection extends ConsumerStatefulWidget {
   const _LibrariesSection();
 
@@ -739,6 +737,9 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
                     failures[source.id] != null ||
                     digests[source.id] != null ||
                     _busySourceId == source.id,
+                // Everything else moved to the library's own page: one tap
+                // target reads better than four icons, and the page has room
+                // to explain sign-in, provider options and removal.
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -761,25 +762,11 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
                               )
                             : const Icon(Symbols.download_rounded),
                       ),
-                    if (source.optionDefinitions.isNotEmpty)
-                      IconButton(
-                        tooltip: 'settingsLibraryOptions'.tr(),
-                        onPressed: () =>
-                            _editSourceOptions(context, ref, source),
-                        icon: const Icon(Symbols.tune_rounded),
-                      ),
-                    IconButton(
-                      tooltip: 'settingsRenameLibrary'.tr(),
-                      onPressed: () => _renameSource(context, ref, source),
-                      icon: const Icon(Symbols.edit_rounded),
-                    ),
-                    IconButton(
-                      tooltip: 'settingsRemoveLibrary'.tr(),
-                      onPressed: () => _confirmRemove(context, ref, source.id),
-                      icon: const Icon(Symbols.delete_outline_rounded),
-                    ),
+                    const Icon(Symbols.chevron_right_rounded),
                   ],
                 ),
+                onTap: () =>
+                    context.router.push(MediaLibraryRoute(sourceId: source.id)),
               ),
             ),
           if (sources.isEmpty)
@@ -817,95 +804,6 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
         ],
       ),
     );
-  }
-
-  /// Renames a connected library.
-  ///
-  /// Two Jellyfin installs are common and both arrive named after their host;
-  /// the name is the user's, the address is not negotiable.
-  Future<void> _renameSource(
-    BuildContext context,
-    WidgetRef ref,
-    LibrarySource source,
-  ) async {
-    // No TextEditingController: the dialog is still animating out when this
-    // future completes, and a controller disposed at that point is read by the
-    // closing route's field — a crash, not a leak. The typed value is held in
-    // a local that the field writes through `onChanged`.
-    var typed = source.displayName;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('settingsRenameLibraryTitle'.tr()),
-        content: TextFormField(
-          initialValue: source.displayName,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          decoration: InputDecoration(
-            labelText: 'settingsRenameLibraryLabel'.tr(),
-            hintText: source.addressLabel.isEmpty ? null : source.addressLabel,
-          ),
-          onChanged: (value) => typed = value,
-          onFieldSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(typed),
-            child: Text('commonSave'.tr()),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.trim().isEmpty) return;
-    await ref.read(sourceStoreProvider.notifier).rename(source.id, name);
-  }
-
-  /// Edits a connection's provider settings (playback engine, etc.).
-  Future<void> _editSourceOptions(
-    BuildContext context,
-    WidgetRef ref,
-    LibrarySource source,
-  ) async {
-    final values = {
-      ...ProviderOption.defaultsOf(source.optionDefinitions),
-      ...source.config.options,
-    };
-    final saved = await showModalBottomSheet<Map<String, String>>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => _SourceOptionsSheet(
-        title: source.displayName,
-        options: source.optionDefinitions,
-        values: values,
-      ),
-    );
-    if (saved == null) return;
-    await ref
-        .read(sourceStoreProvider.notifier)
-        .updateOptions(source.id, saved);
-  }
-
-  Future<void> _confirmRemove(
-    BuildContext context,
-    WidgetRef ref,
-    String sourceId,
-  ) async {
-    final confirmed = await _confirmAction(
-      context,
-      title: 'settingsRemoveLibraryTitle'.tr(),
-      message: 'settingsRemoveLibraryMessage'.tr(),
-      confirmLabel: 'commonRemove'.tr(),
-    );
-
-    if (!confirmed) return;
-    await ref.read(sourceStoreProvider.notifier).remove(sourceId);
-    // its links go; its songs, lyrics and plays stay, so re-adding the server
-    // or adding another with the same tracks finds them again
-    await ref.read(lyricsMaintenanceProvider.notifier).forgetSource(sourceId);
   }
 
   /// Reads a server's albums and queues every track as each page arrives.
@@ -1825,67 +1723,3 @@ class _PreferredSourceTile extends ConsumerWidget {
 /// Not the empty string: [DropdownButton] reads `''` as "nothing selected",
 /// and not null, for the same reason `_systemValue` is a word of its own.
 const _rowSourceValue = 'row';
-
-/// Edits one connection's provider-declared settings.
-///
-/// The same [ProviderOptionsForm] the setup screen uses, so a built-in
-/// provider and a plugin expose options with one visual language.
-class _SourceOptionsSheet extends StatefulWidget {
-  const _SourceOptionsSheet({
-    required this.title,
-    required this.options,
-    required this.values,
-  });
-
-  final String title;
-  final List<ProviderOption> options;
-  final Map<String, String> values;
-
-  @override
-  State<_SourceOptionsSheet> createState() => _SourceOptionsSheetState();
-}
-
-class _SourceOptionsSheetState extends State<_SourceOptionsSheet> {
-  late final Map<String, String> _values = {...widget.values};
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          SolSpace.xl,
-          SolSpace.xl,
-          SolSpace.xl,
-          SolSpace.xl + bottomInset,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              widget.title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: SolSpace.md),
-            ProviderOptionsForm(
-              options: widget.options,
-              values: _values,
-              onChanged: (key, value) =>
-                  setState(() => _values[key] = value),
-            ),
-            const SizedBox(height: SolSpace.lg),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(_values),
-              child: Text('commonSave'.tr()),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

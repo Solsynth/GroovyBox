@@ -70,7 +70,8 @@ void main() {
     // local library is not a connection, so it is never in the picker at all.
     final expected = [
       for (final entry in libraryAdapters.entries)
-        if (entry.value.isAvailable) entry.key,
+        if (entry.value.isAvailable && !pluginProvidedKinds.contains(entry.key))
+          entry.key,
     ];
 
     await tester.tap(find.byType(DropdownButtonFormField<SetupOption>));

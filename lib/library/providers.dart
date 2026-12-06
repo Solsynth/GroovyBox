@@ -161,12 +161,16 @@ List<LibrarySource> librarySources(Ref ref) {
 /// ordinary stored config, resolved by `librarySourceFromConfig`.
 @Riverpod(keepAlive: true)
 List<PluginProvider> pluginProviders(Ref ref) {
+  // The two migrated providers are declarations, not JS: they stay offered on
+  // a platform without the plugin runtime, because their adapters do not need
+  // one.
+  final builtins = builtinPluginProviders();
   final host = PluginHost.instance;
-  if (host == null) return const [];
+  if (host == null) return builtins;
   void listener() => ref.invalidateSelf();
   ref.onDispose(() => host.removeListener(listener));
   host.addListener(listener);
-  return host.providers;
+  return [...builtins, ...host.providers];
 }
 
 /// The servers that can be reached right now.

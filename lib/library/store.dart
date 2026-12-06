@@ -121,6 +121,21 @@ class SourceStore extends Notifier<List<SourceConfig>> {
     await _persist(next);
   }
 
+  /// Replaces one connection's sign-in state after it signs in again.
+  ///
+  /// The id, address and name stay: this is a new session for the same
+  /// library, not a new connection, and a name the user chose must survive it.
+  Future<void> updateAuth(String sourceId, Map<String, String> auth) async {
+    final next = [
+      for (final config in state)
+        if (config.id == sourceId)
+          config.copyWith(auth: {...config.auth, ...auth})
+        else
+          config,
+    ];
+    await _persist(next);
+  }
+
   Future<void> remove(String sourceId) async {
     final next = [
       for (final config in state)

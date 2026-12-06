@@ -33,6 +33,10 @@ class NeteaseAdapter implements InteractiveLoginAdapter {
   @override
   bool get isAvailable => true;
 
+  /// NetEase's login is always the QR scan.
+  @override
+  bool get usesInteractiveLogin => true;
+
   /// The address is the only thing typed; the account signs in by scanning
   /// the QR the bridge mints, because NetEase's risk control rejects plain
   /// password logins from API bridges.
@@ -1453,6 +1457,7 @@ class NeteaseSource extends LibrarySource
       artId: _picUrl(json),
     );
   }
+
   List<LibraryPlaylist> _playlists(Object? raw) => raw is List
       ? [
           for (final item in raw)

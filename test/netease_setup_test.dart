@@ -32,6 +32,9 @@ class _FakeInteractive implements InteractiveLoginAdapter {
   bool get isAvailable => true;
 
   @override
+  bool get usesInteractiveLogin => true;
+
+  @override
   Future<SourceConfig> connect({
     required String baseUrl,
     required String username,

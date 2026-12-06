@@ -53,6 +53,72 @@ the app answers the rest with emptiness instead of calling a function you never
 wrote. The ids under `dev.groovybox.*` belong to the plugins above; pick your
 own reverse-domain id.
 
+### Sign-in
+
+A provider that needs an account declares how it signs in. `requiresAuth` is
+still understood — it means a username/password form — but `auth` can name
+any of the shapes the app knows how to draw:
+
+```json
+"auth": { "type": "credentials" },
+"auth": { "type": "token", "label": "API token" },
+"auth": { "type": "cookie", "label": "Session cookie" },
+"auth": {
+  "type": "webview",
+  "url": "https://music.example.com/login",
+  "requiredCookies": ["MUSIC_U"],
+  "cookieName": "MUSIC_U"
+},
+"auth": { "type": "qr", "prepare": "qrPrepare", "poll": "qrPoll" }
+```
+
+`token` and `cookie` default to one field; name it with `key`, `label`, `hint`
+and `secret`. `credentials` takes the two usual fields unless `fields` lists
+others. `webview` opens the provider's own page in the platform's browser
+sheet and returns the site's `Cookie` header; `targetHost` defaults to the
+host of `url`, and an empty `requiredCookies` accepts any cookie. The header is
+stored under `cookieName` (`cookie` by default) and also passed to `connect`
+as `args[cookieName]` when the provider declares one.
+
+A provider that talks to a user-hosted server (a NetEase API bridge, say)
+declares where its address goes. The config's own `baseUrl` is the manifest id,
+so the typed address is kept in the auth map:
+
+```json
+"auth": {
+  "type": "qr",
+  "address": {
+    "key": "bridge",
+    "label": "Server address",
+    "hint": "https://your-bridge.example.com"
+  }
+}
+```
+
+The address field sits above the other inputs. It is passed to `connect` and
+the QR functions as `baseUrl`, and stored as `__groovybox_auth__.bridge` (or
+whatever key you chose) for every later call.
+
+A `qr` provider implements two synchronous functions:
+
+```js
+// Returns {ok: true, image: 'data:image/png;base64,...', session: 'abc'}
+function qrPrepare(args) { ... }
+
+// Returns {ok: true, state: 801 | 802 | 803, auth: {...}, session?}
+function qrPoll(args) { ... } // params.session is what qrPrepare returned
+```
+
+`801` means waiting, `802` means scanned and waiting for confirmation, `803`
+means authorized (include `auth`), and `800` means the code expired. The app
+polls every two seconds and stores the `auth` map from the `803` answer. The
+provider's own state can live in a JS global; calls are serialised per plugin.
+
+A provider that declares `connect` is called after a WebView or QR sign-in too,
+when it wants to validate the session or exchange it for a token. A provider
+without `connect` gets the typed fields stored as `__groovybox_auth__`
+directly, so a service that only needs an API token needs no extra JS.
+
 ### Icons
 
 A provider may name an SVG with `"icon": "myprovider.svg"`. The path is
@@ -169,7 +235,9 @@ throw: the app shows the error string under the library row.
 |`streamUri`|`{song}`|`{ok, url, headers?}` or `{ok, previewUrl}`|
 |`videoUri`|`{song}`|`{ok, url, headers?, aspectRatio?}` (muxed audio+video)|
 |`lyrics`|`{song}`|`{ok, lrc}` (`''` = none)|
-|`connect`|`{baseUrl, username, password}`|`{ok, auth}`|
+|`connect`|`{baseUrl, ...declaredFields, authType}`|`{ok, auth}`|
+|`qrPrepare`|`{baseUrl}`|`{ok, image, session?}`|
+|`qrPoll`|`{baseUrl, session?}`|`{ok, state, auth?}`|
 |`digest`|`{}`|`{ok, tracks?}`|
 
 Shapes: `song` is `{id, title, artist, artistId?, album?, albumId?, artId?,
@@ -207,9 +275,10 @@ sendMessage('api:groovybox:log', JSON.stringify({level: 'info', message: text}))
 before the call returns, and the sandbox has no crypto. Kugou uses it for
 `md5(hash + 'kgcloudv2')`; Bilibili for its `w_rid`.
 
-Two globals are set before every call `__groovybox_auth__` (the auth map the
-`connect` function returned and the app persisted) and `__groovybox_config__`
-(`{baseUrl}`). A plugin that needs a cookie or a token keeps it there:
+Two globals are set before every call: `__groovybox_auth__` (the auth map the
+app persisted — from `connect`, a WebView cookie, a QR authorization or the
+typed fields themselves) and `__groovybox_config__` (`{baseUrl, options}`). A
+plugin that needs a cookie or a token keeps it there:
 
 ```js
 function connect(args) {

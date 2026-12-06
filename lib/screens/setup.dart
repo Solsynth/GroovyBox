@@ -52,13 +52,25 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   // WebView button (or an optional cookie), while every other built-in kind
   // opens on a server-address form. Start there instead of making people find
   // it in the picker.
-  SetupOption _option = const BuiltInOption(LibraryKind.youtubeMusic);
+  SetupOption _option = const BuiltInOption(LibraryKind.subsonic);
+
+  /// Whether the first build has already replaced [_option] with the default
+  /// the platform actually offers. YouTube Music is the lowest-friction first
+  /// connection, but it is a plugin declaration now, so the default is chosen
+  /// from the live option list rather than named as a built-in.
+  bool _seededDefault = false;
+
   bool _busy = false;
   String? _error;
   String? _success;
 
   /// The provider settings chosen for the connection being made.
   final Map<String, String> _optionValues = {};
+
+  /// One field per input a plugin's manifest declared. Kept here rather than
+  /// in the plugin so the page owns its controllers and can dispose them with
+  /// the rest of the form.
+  final Map<String, TextEditingController> _declaredControllers = {};
 
   /// The interactive login in progress, when the adapter has one: the steps
   /// to draw and the stream of the QR step's scan state.
@@ -71,8 +83,16 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   String? _qrCode;
 
   /// Whether the current adapter signs in through an interactive flow
-  /// instead of the three-field form.
-  bool get _isInteractive => adapter is InteractiveLoginAdapter;
+  /// instead of the typed form. A plugin adapter implements the interface for
+  /// every provider, so only one whose manifest declares a QR login counts.
+  bool get _isInteractive =>
+      adapter is InteractiveLoginAdapter &&
+      (adapter as InteractiveLoginAdapter).usesInteractiveLogin;
+
+  /// The adapter's declared sign-in, when it has one.
+  DeclaredSignInAdapter? get _declared => adapter is DeclaredSignInAdapter
+      ? adapter as DeclaredSignInAdapter
+      : null;
 
   /// The adapter of the option currently picked in the picker.
   ///
@@ -83,7 +103,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     BuiltInOption(:final kind) => libraryAdapters[kind]!,
     PluginOption(:final provider) => PluginAdapter(
       provider,
-      host: PluginHost.instance!,
+      host: PluginHost.instance,
     ),
   };
 
@@ -108,6 +128,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     _serverController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
+    for (final controller in _declaredControllers.values) {
+      controller.dispose();
+    }
     _qrPoll?.cancel();
     super.dispose();
   }
@@ -143,9 +166,22 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _qrCode = null;
       _qrState = null;
       _busy = false;
+      _resetDeclaredFields();
       _syncOptionDefaults();
     });
   }
+
+  /// Forgets the fields of the provider the user just left.
+  void _resetDeclaredFields() {
+    for (final controller in _declaredControllers.values) {
+      controller.dispose();
+    }
+    _declaredControllers.clear();
+  }
+
+  /// The controller for one declared field, created on first use.
+  TextEditingController _declaredController(ProviderAuthField field) =>
+      _declaredControllers.putIfAbsent(field.key, TextEditingController.new);
 
   /// Seeds the option form with the picked provider's defaults.
   void _syncOptionDefaults() {
@@ -163,6 +199,21 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final options = _options;
+    if (!_seededDefault) {
+      _seededDefault = true;
+      _option =
+          options
+              .where(
+                (option) =>
+                    option is PluginOption &&
+                    option.provider.builtinKind ==
+                        LibraryKind.youtubeMusic.name,
+              )
+              .firstOrNull ??
+          options.first;
+      _syncOptionDefaults();
+    }
     final canLeave =
         (StackRouterScope.of(context)?.controller.canPop() ?? false) ||
         (Navigator.maybeOf(context)?.canPop() ?? false);
@@ -234,7 +285,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                               children: [
                                 _ProviderPicker(
                                   option: _option,
-                                  options: _options,
+                                  options: options,
                                   enabled: !_busy,
                                   onChanged: _pick,
                                 ),
@@ -311,10 +362,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
           : TextInputAction.next,
       onFieldSubmitted: _isInteractive ? (_) => _startInteractive() : null,
       decoration: InputDecoration(
-        labelText: 'setupServerAddress'.tr(),
+        labelText: _declared?.authAddressLabel ?? 'setupServerAddress'.tr(),
         hintText: switch (_option) {
           BuiltInOption(:final kind) => kind.addressHint,
-          PluginOption() => 'libraryAddressPlugin'.tr(),
+          PluginOption() =>
+            _declared?.authAddressHint ?? 'libraryAddressPlugin'.tr(),
         },
         prefixIcon: const Icon(Symbols.dns_rounded),
       ),
@@ -331,6 +383,66 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
     if (_isInteractive) {
       return [addressField, ...?_loginSteps?.map(_stepWidget)];
+    }
+    if (_declared case final declared?) {
+      final note = declared.authNote;
+      return [
+        if (declared.authAddressKey != null) ...[
+          TextFormField(
+            controller: _serverController,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: declared.authAddressLabel,
+              hintText: declared.authAddressHint,
+              prefixIcon: const Icon(Symbols.dns_rounded),
+            ),
+            validator: (value) {
+              final text = value?.trim() ?? '';
+              if (text.isEmpty) return 'setupServerAddressError'.tr();
+              final uri = Uri.tryParse(
+                text.contains('://') ? text : 'https://$text',
+              );
+              if (uri == null || uri.host.isEmpty) {
+                return 'setupServerAddressInvalid'.tr();
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: SolSpace.md),
+        ],
+        if (note.isNotEmpty)
+          Text(
+            note,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+        for (final field in declared.authFields) ...[
+          const SizedBox(height: SolSpace.md),
+          TextFormField(
+            controller: _declaredController(field),
+            obscureText: field.secret,
+            textInputAction: TextInputAction.next,
+            onFieldSubmitted: (_) {
+              if (declared.authType != ProviderAuthType.webView) _connect();
+            },
+            decoration: InputDecoration(
+              labelText: field.displayLabel,
+              hintText: field.displayHint,
+              prefixIcon: Icon(
+                field.secret ? Symbols.lock_rounded : Symbols.key_rounded,
+              ),
+            ),
+            validator: (value) =>
+                field.required && (value?.trim().isEmpty ?? true)
+                ? 'setupAuthFieldRequired'.tr(args: [field.displayLabel])
+                : null,
+          ),
+        ],
+      ];
     }
     if (adapter case final OptionalCookieAdapter optionalCookie) {
       return [
@@ -410,7 +522,15 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   /// habit, while an escape under the form, after the primary action, is the
   /// one a form user looks for.
   Widget _actions({required bool canLeave}) {
-    final hasPrimary = !_isInteractive || _loginSteps == null;
+    final declared = _declared;
+    final webView =
+        declared?.authType == ProviderAuthType.webView &&
+        (declared is! WebSignInAdapter ||
+            (declared as WebSignInAdapter).supportsWebSignIn);
+    // A provider whose only sign-in is its own web page has no typed form to
+    // submit: the WebView is the primary action, not a fallback under Connect.
+    final webOnly = webView && (declared?.authFields.isEmpty ?? false);
+    final hasPrimary = _isInteractive ? _loginSteps == null : !webOnly;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -433,6 +553,20 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         : 'setupConnect'.tr(),
                   ),
           ),
+        if (webOnly) ...[
+          FilledButton.icon(
+            onPressed: _busy ? null : _connectDeclaredWeb,
+            icon: const Icon(Symbols.login_rounded),
+            label: Text('setupSignInWeb'.tr()),
+          ),
+        ] else if (webView) ...[
+          const SizedBox(height: SolSpace.sm),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _connectDeclaredWeb,
+            icon: const Icon(Symbols.login_rounded),
+            label: Text('setupSignInWeb'.tr()),
+          ),
+        ],
         if (adapter is AppleMusicAdapter) ...[
           const SizedBox(height: SolSpace.sm),
           OutlinedButton(
@@ -449,7 +583,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             label: Text('setupYoutubeMusicSignIn'.tr()),
           ),
         ],
-        if (adapter.needsCredentials || adapter is OptionalCookieAdapter) ...[
+        if (adapter.needsCredentials ||
+            adapter is OptionalCookieAdapter ||
+            (_declared?.authFields.isNotEmpty ?? false)) ...[
           const SizedBox(height: SolSpace.sm),
           TextButton(
             onPressed: _busy ? null : _test,
@@ -670,6 +806,44 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     }
   }
 
+  /// Runs a plugin's declared WebView login and stores the cookie it returns.
+  Future<void> _connectDeclaredWeb() async {
+    final declared = _declared;
+    if (declared == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      final config = await declared.connectWithWebView(
+        baseUrl: _serverController.text.trim(),
+      );
+      if (!mounted) return;
+      if (config == null) {
+        // The user closed the sheet: leave the form as it was.
+        setState(() => _busy = false);
+        return;
+      }
+      final current = adapter;
+      final withOptions = current is ConfigurableAdapter
+          ? config.copyWith(
+              options: {
+                ...ProviderOption.defaultsOf(current.options),
+                ..._optionValues,
+              },
+            )
+          : config;
+      await _finish(withOptions);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = describeServerError(error);
+        _busy = false;
+      });
+    }
+  }
+
   Future<void> _connectYoutubeViaWeb() async {
     final ytAdapter = adapter;
     if (ytAdapter is! YoutubeMusicAdapter) return;
@@ -708,10 +882,34 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       return null;
     }
     final current = adapter;
+    // A declared form owns its own keys: a plugin's token lives under `token`,
+    // a cookie under `cookie`, and a credentials login under the two names it
+    // declared. Nothing is guessed from the three legacy fields.
+    if (current is DeclaredSignInAdapter) {
+      final values = {
+        for (final field in current.authFields)
+          field.key: _declaredController(field).text.trim(),
+      };
+      final config = await current.connectWithFields(
+        baseUrl: _serverController.text.trim(),
+        values: values,
+      );
+      final configurable = current is ConfigurableAdapter
+          ? current as ConfigurableAdapter
+          : null;
+      if (configurable != null) {
+        return config.copyWith(
+          options: {
+            ...ProviderOption.defaultsOf(configurable.options),
+            ..._optionValues,
+          },
+        );
+      }
+      return config;
+    }
     // A web-playback Apple Music connection needs the web sign-in: the native
     // SDK's user token is not a web media-user-token.
-    if (current is AppleMusicAdapter &&
-        _optionValues['playback'] == 'web') {
+    if (current is AppleMusicAdapter && _optionValues['playback'] == 'web') {
       final config = await current.connectViaWebJs();
       return config.copyWith(
         options: {
@@ -727,13 +925,17 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     );
     if (current is ConfigurableAdapter) {
       return config.copyWith(
-        options: {...ProviderOption.defaultsOf(current.options), ..._optionValues},
+        options: {
+          ...ProviderOption.defaultsOf(current.options),
+          ..._optionValues,
+        },
       );
     }
     return config;
   }
 
   Future<void> _test() async {
+    if (!_validateForm()) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -754,7 +956,16 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     }
   }
 
+  /// Validates only the inputs this sign-in shape actually shows.
+  bool _validateForm() {
+    final declared = _declared;
+    if (declared != null) return _formKey.currentState?.validate() ?? true;
+    return !adapter.needsCredentials ||
+        (_formKey.currentState?.validate() ?? false);
+  }
+
   Future<void> _connect() async {
+    if (!_validateForm()) return;
     setState(() {
       _busy = true;
       _error = null;

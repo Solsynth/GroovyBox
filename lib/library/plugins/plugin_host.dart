@@ -186,6 +186,25 @@ class PluginHost extends ChangeNotifier {
     required String baseUrl,
     required String username,
     required String password,
+  }) => connectWith(
+    provider,
+    baseUrl: baseUrl,
+    values: {'username': username, 'password': password},
+  );
+
+  /// Connects [provider] from an arbitrary set of declared fields.
+  ///
+  /// A provider that declares `connect` gets the values as its arguments and
+  /// answers with the auth map to keep — this is where a service exchanges a
+  /// typed token for its own session. A provider without `connect` has nothing
+  /// to prove, so the non-empty values are stored as they were typed and reach
+  /// every later call as `__groovybox_auth__`. `authType` is passed to a
+  /// declared `connect` so it can tell a WebView cookie from a pasted one, but
+  /// is never stored.
+  Future<SourceConfig> connectWith(
+    PluginProvider provider, {
+    required Map<String, String> values,
+    String baseUrl = '',
   }) async {
     final auth = <String, String>{};
     if (provider.declares('connect')) {
@@ -193,7 +212,11 @@ class PluginHost extends ChangeNotifier {
         pluginId: provider.pluginId,
         providerId: provider.providerId,
         fn: 'connect',
-        args: {'baseUrl': baseUrl, 'username': username, 'password': password},
+        args: {
+          ...values,
+          'authType': provider.auth.type.name,
+          if (baseUrl.isNotEmpty) 'baseUrl': baseUrl,
+        },
         baseUrl: baseUrl,
       );
       final returned = answer['auth'];
@@ -203,6 +226,11 @@ class PluginHost extends ChangeNotifier {
           if (value == null) continue;
           auth['${entry.key}'] = '$value';
         }
+      }
+    } else {
+      for (final entry in values.entries) {
+        if (entry.key == 'authType' || entry.value.isEmpty) continue;
+        auth[entry.key] = entry.value;
       }
     }
     return SourceConfig(

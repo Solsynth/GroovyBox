@@ -22,6 +22,92 @@ class ProviderOptionChoice {
 /// through the translator (it would be logged as a missing key).
 String _localized(String value) => value.contains(' ') ? value : value.tr();
 
+/// How a provider signs a connection in.
+///
+/// A built-in adapter usually picks one in code (`NeteaseAdapter` runs a QR
+/// login, `YoutubeMusicAdapter` accepts a cookie), while a plugin declares it
+/// in its manifest. Keeping the vocabulary shared means the setup form and the
+/// library's own config page render either source the same way.
+enum ProviderAuthType {
+  /// Nothing to type: the provider works anonymously.
+  none,
+
+  /// An address (where needed) plus a username and password.
+  credentials,
+
+  /// One secret the provider calls a token.
+  token,
+
+  /// One secret the provider calls a cookie.
+  cookie,
+
+  /// A native WebView sign-in that returns the site's cookies.
+  webView,
+
+  /// A code the user scans, polled until the provider authorizes it.
+  qr,
+}
+
+/// One input a declared sign-in form asks for.
+///
+/// [label] follows the same rule as [ProviderOption.label]: a translation key
+/// is one token, prose is already the label.
+class ProviderAuthField {
+  /// The key the value is stored under in `SourceConfig.auth`.
+  final String key;
+
+  /// A translation key or an already-localized label.
+  final String label;
+
+  /// Optional placeholder or helper line, same convention as [label].
+  final String? hint;
+
+  /// Whether the value is masked while typing.
+  final bool secret;
+
+  /// Whether the form refuses to submit with this field empty.
+  final bool required;
+
+  const ProviderAuthField({
+    required this.key,
+    required this.label,
+    this.hint,
+    this.secret = false,
+    this.required = false,
+  });
+
+  String get displayLabel => _localized(label);
+  String? get displayHint => hint == null ? null : _localized(hint!);
+
+  /// Reads a manifest's `fields` array, falling back to [fallback] when the
+  /// declaration has none. A malformed entry is skipped rather than thrown.
+  static List<ProviderAuthField> listFromManifest(
+    Object? raw, {
+    List<ProviderAuthField> fallback = const [],
+  }) {
+    if (raw is! List) return fallback;
+    final fields = <ProviderAuthField>[];
+    final seen = <String>{};
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final key = entry['key'];
+      if (key is! String || key.isEmpty) continue;
+      if (!seen.add(key)) continue;
+      final label = entry['label'];
+      fields.add(
+        ProviderAuthField(
+          key: key,
+          label: label is String && label.isNotEmpty ? label : key,
+          hint: entry['hint'] is String ? entry['hint'] as String : null,
+          secret: entry['secret'] == true,
+          required: entry['required'] == true,
+        ),
+      );
+    }
+    return fields.isEmpty ? fallback : fields;
+  }
+}
+
 /// One per-connection setting a media provider exposes.
 ///
 /// A built-in adapter declares these through `ConfigurableAdapter`; a plugin
