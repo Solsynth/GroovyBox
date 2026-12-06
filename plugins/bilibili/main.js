@@ -1,9 +1,10 @@
-// Bilibili plugin — search music uploads and stream their DASH audio.
+// Bilibili plugin — search music uploads, stream their DASH audio, and hand
+// the player a muxed stream for video mode.
 //
 // Bilibili has no music API: a "track" here is a video, because music uploads
-// are ordinary videos. Search therefore answers with videos and streamUri reads
-// the video's audio track, which is what makes a track paywalled elsewhere
-// playable as the copy someone uploaded there.
+// are ordinary videos. Search therefore answers with videos, streamUri reads
+// the video's audio track (the copy that makes a track paywalled elsewhere
+// playable), and videoUri asks for the muxed picture+audio shape.
 //
 // Both the search and the playurl endpoint are WBI-signed: the query carries
 // `wts` (unix seconds) and `w_rid` (md5 of the sorted query + a mixin key), and
@@ -29,8 +30,16 @@ var REFERER = 'https://www.bilibili.com/';
 var KEY_CACHE = {key: '', at: 0};
 var KEY_TTL_MS = 30 * 60 * 1000;
 
-// Which request the next `__response` answers: 'nav', 'search', 'view', 'play'.
+// Which request the next `__response` answers: 'nav', 'search', 'view',
+// 'play' or 'videoPlay'.
 var PENDING = null;
+
+// `streamUri` and `videoUri` share the view call but ask the play endpoint for
+// different shapes: an audio-only DASH track or a muxed FLV/MP4. The host
+// serialises calls per plugin, so one flag is enough to remember which one is
+// running.
+var VIDEO_MODE = false;
+var VIDEO_ASPECT = null;
 
 // The published permutation table: concatenate img_key + sub_key (64 chars),
 // keep the 64 characters the table points at, then take the first 32.
@@ -211,6 +220,10 @@ function toSong(item) {
   if (ms) song.durationMs = ms;
   var year = yearOf(item.pubdate);
   if (year) song.year = year;
+  // Every search hit is a video, and its cover is a 16:9 frame rather than a
+  // square sleeve. The actual stream may be 4:3, but the thumbnail is wide.
+  song.artAspectRatio = 16 / 9;
+  song.videoAspectRatio = 16 / 9;
   return song;
 }
 
@@ -279,6 +292,21 @@ function playRequest(bvid, cid) {
   }};
 }
 
+// `fnval: 1` asks for the old muxed `durl` shape instead of separate DASH
+// tracks. It is the only shape one video URL can carry both picture and sound.
+function videoPlayRequest(bvid, cid) {
+  PENDING = 'videoPlay';
+  var signed = sign(
+    {bvid: bvid, cid: cid, fnval: 1, qn: 64, platform: 'html5'},
+    KEY_CACHE.key
+  );
+  return {http: {
+    method: 'GET',
+    url: API + '/x/player/wbi/playurl?' + signed,
+    headers: headers()
+  }};
+}
+
 // Picks the richest audio track: `audio[0]` is the smallest quality (64 kbps)
 // and the list is unordered in practice, so the highest `bandwidth` is the one
 // worth playing. Its `baseUrl` is the address; `backupUrl[0]` is used only
@@ -304,12 +332,14 @@ function audioUrl(dash) {
   return url.indexOf('http://') === 0 ? 'https://' + url.substring(7) : String(url);
 }
 
-function streamUri(args) {
+function resolveStream(args, video) {
   var song = args.song || {};
   var bvid = song.id ? String(song.id) : '';
+  VIDEO_MODE = video;
 
   if (!args.__response) {
     PENDING = null;
+    VIDEO_ASPECT = null;
     if (!bvid) return {ok: false, error: 'This copy has no Bilibili video id.'};
     if (!hasKey()) return navRequest();
     return viewRequest(bvid);
@@ -323,10 +353,16 @@ function streamUri(args) {
   if (PENDING === 'view') {
     var view = decode(args.__response, 'the video');
     if (!view.ok) return view;
+    var dimension = view.data.dimension || {};
+    if (dimension.width > 0 && dimension.height > 0) {
+      VIDEO_ASPECT = dimension.width / dimension.height;
+    }
     var pages = view.data.pages || [];
     var cid = view.data.cid || (pages.length ? pages[0].cid : null);
     if (!cid) return {ok: false, error: 'This video has no playable part.'};
-    return playRequest(bvid, String(cid));
+    return VIDEO_MODE
+      ? videoPlayRequest(bvid, String(cid))
+      : playRequest(bvid, String(cid));
   }
   if (PENDING === 'play') {
     var play = decode(args.__response, 'the audio');
@@ -339,6 +375,39 @@ function streamUri(args) {
     // shape that gets refused when Bilibili tightens its hotlink rules.
     return {ok: true, url: url, headers: {'Referer': REFERER, 'User-Agent': UA}};
   }
+  if (PENDING === 'videoPlay') {
+    var media = decode(args.__response, 'the video');
+    if (!media.ok) return media;
+    var parts = media.data.durl || [];
+    var part = parts.length ? parts[0] : null;
+    var videoUrl = part ? (part.url || '') : '';
+    if (!videoUrl) {
+      var backups = part && part.backup_url ? part.backup_url : [];
+      videoUrl = backups.length ? backups[0] : '';
+    }
+    if (!videoUrl) {
+      return {ok: false, error: 'Bilibili offers this video without a playable stream.'};
+    }
+    var answer = {
+      ok: true,
+      url: videoUrl.indexOf('http://') === 0
+        ? 'https://' + videoUrl.substring(7)
+        : String(videoUrl),
+      headers: {'Referer': REFERER, 'User-Agent': UA}
+    };
+    if (VIDEO_ASPECT) answer.aspectRatio = VIDEO_ASPECT;
+    return answer;
+  }
 
   return {ok: false, error: 'Bilibili answered a request this stream did not make.'};
+}
+
+function streamUri(args) {
+  return resolveStream(args, false);
+}
+
+// The video mode's URL: the same catalogue entry, but a muxed picture+audio
+// stream instead of the audio-only DASH track `streamUri` returns.
+function videoUri(args) {
+  return resolveStream(args, true);
 }

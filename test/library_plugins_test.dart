@@ -152,72 +152,135 @@ function streamUri(args) {
 }
 ''';
 
-  test('the host drives a plugin request loop and the source maps the answer',
-      () async {
-    final host = await boot(
-      respond: (options) => ResponseBody.fromString(
-        options.uri.path == '/s'
-            ? jsonEncode({
-                'songs': [
-                  {
-                    'id': '1',
-                    'title': 'Yellow',
-                    'artist': 'Coldplay',
-                    'album': 'Parachutes',
-                    'durationMs': 266000,
-                  },
-                ],
-              })
-            : jsonEncode({
-                'url': 'https://cdn.test/a.mp3',
-                'headers': {'Referer': 'https://example.test/'},
-              }),
-        200,
-        headers: {
-          Headers.contentTypeHeader: [Headers.jsonContentType],
-        },
-      ),
-    );
-    final folder = _pluginFolder(
-      id: 'dev.groovybox.example',
-      name: 'Example',
-      providers: [
-        {
-          'id': 'example',
-          'name': 'Example Music',
-          'functions': ['search', 'streamUri'],
-        },
-      ],
-      source: kSearchPlugin,
-    );
-    expect(await host.installFromFolder(folder.path), isTrue);
-    expect(host.providers, hasLength(1));
-    expect(host.providers.single.providerId, 'example');
+  test(
+    'the host drives a plugin request loop and the source maps the answer',
+    () async {
+      final host = await boot(
+        respond: (options) => ResponseBody.fromString(
+          options.uri.path == '/s'
+              ? jsonEncode({
+                  'songs': [
+                    {
+                      'id': '1',
+                      'title': 'Yellow',
+                      'artist': 'Coldplay',
+                      'album': 'Parachutes',
+                      'durationMs': 266000,
+                      'artAspectRatio': 16 / 9,
+                      'videoAspectRatio': 16 / 9,
+                    },
+                  ],
+                })
+              : jsonEncode({
+                  'url': 'https://cdn.test/a.mp3',
+                  'headers': {'Referer': 'https://example.test/'},
+                }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        ),
+      );
+      final folder = _pluginFolder(
+        id: 'dev.groovybox.example',
+        name: 'Example',
+        providers: [
+          {
+            'id': 'example',
+            'name': 'Example Music',
+            'functions': ['search', 'streamUri'],
+          },
+        ],
+        source: kSearchPlugin,
+      );
+      expect(await host.installFromFolder(folder.path), isTrue);
+      expect(host.providers, hasLength(1));
+      expect(host.providers.single.providerId, 'example');
 
-    final source = PluginSource(
-      _config('dev.groovybox.example', 'example'),
-      host: host,
-    );
+      final source = PluginSource(
+        _config('dev.groovybox.example', 'example'),
+        host: host,
+      );
 
-    final songs = await source.search('Yellow');
-    // One function call turned into exactly one request: the host does not
-    // re-send what it already has, and the loop ended at the first answer.
-    expect(stubOf(host).requests, hasLength(1));
-    expect(stubOf(host).requests.single.uri.queryParameters['q'], 'Yellow');
-    expect(songs, hasLength(1));
-    expect(songs.single.title, 'Yellow');
-    expect(songs.single.artist, 'Coldplay');
-    // The source id is the config's: everything the UI groups by it.
-    expect(songs.single.sourceId, 'plugin-1');
-    expect(songs.single.duration, const Duration(milliseconds: 266000));
+      final songs = await source.search('Yellow');
+      // One function call turned into exactly one request: the host does not
+      // re-send what it already has, and the loop ended at the first answer.
+      expect(stubOf(host).requests, hasLength(1));
+      expect(stubOf(host).requests.single.uri.queryParameters['q'], 'Yellow');
+      expect(songs, hasLength(1));
+      expect(songs.single.title, 'Yellow');
+      expect(songs.single.artist, 'Coldplay');
+      // The source id is the config's: everything the UI groups by it.
+      expect(songs.single.sourceId, 'plugin-1');
+      expect(songs.single.duration, const Duration(milliseconds: 266000));
+      expect(songs.single.artAspectRatio, closeTo(16 / 9, 0.001));
+      expect(songs.single.videoAspectRatio, closeTo(16 / 9, 0.001));
 
-    final uri = await source.resolveStreamUri(songs.single);
-    expect(uri.toString(), 'https://cdn.test/a.mp3');
-    // Headers a CDN gates on survive the resolve and reach playback.
-    expect(source.streamHeaders(songs.single), {
-      'Referer': 'https://example.test/',
-    });
-  });
+      final uri = await source.resolveStreamUri(songs.single);
+      expect(uri.toString(), 'https://cdn.test/a.mp3');
+      // Headers a CDN gates on survive the resolve and reach playback.
+      expect(source.streamHeaders(songs.single), {
+        'Referer': 'https://example.test/',
+      });
+    },
+  );
+
+  test(
+    'a video provider resolves a muxed stream with its frame ratio',
+    () async {
+      final host = await boot(
+        respond: (options) => ResponseBody.fromString(
+          jsonEncode({
+            'url': 'https://cdn.test/v.mp4',
+            'headers': {'Referer': 'https://example.test/'},
+            'aspectRatio': 1.777,
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        ),
+      );
+      final folder = _pluginFolder(
+        id: 'dev.groovybox.video',
+        name: 'Video',
+        providers: [
+          {
+            'id': 'video',
+            'functions': ['videoUri'],
+          },
+        ],
+        source: '''
+function videoUri(args) {
+  if (!args.__response) {
+    return {http: {method: 'GET', url: 'https://example.test/v/' + args.song.id}};
+  }
+  var body = JSON.parse(args.__response.body);
+  return {ok: true, url: body.url, headers: body.headers, aspectRatio: body.aspectRatio};
+}
+''',
+      );
+      expect(await host.installFromFolder(folder.path), isTrue);
+      final source = PluginSource(
+        _config('dev.groovybox.video', 'video'),
+        host: host,
+      );
+
+      final video = await source.resolveVideoStream(
+        const LibrarySong(
+          sourceId: 'plugin-1',
+          id: 'v1',
+          title: 'Clip',
+          duration: Duration(seconds: 30),
+          videoAspectRatio: 16 / 9,
+        ),
+      );
+      expect(video, isNotNull);
+      expect(video!.uri.toString(), 'https://cdn.test/v.mp4');
+      expect(video.headers['Referer'], 'https://example.test/');
+      expect(video.aspectRatio, closeTo(1.777, 0.001));
+    },
+  );
 
   test('a plugin that never stops asking is cut off', () async {
     final host = await boot();
@@ -337,55 +400,62 @@ function streamUri(args) {
     expect(stubOf(host).requests, isEmpty);
   });
 
-  test('connect stores the plugin id and the provider, and round-trips',
-      () async {
-    final host = await boot();
-    final folder = _pluginFolder(
-      id: 'dev.groovybox.auth',
-      name: 'Auth',
-      providers: [
-        {
-          'id': 'kugou',
-          'name': 'Kugou Music',
-          'requiresAuth': true,
-          'functions': ['connect'],
-        },
-      ],
-      source: '''
+  test(
+    'connect stores the plugin id and the provider, and round-trips',
+    () async {
+      final host = await boot();
+      final folder = _pluginFolder(
+        id: 'dev.groovybox.auth',
+        name: 'Auth',
+        providers: [
+          {
+            'id': 'kugou',
+            'name': 'Kugou Music',
+            'requiresAuth': true,
+            'functions': ['connect'],
+          },
+        ],
+        source: '''
 function connect(args) {
   return {ok: true, auth: {cookie: 'c1', user: args.username}};
 }
 ''',
-    );
-    expect(await host.installFromFolder(folder.path), isTrue);
-    final provider = host.providers.single;
+      );
+      expect(await host.installFromFolder(folder.path), isTrue);
+      final provider = host.providers.single;
 
-    final config = await PluginAdapter(provider, host: host).connect(
-      baseUrl: 'https://example.test',
-      username: 'me',
-      password: '',
-    );
-    expect(config.kind, LibraryKind.plugin);
-    // The plugin's manifest id, not an address: it is how the host finds the
-    // plugin again from a stored config.
-    expect(config.baseUrl, 'dev.groovybox.auth');
-    expect(config.displayName, 'Kugou Music');
-    expect(config.auth, {'cookie': 'c1', 'user': 'me', 'providerId': 'kugou'});
+      final config = await PluginAdapter(
+        provider,
+        host: host,
+      ).connect(baseUrl: 'https://example.test', username: 'me', password: '');
+      expect(config.kind, LibraryKind.plugin);
+      // The plugin's manifest id, not an address: it is how the host finds the
+      // plugin again from a stored config.
+      expect(config.baseUrl, 'dev.groovybox.auth');
+      expect(config.displayName, 'Kugou Music');
+      expect(config.auth, {
+        'cookie': 'c1',
+        'user': 'me',
+        'providerId': 'kugou',
+      });
 
-    // A backup restores these, so the record has to survive the round trip.
-    final restored = SourceConfig.fromJson(jsonDecode(jsonEncode(config.toJson())));
-    expect(restored, isNotNull);
-    expect(restored!.kind, LibraryKind.plugin);
-    expect(restored.baseUrl, config.baseUrl);
-    expect(restored.auth, config.auth);
-  });
+      // A backup restores these, so the record has to survive the round trip.
+      final restored = SourceConfig.fromJson(
+        jsonDecode(jsonEncode(config.toJson())),
+      );
+      expect(restored, isNotNull);
+      expect(restored!.kind, LibraryKind.plugin);
+      expect(restored.baseUrl, config.baseUrl);
+      expect(restored.auth, config.auth);
+    },
+  );
 
   test('a config whose plugin is gone reports itself missing', () async {
     final host = await boot();
     // No install: the config names a plugin this machine does not have.
-    final source =
-        librarySourceFromConfig(_config('dev.groovybox.absent', 'absent'))
-            as ResolvedStreamSource;
+    final source = librarySourceFromConfig(
+      _config('dev.groovybox.absent', 'absent'),
+    ) as ResolvedStreamSource;
     expect(source, isA<PluginSource>());
 
     Matcher missing() => throwsA(

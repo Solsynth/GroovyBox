@@ -246,6 +246,8 @@
   "playerQueueHide": "Hide queue",
   "playerLyricsShow": "Show lyrics",
   "playerLyricsHide": "Hide lyrics",
+  "playerVideo": "Watch video",
+  "videoModeUnavailable": "This track has no video to watch.",
   "playerMiniShow": "Open mini player",
   "playerMiniClose": "Close mini player",
   "playerShuffle": "Shuffle",

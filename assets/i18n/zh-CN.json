@@ -245,6 +245,8 @@
   "playerQueueHide": "隐藏队列",
   "playerLyricsShow": "显示歌词",
   "playerLyricsHide": "隐藏歌词",
+  "playerVideo": "观看视频",
+  "videoModeUnavailable": "此曲目没有可观看的视频。",
   "playerMiniShow": "打开迷你播放器",
   "playerMiniClose": "关闭迷你播放器",
   "playerShuffle": "随机播放",

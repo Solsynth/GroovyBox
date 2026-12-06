@@ -34,6 +34,12 @@ class LibraryArtwork extends ConsumerWidget {
   final double radius;
   final IconData fallbackIcon;
 
+  /// How the image fills its box.
+  ///
+  /// Covers are square and fill; a wide video thumbnail is contained so the
+  /// frame is not cropped away at the sides.
+  final BoxFit fit;
+
   /// Device pixels to request regardless of the layout box.
   ///
   /// For art painted over a whole window and then made unrecognisable — the
@@ -54,6 +60,7 @@ class LibraryArtwork extends ConsumerWidget {
     this.height,
     this.radius = SolRadius.sm,
     this.fallbackIcon = Symbols.music_note_rounded,
+    this.fit = BoxFit.cover,
     this.pixelSize,
   });
 
@@ -71,6 +78,7 @@ class LibraryArtwork extends ConsumerWidget {
         height: size ?? height,
         radius: radius,
         fallbackIcon: fallbackIcon,
+        fit: fit,
       );
     }
 
@@ -93,6 +101,7 @@ class LibraryArtwork extends ConsumerWidget {
           height: null,
           radius: radius,
           fallbackIcon: fallbackIcon,
+          fit: fit,
         );
       },
     );
@@ -216,6 +225,7 @@ class _Art extends ConsumerWidget {
   final double? height;
   final double radius;
   final IconData fallbackIcon;
+  final BoxFit fit;
 
   const _Art({
     required this.sourceId,
@@ -225,6 +235,7 @@ class _Art extends ConsumerWidget {
     required this.height,
     required this.radius,
     required this.fallbackIcon,
+    required this.fit,
   });
 
   @override
@@ -267,7 +278,7 @@ class _Art extends ConsumerWidget {
     final image = switch (answer) {
       ArtworkFile(:final file) => Image.file(
         file,
-        fit: BoxFit.cover,
+        fit: fit,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),
@@ -276,7 +287,7 @@ class _Art extends ConsumerWidget {
       // a bare Image.network.
       ArtworkRemote(:final uri) => CachedNetworkImage(
         url: uri.toString(),
-        fit: BoxFit.cover,
+        fit: fit,
         pixelSize: pixels,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       ),

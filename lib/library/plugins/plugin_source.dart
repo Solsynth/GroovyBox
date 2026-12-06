@@ -23,12 +23,12 @@ import 'plugin_schema.dart';
 /// must not litter the landing page with failures. Only a declared function
 /// that fails surfaces an error.
 class PluginSource extends LibrarySource
-    implements ResolvedStreamSource, CuratedSource, CatalogueSource {
-  PluginSource(
-    this.config, {
-    required this.host,
-    this.missing = false,
-  });
+    implements
+        ResolvedStreamSource,
+        VideoStreamSource,
+        CuratedSource,
+        CatalogueSource {
+  PluginSource(this.config, {required this.host, this.missing = false});
 
   @override
   final SourceConfig config;
@@ -100,18 +100,17 @@ class PluginSource extends LibrarySource
       auth: config.auth,
       baseUrl: config.baseUrl,
       // A provider's reads are listings; a random draw is the one function
-      // whose answer is meant to differ on every call.
-      cachePolicy: fn == 'randomSongs'
+      // whose answer is meant to differ on every call. Playback URLs are
+      // minted with an expiry, so a cached HTTP answer can hand the player a
+      // dead address.
+      cachePolicy: fn == 'randomSongs' || fn == 'streamUri' || fn == 'videoUri'
           ? CachePolicy.none
           : CachePolicy.medium,
     );
   }
 
   /// An answer of `{ok: true, songs: [...]}`.
-  Future<List<LibrarySong>> _songs(
-    String fn,
-    Map<String, dynamic> args,
-  ) async {
+  Future<List<LibrarySong>> _songs(String fn, Map<String, dynamic> args) async {
     if (!_declares(fn)) return const [];
     final answer = await _call(fn, args);
     return _list(answer['songs']).map(_song).toList();
@@ -278,6 +277,27 @@ class PluginSource extends LibrarySource
   Map<String, String> streamHeaders(LibrarySong song) =>
       _streamHeaders[song.id] ?? const {};
 
+  /// A provider that declares `videoUri` can hand the player an audio+video
+  /// URL. Providers without it simply have no video mode to offer.
+  @override
+  Future<ResolvedVideoStream?> resolveVideoStream(LibrarySong song) async {
+    if (!_declares('videoUri')) return null;
+    final answer = await _call('videoUri', {'song': song.toJson()});
+    final url = _text(answer['url']);
+    if (url == null || url.isEmpty) return null;
+    final headers = answer['headers'];
+    return ResolvedVideoStream(
+      Uri.parse(url),
+      headers: headers is Map
+          ? {
+              for (final entry in headers.entries)
+                if (entry.value != null) '${entry.key}': '${entry.value}',
+            }
+          : const {},
+      aspectRatio: _double(answer['aspectRatio']),
+    );
+  }
+
   @override
   Uri? artworkUri(String? artId, {int size = 600}) {
     if (artId == null || artId.isEmpty) return null;
@@ -320,6 +340,8 @@ class PluginSource extends LibrarySource
     album: _text(json['album']),
     albumId: _text(json['albumId']),
     artId: _text(json['artId']),
+    artAspectRatio: _double(json['artAspectRatio']),
+    videoAspectRatio: _double(json['videoAspectRatio']),
     duration: _duration(json['durationMs']),
     track: _int(json['track']),
     discNumber: _int(json['discNumber']),
@@ -359,8 +381,13 @@ int? _int(Object? raw) => switch (raw) {
   _ => null,
 };
 
+double? _double(Object? raw) => switch (raw) {
+  final num value => value.toDouble(),
+  final String value => double.tryParse(value),
+  _ => null,
+};
+
 /// A missing length stays zero rather than null: [LibrarySong.duration] is not
 /// optional, and a provider that does not know is better served by "unknown"
 /// than by a number it made up.
-Duration _duration(Object? raw) =>
-    Duration(milliseconds: _int(raw) ?? 0);
+Duration _duration(Object? raw) => Duration(milliseconds: _int(raw) ?? 0);

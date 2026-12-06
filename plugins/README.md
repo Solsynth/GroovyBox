@@ -17,7 +17,7 @@ provider it declares becomes a library you can connect like any other.
 |---|---|---|
 |`kugou/`|Kugou Music|Search, stream (sq → 320 → 128), lyrics|
 |`kuwo/`|Kuwo Music|Search, stream, lyrics|
-|`bilibili/`|Bilibili|WBI-signed video search, DASH audio stream with a `Referer` header|
+|`bilibili/`|Bilibili|WBI-signed video search, DASH audio stream with a `Referer` header, and a muxed stream for video mode|
 
 Each was written against the live service in November 2026 and answers today.
 A service that changes its API breaks its plugin, not the app: the row shows
@@ -132,15 +132,23 @@ throw: the app shows the error string under the library row.
 |`recentlyAdded`|`{limit}`|`{ok, albums}`|
 |`randomSongs`|`{size}`|`{ok, songs}`|
 |`streamUri`|`{song}`|`{ok, url, headers?}` or `{ok, previewUrl}`|
+|`videoUri`|`{song}`|`{ok, url, headers?, aspectRatio?}` (muxed audio+video)|
 |`lyrics`|`{song}`|`{ok, lrc}` (`''` = none)|
 |`connect`|`{baseUrl, username, password}`|`{ok, auth}`|
 |`digest`|`{}`|`{ok, tracks?}`|
 
 Shapes: `song` is `{id, title, artist, artistId?, album?, albumId?, artId?,
-durationMs?, track?, discNumber?, year?}`; `album` is `{id, name, artist?,
-artistId?, artId?, songCount?, durationMs?, year?}`; `artist` is `{id, name,
-artId?, albumCount?}`; `playlist` is `{id, name, owner?, songCount?,
-durationMs?, artId?}`.
+artAspectRatio?, videoAspectRatio?, durationMs?, track?, discNumber?, year?}`;
+`album` is `{id, name, artist?, artistId?, artId?, songCount?, durationMs?,
+year?}`; `artist` is `{id, name, artId?, albumCount?}`; `playlist` is `{id,
+name, owner?, songCount?, durationMs?, artId?}`.
+
+`artAspectRatio` is the cover's own width/height (`1` for a sleeve, `16/9`
+for a video thumbnail); omit it for square covers. `videoAspectRatio` marks a
+song that can be watched and tells the player's video control what shape to
+expect. A provider that declares `videoUri` is asked for a muxed audio+video
+URL when the user opens video mode; answer `aspectRatio` when you know the
+real frame shape.
 
 `streamUri` answering `previewUrl` instead of `url` is how a provider says "the
 track is behind a paywall": the app plays that excerpt only when no other

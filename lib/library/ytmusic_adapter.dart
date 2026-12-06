@@ -283,6 +283,23 @@ const _kPlayerClients = [
   ),
 ];
 
+/// The one client that still answers regular videos with a muxed
+/// audio+video format. VisionOS gives separate DASH tracks, which libmpv
+/// cannot pair; the video mode needs one URL that carries both.
+const _kVideoClient = _InnertubeClient(
+  name: 'ANDROID',
+  id: 3,
+  version: '21.26.364',
+  userAgent: 'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip',
+  extraContext: {
+    'androidSdkVersion': 30,
+    'userAgent':
+        'com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip',
+    'osName': 'Android',
+    'osVersion': '11',
+  },
+);
+
 /// InnerTube search `params` values for specific entity filters.
 const _kSearchSongsParams = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
 const _kSearchAlbumsParams = 'EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D';
@@ -295,6 +312,7 @@ class YoutubeMusicSource extends LibrarySource
         RatedSource,
         CuratedSource,
         ResolvedStreamSource,
+        VideoStreamSource,
         ExtendableSource,
         SimilarSource {
   YoutubeMusicSource(this.config, {ResponseCache? cache})
@@ -1005,6 +1023,45 @@ class YoutubeMusicSource extends LibrarySource
         );
   }
 
+  /// A muxed audio+video URL for the item, when YouTube calls it a video.
+  ///
+  /// The audio response and the video response are different clients: the
+  /// audio path deliberately uses VISIONOS, while only ANDROID still returns
+  /// a single muxed MP4 for regular videos. No muxed format means no video
+  /// mode for this item, not a silent picture.
+  @override
+  Future<ResolvedVideoStream?> resolveVideoStream(LibrarySong song) async {
+    if (song.videoAspectRatio == null) return null;
+    final body = await _post(
+      'player',
+      {'videoId': song.id, 'contentCheckOk': true, 'racyCheckOk': true},
+      client: _kVideoClient,
+      includeAuth: false,
+      cacheable: false,
+    );
+    final status = _dig(body, ['playabilityStatus', 'status']);
+    if (status is String && status != 'OK') {
+      final reason = _dig(body, ['playabilityStatus', 'reason']);
+      throw LibraryException(
+        reason is String && reason.isNotEmpty
+            ? reason
+            : 'YouTube refused video playback ($status).',
+        messageKey: 'libraryYtMusicUnplayable',
+      );
+    }
+    final picked = _pickMuxedVideo(body);
+    if (picked == null) return null;
+    return ResolvedVideoStream(
+      picked.uri,
+      headers: {
+        'User-Agent': _kVideoClient.userAgent,
+        'Referer': '$_kYoutubeMusicOrigin/',
+        'Accept': '*/*',
+      },
+      aspectRatio: picked.aspectRatio,
+    );
+  }
+
   @override
   Map<String, String> streamHeaders(LibrarySong song) =>
       _streamHeaders[song.id] ?? const {};
@@ -1064,6 +1121,46 @@ class YoutubeMusicSource extends LibrarySource
     return null;
   }
 
+  /// Picks the richest muxed video format, the only shape a single-URL
+  /// video player can play. Adaptive video alone has no sound.
+  static ({Uri uri, double? aspectRatio})? _pickMuxedVideo(
+    Map<String, dynamic> body,
+  ) {
+    final streaming = body['streamingData'];
+    if (streaming is! Map) return null;
+    final formats = streaming['formats'];
+    if (formats is! List) return null;
+
+    ({Uri uri, int height, int bitrate, double? aspectRatio})? best;
+    for (final item in formats) {
+      if (item is! Map) continue;
+      final mime = item['mimeType'];
+      final url = item['url'];
+      if (mime is! String || !mime.startsWith('video/')) continue;
+      if (url is! String || url.isEmpty) continue;
+      final uri = Uri.tryParse(url);
+      if (uri == null) continue;
+      final width = (item['width'] as num?)?.toInt() ?? 0;
+      final height = (item['height'] as num?)?.toInt() ?? 0;
+      final bitrate =
+          (item['averageBitrate'] as num?)?.toInt() ??
+          (item['bitrate'] as num?)?.toInt() ??
+          0;
+      final aspect = width > 0 && height > 0 ? width / height : null;
+      if (best == null ||
+          height > best.height ||
+          (height == best.height && bitrate > best.bitrate)) {
+        best = (
+          uri: uri,
+          height: height,
+          bitrate: bitrate,
+          aspectRatio: aspect,
+        );
+      }
+    }
+    return best == null ? null : (uri: best.uri, aspectRatio: best.aspectRatio);
+  }
+
   static DateTime _streamExpiry(Uri uri) {
     final now = DateTime.now();
     final fallback = now.add(const Duration(minutes: 45));
@@ -1080,12 +1177,11 @@ class YoutubeMusicSource extends LibrarySource
   @override
   Uri? artworkUri(String? artId, {int size = 600}) {
     if (artId == null || artId.isEmpty) return null;
-    // Google usercontent thumbnails encode size as `=w120-h120-...`; rewrite
-    // to the requested square dimension when present.
-    final resized = artId.replaceFirst(
-      RegExp(r'=w\d+-h\d+[^&]*'),
-      '=w$size-h$size-l90-rj',
-    );
+    // Google usercontent thumbnails encode size as `=w120-h120-...`. Pin the
+    // width only: a YouTube Music cover is square already, while a regular
+    // video's thumbnail must keep its native 16:9 frame rather than being
+    // cropped to a square by the old `-h` half of this rewrite.
+    final resized = artId.replaceFirst(RegExp(r'=w\d+[^&]*'), '=w$size-l90-rj');
     return Uri.tryParse(resized);
   }
 
@@ -1300,6 +1396,7 @@ class YoutubeMusicSource extends LibrarySource
           artist ??= text;
         }
       }
+      final videoAspect = _videoAspectOf(item);
       songs.add(
         LibrarySong(
           sourceId: id,
@@ -1311,6 +1408,8 @@ class YoutubeMusicSource extends LibrarySource
           albumId: albumId,
           duration: _parseDuration(_runsText(item['lengthText'])),
           artId: _bestThumbnailUrl(item['thumbnail']),
+          artAspectRatio: videoAspect,
+          videoAspectRatio: videoAspect,
         ),
       );
     }
@@ -1367,6 +1466,7 @@ class YoutubeMusicSource extends LibrarySource
       }
     }
 
+    final videoAspect = _videoAspectOf(item);
     return LibrarySong(
       sourceId: id,
       id: videoId,
@@ -1377,6 +1477,8 @@ class YoutubeMusicSource extends LibrarySource
       albumId: albumId,
       duration: duration,
       artId: _bestThumbnailUrl(item['thumbnail']),
+      artAspectRatio: videoAspect,
+      videoAspectRatio: videoAspect,
     );
   }
 
@@ -1675,6 +1777,18 @@ class YoutubeMusicSource extends LibrarySource
       }
     }
     return null;
+  }
+
+  /// A video item's frame ratio, or null for an audio track.
+  ///
+  /// YouTube Music tags art tracks as `MUSIC_VIDEO_TYPE_ATV`; those keep the
+  /// square cover. Every other type (an official music video, a user upload)
+  /// is a regular video and its thumbnail is 16:9. The distinction is inside
+  /// the title's watch endpoint rather than a field of its own.
+  static double? _videoAspectOf(Object? item) {
+    final type = _findFirstString(item, 'musicVideoType');
+    if (type == null || type == 'MUSIC_VIDEO_TYPE_ATV') return null;
+    return 16 / 9;
   }
 
   static bool _isSeparator(String text) {

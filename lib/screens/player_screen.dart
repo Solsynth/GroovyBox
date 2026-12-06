@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/glass.dart';
@@ -12,12 +13,14 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/desktop/mini_player/mini_player_bridge.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/shell/dock_morph.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/player/sleep_timer.dart';
+import 'package:groovy_box/screens/video_mode.dart';
 import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -73,6 +76,31 @@ const double _kBodyTail = 300;
 /// with the window; a column narrower than this clips the first and last one,
 /// so the square above it is what gives way instead.
 const double _kControlsMinWidth = 288;
+
+/// Share of the window's height a downward swipe must cover before letting go
+/// leaves the player.
+///
+/// A quarter of the page is far enough that the pull reads as a decision, and
+/// short enough that the gesture does not have to travel the whole screen.
+const double _kSwipeLeaveFraction = 0.25;
+
+/// Downward speed, in logical pixels per second, that leaves the player even
+/// when the finger stopped short of [_kSwipeLeaveFraction].
+///
+/// A flick is a decision the distance alone cannot see; below this the page
+/// springs back rather than closing under an accidental brush.
+const double _kSwipeLeaveVelocity = 700;
+
+/// Whether the page is on a phone, where a downward swipe is the way back.
+///
+/// The gesture is for touch, not for a narrow desktop window: on a trackpad a
+/// two-finger scroll would otherwise close the player. Web is excluded rather
+/// than guessed at — a phone browser and a desktop browser share this build
+/// and cannot be told apart by the framework alone.
+bool get _isPhone =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android);
 
 /// Side of the sleeve in the compact page's docked bar.
 ///
@@ -318,6 +346,120 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// each change would otherwise be its own prefs write.
   Timer? _volumeSaveTimer;
 
+  /// The player route's transition clock, when it is mounted under one.
+  ///
+  /// The swipe scrubs this rather than translating the body inside a static
+  /// clip: the page is the dock capsule expanded, so following the finger
+  /// means shrinking the clip back towards the capsule. Letting go then hands
+  /// the same clock to the router, and the pop continues from where the
+  /// finger left it instead of starting over.
+  AnimationController? _routeController;
+
+  /// The clock the finger is currently driving, or null when no drag is live.
+  ///
+  /// Separate from [_routeController] because the route outlives the gesture:
+  /// after release the route still needs its status listener, but a new drag
+  /// must not take over a page that is already settling or leaving.
+  AnimationController? _swipeController;
+
+  /// How far, in logical pixels, the live swipe has pulled the page down.
+  ///
+  /// Tracked in distance rather than read back from the clock so pulling up
+  /// again returns the page exactly to the finger, with no accumulated drift
+  /// from repeated rounding at the animation's bounds.
+  double _swipeTravel = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final controller = route is PlayerPageRoute ? route.progress : null;
+    if (identical(controller, _routeController)) return;
+    _routeController?.removeStatusListener(_onRouteStatus);
+    _routeController = controller;
+    _routeController?.addStatusListener(_onRouteStatus);
+  }
+
+  /// Ends a scrub when the clock lands, whether it sprang back home or
+  /// collapsed into the capsule and is about to dispose.
+  ///
+  /// The transition's easing is restored here rather than in the release
+  /// handler so the pop a swipe starts is linear from the finger's last value
+  /// all the way down; switching curves halfway would show a jump.
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      DockMorphOrigin.endScrub();
+    }
+  }
+
+  /// Starts following the finger only from a fully open page.
+  ///
+  /// A drag that arrived while the push was still growing the capsule knows
+  /// nothing about where the finger started; claiming the clock there would
+  /// pull the page out from under the opening animation.
+  void _onSwipeStart(DragStartDetails details) {
+    final controller = _routeController;
+    if (controller == null || !controller.isCompleted) return;
+    _swipeController = controller;
+    _swipeTravel = 0;
+  }
+
+  void _onSwipeUpdate(DragUpdateDetails details) {
+    final controller = _swipeController;
+    if (controller == null) return;
+    final height = math.max(MediaQuery.sizeOf(context).height, 1.0);
+    // Upward movement gives back the travel already spent, so the page
+    // cannot end up lower than the finger that is holding it.
+    _swipeTravel = math.max(0.0, _swipeTravel + details.delta.dy);
+    final value = (1 - _swipeTravel / height).clamp(0.0, 1.0);
+    if (value >= 1.0) {
+      // Back to the top: the page is whole again, so the transition can take
+      // its clock back even if the finger is still down.
+      DockMorphOrigin.endScrub();
+    } else {
+      DockMorphOrigin.beginScrub();
+    }
+    controller.value = value;
+  }
+
+  void _onSwipeEnd(DragEndDetails details) {
+    final controller = _swipeController;
+    if (controller == null) return;
+    _swipeController = null;
+    final height = math.max(MediaQuery.sizeOf(context).height, 1.0);
+    final leaves =
+        _swipeTravel >= height * _kSwipeLeaveFraction ||
+        details.velocity.pixelsPerSecond.dy >= _kSwipeLeaveVelocity;
+    if (leaves) {
+      unawaited(_leaveFromSwipe(controller));
+    } else {
+      controller.forward();
+      // A pull that never moved the clock did not start a scrub, and an
+      // already-completed forward reports no new status to end one.
+      if (controller.isCompleted) DockMorphOrigin.endScrub();
+    }
+  }
+
+  void _onSwipeCancel() {
+    final controller = _swipeController;
+    _swipeController = null;
+    controller?.forward();
+    if (controller?.isCompleted ?? false) DockMorphOrigin.endScrub();
+  }
+
+  /// Lets the router finish the pop the swipe started.
+  ///
+  /// The route guard is the only thing that can say no, and a page left half
+  /// collapsed would read as a broken drag: if the pop is refused, the clock
+  /// runs home instead.
+  Future<void> _leaveFromSwipe(AnimationController controller) async {
+    final popped = await context.router.maybePop();
+    if (!popped && mounted && controller.value < controller.upperBound) {
+      controller.forward();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -369,6 +511,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void dispose() {
     _volumeSaveTimer?.cancel();
+    // A route left mid-scrub never reports a final status, so the transition
+    // must not keep the linear clip for whatever route comes next.
+    _routeController?.removeStatusListener(_onRouteStatus);
+    DockMorphOrigin.endScrub();
     _shortcutFocus.dispose();
     _morph.removeStatusListener(_onMorphStatus);
     _morphT.dispose();
@@ -589,6 +735,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
     }
 
+    // A video control belongs only where the current item really has a video
+    // and the platform has a surface to show it on.
+    final videoSource = ref.watch(librarySourceByIdProvider)[song.sourceId];
+    final videoAvailable =
+        videoPlaybackSupported &&
+        song.playing.videoAspectRatio != null &&
+        videoSource is VideoStreamSource;
+
     // A station has no length and no end, so a scrubber over it would be a
     // control with nothing to move.
     final Widget bottom = song.isRadio ? const _LiveBadge() : const Scrubber();
@@ -600,6 +754,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // only while it is needed, so a closed player holds one panel not two.
     final leaving = _swapFrom == null ? null : _paneWidget(_swapFrom!);
     final wide = isWideScreen(context);
+    // A downward swipe is a phone gesture: a desktop build keeps the corner
+    // controls and the keyboard, and a trackpad scroll must not close the
+    // player. The wide layout uses it too when the phone is turned sideways.
+    final swipeToLeave = _isPhone;
     final body = wide
         ? _WidePlayerBody(
             song: song,
@@ -693,6 +851,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: _shortcutFocus.requestFocus,
+                // The page is a sheet on a phone: pulling it down reveals the
+                // shell it grew out of. The recognizer sits above the body
+                // rather than on the artwork so a pull anywhere that is not a
+                // control or a scrolled pane closes the player; a pane or a
+                // list that can actually scroll still wins the gesture, so
+                // reading lyrics is never mistaken for leaving.
+                onVerticalDragStart: swipeToLeave ? _onSwipeStart : null,
+                onVerticalDragUpdate: swipeToLeave ? _onSwipeUpdate : null,
+                onVerticalDragEnd: swipeToLeave ? _onSwipeEnd : null,
+                onVerticalDragCancel: swipeToLeave ? _onSwipeCancel : null,
                 child: Focus(
                   focusNode: _shortcutFocus,
                   autofocus: true,
@@ -765,6 +933,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                 onPressed: () => _showView(_PlayerView.lyrics),
                                 icon: const Icon(Symbols.lyrics_rounded),
                               ),
+                              if (videoAvailable)
+                                IconButton(
+                                  tooltip: 'playerVideo'.tr(),
+                                  onPressed: () => unawaited(
+                                    openVideoMode(context, ref, song),
+                                  ),
+                                  icon: const Icon(
+                                    Symbols.smart_display_rounded,
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -831,6 +1009,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         _showView(_PlayerView.lyrics),
                                     icon: const Icon(Symbols.lyrics_rounded),
                                   ),
+                                  if (videoAvailable)
+                                    IconButton(
+                                      tooltip: 'playerVideo'.tr(),
+                                      onPressed: () => unawaited(
+                                        openVideoMode(context, ref, song),
+                                      ),
+                                      icon: const Icon(
+                                        Symbols.smart_display_rounded,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ],
@@ -920,24 +1108,48 @@ class _CompactPlayerBody extends StatelessWidget {
               0.92,
           360.0,
         );
+        // A square sleeve keeps the size it always had. A video's wide frame
+        // gets the width the page can afford and the height that follows from
+        // it, so the slot is the picture rather than a square with bars above
+        // and below it. The tail still reserves its own room first.
+        final artAspect = song.playing.artAspectRatio ?? 1;
+        final room = math.max(available - coverTail.total, 0.0);
+        final double coverWidth;
+        final double coverHeight;
+        if ((artAspect - 1).abs() <= 0.01) {
+          coverWidth = coverSize;
+          coverHeight = coverSize;
+        } else if (artAspect > 1) {
+          coverWidth = math.min(
+            math.min(contentWidth, 640.0),
+            room * artAspect * 0.92,
+          );
+          coverHeight = coverWidth / artAspect;
+        } else {
+          coverHeight = math.min(
+            math.min(room, contentWidth / artAspect) * 0.92,
+            360.0,
+          );
+          coverWidth = coverHeight * artAspect;
+        }
         // The cover end's slot is the artwork and nothing else. The words and
         // the queue, whose slot has to be as tall as the page allows, get
         // theirs from the docked capsule's reservation instead.
-        final coverSlot = coverSize;
+        final coverSlot = coverHeight;
         final dockSlot = math.max(available - dock.total, 0.0);
-        // The copy, the seek bar and the transport keep the square's width,
-        // so the column reads as one object rather than three rows of
-        // different lengths.
+        // The copy, the seek bar and the transport keep the art's width, so
+        // the column reads as one object rather than three rows of different
+        // lengths.
         final controlsWidth = math.max(
-          coverSize,
+          coverWidth,
           math.min(320.0, contentWidth),
         );
         final isRtl = Directionality.of(context) == TextDirection.rtl;
         final startRect = Rect.fromLTWH(
-          (contentWidth - coverSize) / 2,
-          (coverSlot - coverSize) / 2,
-          coverSize,
-          coverSize,
+          (contentWidth - coverWidth) / 2,
+          (coverSlot - coverHeight) / 2,
+          coverWidth,
+          coverHeight,
         );
         // The flight's landing box is the bar's own sleeve, taken from the
         // bar's arithmetic rather than from its laid-out children: the
@@ -950,7 +1162,7 @@ class _CompactPlayerBody extends StatelessWidget {
           _kDockSleeve,
         );
         final coverPixelSize = LibraryArtwork.quantizedPixelsFor(
-          coverSize,
+          math.max(coverWidth, coverHeight),
           MediaQuery.devicePixelRatioOf(context),
         );
         // Built once per layout pass, not per animation frame: the tails and
@@ -1085,7 +1297,8 @@ class _CompactPlayerBody extends StatelessWidget {
                     rect: artRect,
                     child: _Cover(
                       song: song,
-                      size: artRect.width,
+                      width: artRect.width,
+                      height: artRect.height,
                       radius: artRadius,
                       pixelSize: coverPixelSize,
                       shadowOpacity: lerpDouble(0.20, 0.06, t)!,
@@ -1412,17 +1625,27 @@ class _WidePlayerBody extends StatelessWidget {
           math.max(coverSizeAt0, coverSizeAt1),
           MediaQuery.devicePixelRatioOf(context),
         );
+        // A wide video thumbnail keeps its own frame; music stays square. The
+        // width is the measured column, and the shorter height leaves the
+        // row's remaining space for the copy rather than blank bars.
+        final artAspect = song.playing.artAspectRatio ?? 1;
+        final coverFrameHeightAt0 = artAspect > 1
+            ? coverSizeAt0 / artAspect
+            : coverSizeAt0;
+        final coverFrameHeightAt1 = artAspect > 1
+            ? coverSizeAt1 / artAspect
+            : coverSizeAt1;
         final cover = Center(
           child: AspectRatio(
-            aspectRatio: 1,
+            aspectRatio: artAspect,
             child: _Cover(song: song, size: null, pixelSize: coverPixelSize),
           ),
         );
 
-        final coverHeight = math.max(coverSizeAt0, controlsHeight);
+        final coverHeight = math.max(coverFrameHeightAt0, controlsHeight);
         final altHeight = math.max(
           (bodyHeight * 0.9).clamp(400.0, 780.0),
-          coverSizeAt1 + SolSpace.lg + controlsHeight,
+          coverFrameHeightAt1 + SolSpace.lg + controlsHeight,
         );
 
         return AnimatedBuilder(
@@ -1431,6 +1654,11 @@ class _WidePlayerBody extends StatelessWidget {
             final t = morph.value;
             final width = lerpDouble(coverFrameWidth, altFrameWidth, t)!;
             final coverSize = lerpDouble(coverSizeAt0, coverSizeAt1, t)!;
+            final coverFrameHeight = lerpDouble(
+              coverFrameHeightAt0,
+              coverFrameHeightAt1,
+              t,
+            )!;
 
             // The controls hand off rather than cross-fade in place: they are
             // on the right for the cover and under the artwork for the words,
@@ -1453,7 +1681,7 @@ class _WidePlayerBody extends StatelessWidget {
             // it is the pane's height.
             final wordsHeight = math.max(
               lerpDouble(coverHeight, altHeight, t)!,
-              coverSize + (SolSpace.lg + controlsHeight) * leftControls,
+              coverFrameHeight + (SolSpace.lg + controlsHeight) * leftControls,
             );
 
             // The leftover goes above and below rather than under the block:
@@ -1489,11 +1717,15 @@ class _WidePlayerBody extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // The square is the measurement, not a leftover:
-                            // its side is exactly the column's width, so the
+                            // The frame is the measurement, not a leftover:
+                            // its width is exactly the column's width, so the
                             // scrubber under it can never be wider than the
                             // art it rules.
-                            SizedBox.square(dimension: coverSize, child: cover),
+                            SizedBox(
+                              width: coverSize,
+                              height: coverFrameHeight,
+                              child: cover,
+                            ),
                             if (leftControls > 0)
                               ClipRect(
                                 child: Align(
@@ -1704,7 +1936,13 @@ class _DockBar extends ConsumerWidget {
 
 class _Cover extends StatelessWidget {
   final LibrarySong song;
+
+  /// A square sleeve side, used by callers that have one measurement.
   final double? size;
+
+  /// A non-square frame, used while a wide video cover morphs into the dock.
+  final double? width;
+  final double? height;
   final double radius;
   final int? pixelSize;
   final double shadowOpacity;
@@ -1713,7 +1951,9 @@ class _Cover extends StatelessWidget {
 
   const _Cover({
     required this.song,
-    required this.size,
+    this.size,
+    this.width,
+    this.height,
     this.radius = SolRadius.xl,
     this.pixelSize,
     this.shadowOpacity = 0.20,
@@ -1727,14 +1967,21 @@ class _Cover extends StatelessWidget {
     // One Hero flight for the route transition: the tag is the track itself,
     // so the same artwork flies from wherever it was showing (the dock's
     // thumbnail) into the page.
+    // A regular video's thumbnail is 16:9 while a music cover is square.
+    // Contain the wide one instead of cropping its sides away; the box keeps
+    // its own geometry so the morph and Hero flight are unchanged.
+    final wide = ((song.playing.artAspectRatio ?? 1) - 1).abs() > 0.01;
     final artwork = Hero(
       tag: 'player-artwork-${song.sourceId}-${song.playing.id}',
       child: LibraryArtwork(
         sourceId: song.sourceId,
         artId: song.artId,
         radius: radius,
-        size: size,
+        size: width == null && height == null ? size : null,
+        width: width,
+        height: height,
         pixelSize: pixelSize,
+        fit: wide ? BoxFit.contain : BoxFit.cover,
         fallbackIcon: Symbols.album,
       ),
     );
@@ -1749,7 +1996,9 @@ class _Cover extends StatelessWidget {
           ),
         ],
       ),
-      child: size == null
+      child: width != null && height != null
+          ? SizedBox(width: width, height: height, child: artwork)
+          : size == null
           ? SizedBox.expand(child: artwork)
           : SizedBox.square(dimension: size, child: artwork),
     );
@@ -1826,8 +2075,9 @@ class _TrackCopy extends ConsumerWidget {
         // is flexible and ellipsizes rather than the line growing.
         Row(
           mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment:
-              centered ? MainAxisAlignment.center : MainAxisAlignment.start,
+          mainAxisAlignment: centered
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           children: [
             Flexible(
               child: artistRef != null
@@ -2393,9 +2643,7 @@ class _SleepTimerSheet extends ConsumerWidget {
             subtitle: isCustomActive
                 ? Text('playerSleepTimerMinutes'.plural(timer.minutes))
                 : null,
-            trailing: isCustomActive
-                ? const Icon(Symbols.check_rounded)
-                : null,
+            trailing: isCustomActive ? const Icon(Symbols.check_rounded) : null,
             onTap: () async {
               final minutes = await _askCustomSleepMinutes(
                 context,

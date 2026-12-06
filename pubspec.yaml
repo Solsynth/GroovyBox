@@ -101,6 +101,7 @@ dependencies:
   # The app's one answer to "is there a network path": offline mode, the
   # dashboard swap and the scrobble queue all read the same provider.
   connectivity_plus: ^7.3.2
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:

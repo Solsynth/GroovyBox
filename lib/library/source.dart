@@ -422,6 +422,36 @@ abstract interface class ResolvedStreamSource implements LibrarySource {
   Future<Uri> resolveStreamUri(LibrarySong song);
 }
 
+/// A video stream resolved for the player's video mode.
+///
+/// The URL must carry its own audio, because the video surface plays it as one
+/// media item: a DASH video-only URL would leave the picture silent.
+class ResolvedVideoStream {
+  final Uri uri;
+  final Map<String, String> headers;
+
+  /// The stream's own width-over-height ratio, when the source knows it.
+  final double? aspectRatio;
+
+  const ResolvedVideoStream(
+    this.uri, {
+    this.headers = const {},
+    this.aspectRatio,
+  });
+}
+
+/// A library whose tracks can also be watched, not only heard.
+///
+/// The audio URL and the video URL are separate on purpose: the app streams
+/// audio through libmpv all day, while video mode uses the platform's own
+/// video surface (and may be unavailable on a platform). A source that has no
+/// video for [song] answers null; the player then shows no video control.
+abstract interface class VideoStreamSource implements LibrarySource {
+  /// A playable audio+video URL for [song], or null when this item has no
+  /// video. Throws [LibraryException] when it has one but cannot be resolved.
+  Future<ResolvedVideoStream?> resolveVideoStream(LibrarySong song);
+}
+
 /// A library backed by a store the user can browse and add from.
 ///
 /// Apple Music's account library is a subset of a much larger catalog: the

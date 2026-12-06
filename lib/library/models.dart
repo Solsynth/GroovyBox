@@ -107,6 +107,20 @@ class LibrarySong {
   /// Opaque art handle; adapters interpret it.
   final String? artId;
 
+  /// The artwork's own width-over-height ratio, when it is not a square cover.
+  ///
+  /// A regular YouTube video carries a 16:9 thumbnail while a YouTube Music
+  /// art track carries a square one. Null keeps the old square assumption, so
+  /// adapters that never emit this need no change.
+  final double? artAspectRatio;
+
+  /// The video's width-over-height ratio, when this item is a video.
+  ///
+  /// Null means there is no video to watch; the player therefore has no video
+  /// mode to offer. It is separate from [artAspectRatio] because a video may
+  /// have a square thumbnail, and a music track may borrow a wide one.
+  final double? videoAspectRatio;
+
   /// Optional MusicBrainz Recording ID or Track ID.
   final String? mbid;
 
@@ -146,6 +160,8 @@ class LibrarySong {
     this.albumArtist,
     this.albumId,
     this.artId,
+    this.artAspectRatio,
+    this.videoAspectRatio,
     this.track,
     this.discNumber,
     this.year,
@@ -192,6 +208,8 @@ class LibrarySong {
       year: year ?? other.year,
       genre: genre ?? other.genre,
       artId: artId,
+      artAspectRatio: artAspectRatio,
+      videoAspectRatio: videoAspectRatio,
       mbid: mbid ?? other.mbid,
       isRadio: isRadio,
       radioUrl: radioUrl,
@@ -210,6 +228,8 @@ class LibrarySong {
     if (albumArtist != null) 'albumArtist': albumArtist,
     if (albumId != null) 'albumId': albumId,
     if (artId != null) 'artId': artId,
+    if (artAspectRatio != null) 'artAspectRatio': artAspectRatio,
+    if (videoAspectRatio != null) 'videoAspectRatio': videoAspectRatio,
     'durationMs': duration.inMilliseconds,
     if (album != null) 'album': album,
     if (track != null) 'track': track,
@@ -234,6 +254,8 @@ class LibrarySong {
     albumArtist: json['albumArtist'] as String?,
     albumId: json['albumId'] as String?,
     artId: json['artId'] as String?,
+    artAspectRatio: (json['artAspectRatio'] as num?)?.toDouble(),
+    videoAspectRatio: (json['videoAspectRatio'] as num?)?.toDouble(),
     duration: Duration(
       milliseconds: (json['durationMs'] as num?)?.toInt() ?? 0,
     ),

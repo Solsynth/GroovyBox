@@ -102,14 +102,14 @@ class AppRouter extends RootStackRouter {
       ],
     ),
     // The player grows out of the dock capsule it was opened from: see
-    // `dockMorphTransition`. Non-opaque so the page the capsule floated over
-    // stays visible while the capsule expands.
+    // `dockMorphTransition`. The route exposes its transition clock so the
+    // phone's downward swipe can pull the same morph back into the capsule
+    // instead of translating a static page.
     CustomRoute(
       page: PlayerRoute.page,
       path: '/now-playing',
-      transitionsBuilder: dockMorphTransition,
-      duration: const Duration(milliseconds: 420),
-      reverseDuration: const Duration(milliseconds: 320),
+      customRouteBuilder: <T>(context, child, page) =>
+          PlayerPageRoute<T>(child: child, settings: page),
     ),
     AutoRoute(page: SetupRoute.page, path: '/setup'),
   ];

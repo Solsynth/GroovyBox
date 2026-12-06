@@ -111,6 +111,16 @@ class _FakeYoutubeMusic {
           final payload = <String, dynamic>{
             'playabilityStatus': {'status': 'OK'},
             'streamingData': {
+              'formats': [
+                {
+                  'itag': 18,
+                  'mimeType': 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+                  'width': 640,
+                  'height': 360,
+                  'averageBitrate': 500000,
+                  'url': 'https://cdn.example/muxed?expire=$expire',
+                },
+              ],
               'adaptiveFormats': [
                 {
                   'itag': 249,
@@ -399,6 +409,7 @@ class _FakeYoutubeMusic {
           album: 'Global Album',
           albumId: 'MPREb_global1',
           duration: '3:55',
+          musicVideoType: 'MUSIC_VIDEO_TYPE_OMV',
         ),
       ],
     };
@@ -502,6 +513,7 @@ class _FakeYoutubeMusic {
     String? album,
     String? albumId,
     String? duration,
+    String? musicVideoType,
   }) {
     final secondRuns = <Map<String, dynamic>>[];
     if (artist != null) {
@@ -535,7 +547,20 @@ class _FakeYoutubeMusic {
             'musicResponsiveListItemFlexColumnRenderer': {
               'text': {
                 'runs': [
-                  {'text': title},
+                  {
+                    'text': title,
+                    if (musicVideoType != null)
+                      'navigationEndpoint': {
+                        'watchEndpoint': {
+                          'videoId': videoId,
+                          'watchEndpointMusicSupportedConfigs': {
+                            'watchEndpointMusicConfig': {
+                              'musicVideoType': musicVideoType,
+                            },
+                          },
+                        },
+                      },
+                  },
                 ],
               },
             },
@@ -773,6 +798,8 @@ void main() {
         // Explore catalog search fans out songs, albums, playlists.
         final catalog = await source.searchCatalog('wave');
         expect(catalog.songs.single.id, 'vid-cat-hit');
+        expect(catalog.songs.single.artAspectRatio, closeTo(16 / 9, 0.001));
+        expect(catalog.songs.single.videoAspectRatio, closeTo(16 / 9, 0.001));
         expect(catalog.albums.single.id, 'MPREb_search1');
         expect(catalog.playlists.single.id, 'PL_search1');
 
@@ -836,6 +863,37 @@ void main() {
       },
     );
 
+    test('video mode resolves the muxed format and its frame ratio', () async {
+      final config = await adapter.connect(
+        baseUrl: '',
+        username: '',
+        password: '',
+      );
+      final source = adapter.sourceFor(config) as YoutubeMusicSource;
+      final song = LibrarySong(
+        sourceId: source.id,
+        id: 'vid-video-1',
+        title: 'Video Test',
+        duration: Duration.zero,
+        videoAspectRatio: 16 / 9,
+      );
+
+      final video = await source.resolveVideoStream(song);
+      expect(video, isNotNull);
+      expect(video!.uri.path, '/muxed');
+      expect(video.aspectRatio, closeTo(16 / 9, 0.001));
+      expect(video.headers['User-Agent'], contains('android.youtube'));
+
+      // A music track has no video, so the player never offers one.
+      final track = LibrarySong(
+        sourceId: source.id,
+        id: 'vid-track-1',
+        title: 'Track Test',
+        duration: Duration.zero,
+      );
+      expect(await source.resolveVideoStream(track), isNull);
+    });
+
     test('uses caption tracks as synced lyrics', () async {
       final config = await adapter.connect(
         baseUrl: '',
@@ -894,7 +952,8 @@ void main() {
           'https://lh3.googleusercontent.com/pic=w120-h120-l90-rj',
           size: 600,
         );
-        expect(art.toString(), contains('=w600-h600-l90-rj'));
+        // Width only: a video thumbnail must keep its 16:9 frame.
+        expect(art.toString(), contains('=w600-l90-rj'));
       },
     );
 

@@ -23,6 +23,8 @@ LibrarySong _song({
   String? album,
   String? albumId,
   String? artId,
+  double? artAspectRatio,
+  double? videoAspectRatio,
   Duration duration = const Duration(seconds: 266),
   String? mbid,
 }) => LibrarySong(
@@ -33,6 +35,8 @@ LibrarySong _song({
   album: album,
   albumId: albumId,
   artId: artId,
+  artAspectRatio: artAspectRatio,
+  videoAspectRatio: videoAspectRatio,
   duration: duration,
   mbid: mbid,
 );
@@ -75,8 +79,12 @@ void main() {
   test('a second source joins the same track and keeps its own id', () async {
     final (:db, :catalog) = _open();
 
-    final onJellyfin = await catalog.adopt(_song(sourceId: 'jellyfin', id: 'm1'));
-    final onSubsonic = await catalog.adopt(_song(sourceId: 'subsonic', id: 's9'));
+    final onJellyfin = await catalog.adopt(
+      _song(sourceId: 'jellyfin', id: 'm1'),
+    );
+    final onSubsonic = await catalog.adopt(
+      _song(sourceId: 'subsonic', id: 's9'),
+    );
 
     expect(onSubsonic, onJellyfin, reason: 'same song, two servers');
     expect(await db.trackCount(), 1);
@@ -126,18 +134,21 @@ void main() {
     expect(track.album, 'Parachutes');
   });
 
-  test('a thumbnail from a listing does not blank a full-sized cover', () async {
-    final (:db, :catalog) = _open();
-    await catalog.adopt(
-      _song(sourceId: 'a', id: 's1', album: 'Parachutes', artId: 'full'),
-    );
+  test(
+    'a thumbnail from a listing does not blank a full-sized cover',
+    () async {
+      final (:db, :catalog) = _open();
+      await catalog.adopt(
+        _song(sourceId: 'a', id: 's1', album: 'Parachutes', artId: 'full'),
+      );
 
-    await catalog.adopt(_song(sourceId: 'a', id: 's1'));
+      await catalog.adopt(_song(sourceId: 'a', id: 's1'));
 
-    final trackId = (await db.trackIdForLink('a', 's1'))!;
-    final link = (await db.linksOf(trackId)).single;
-    expect(link.artId, 'full', reason: 'absent metadata is not a value');
-  });
+      final trackId = (await db.trackIdForLink('a', 's1'))!;
+      final link = (await db.linksOf(trackId)).single;
+      expect(link.artId, 'full', reason: 'absent metadata is not a value');
+    },
+  );
 
   test('plays accumulate and the newest first ordering holds', () async {
     final (:db, :catalog) = _open();
@@ -147,11 +158,7 @@ void main() {
     );
 
     final morning = DateTime(2026, 1, 1, 8);
-    await catalog.recordPlay(
-      trackId: first,
-      sourceId: 'a',
-      startedAt: morning,
-    );
+    await catalog.recordPlay(trackId: first, sourceId: 'a', startedAt: morning);
     final later = await catalog.recordPlay(
       trackId: second,
       sourceId: 'a',
@@ -207,9 +214,7 @@ void main() {
     final shared = await catalog.adopt(_song(sourceId: 'a', id: 's1'));
     await catalog.adopt(_song(sourceId: 'b', id: 'other'));
     // The same song on a second server: unlinking one must not orphan it.
-    await catalog.adopt(
-      _song(sourceId: 'other', id: 'x1'),
-    );
+    await catalog.adopt(_song(sourceId: 'other', id: 'x1'));
 
     await catalog.forgetSource('a');
 
@@ -258,27 +263,39 @@ void main() {
       key('Princess of China ft. Rihanna', artist: 'Coldplay'),
       key('Princess of China', artist: 'Coldplay ft. Rihanna'),
     );
-    expect(
-      key('Halo', artist: 'Beyoncé'),
-      key('Halo', artist: 'Beyonce'),
-    );
+    expect(key('Halo', artist: 'Beyoncé'), key('Halo', artist: 'Beyonce'));
   });
 
-  test('adopting tracks across duration bucket boundary matches canonical track', () async {
-    final (:db, :catalog) = _open();
+  test(
+    'adopting tracks across duration bucket boundary matches canonical track',
+    () async {
+      final (:db, :catalog) = _open();
 
-    // 199s is bucket 39 (199 ~/ 5), 201s is bucket 40 (201 ~/ 5)
-    final first = await catalog.adopt(
-      _song(sourceId: 'src1', id: 't1', duration: const Duration(seconds: 199)),
-    );
-    final second = await catalog.adopt(
-      _song(sourceId: 'src2', id: 't2', duration: const Duration(seconds: 201)),
-    );
+      // 199s is bucket 39 (199 ~/ 5), 201s is bucket 40 (201 ~/ 5)
+      final first = await catalog.adopt(
+        _song(
+          sourceId: 'src1',
+          id: 't1',
+          duration: const Duration(seconds: 199),
+        ),
+      );
+      final second = await catalog.adopt(
+        _song(
+          sourceId: 'src2',
+          id: 't2',
+          duration: const Duration(seconds: 201),
+        ),
+      );
 
-    expect(second, first, reason: '2-second difference across bucket boundary should match');
-    expect(await db.trackCount(), 1);
-    expect(await db.linksOf(first), hasLength(2));
-  });
+      expect(
+        second,
+        first,
+        reason: '2-second difference across bucket boundary should match',
+      );
+      expect(await db.trackCount(), 1);
+      expect(await db.linksOf(first), hasLength(2));
+    },
+  );
 
   test('playback state recognizes the same track from a different source as current', () {
     final jellyfinSong = _song(
@@ -302,8 +319,16 @@ void main() {
       playing: true,
     );
 
-    expect(state.isCurrentSong(jellyfinSong), isTrue, reason: 'exact source match');
-    expect(state.isCurrentSong(subsonicSong), isTrue, reason: 'canonical match across sources');
+    expect(
+      state.isCurrentSong(jellyfinSong),
+      isTrue,
+      reason: 'exact source match',
+    );
+    expect(
+      state.isCurrentSong(subsonicSong),
+      isTrue,
+      reason: 'canonical match across sources',
+    );
 
     final differentSong = _song(
       sourceId: 'subsonic',
@@ -339,7 +364,11 @@ void main() {
       ),
     );
 
-    expect(sourceB, sourceA, reason: 'MusicBrainz ID guarantees deterministic match');
+    expect(
+      sourceB,
+      sourceA,
+      reason: 'MusicBrainz ID guarantees deterministic match',
+    );
     expect(await db.trackCount(), 1);
     expect(await db.linksOf(sourceA), hasLength(2));
   });
@@ -353,6 +382,8 @@ void main() {
       album: 'A Night at the Opera',
       albumId: 'alb-1',
       artId: 'cover-1',
+      artAspectRatio: 16 / 9,
+      videoAspectRatio: 16 / 9,
       duration: const Duration(seconds: 354),
       mbid: 'mbid-123',
     );
@@ -367,6 +398,8 @@ void main() {
     expect(restored.album, song.album);
     expect(restored.albumId, song.albumId);
     expect(restored.artId, song.artId);
+    expect(restored.artAspectRatio, song.artAspectRatio);
+    expect(restored.videoAspectRatio, song.videoAspectRatio);
     expect(restored.duration, song.duration);
     expect(restored.mbid, song.mbid);
   });
@@ -378,7 +411,12 @@ void main() {
 
     final songs = [
       _song(sourceId: 's1', id: 't1', title: 'Song 1'),
-      _song(sourceId: 's1', id: 't2', title: 'Song 2', duration: const Duration(seconds: 200)),
+      _song(
+        sourceId: 's1',
+        id: 't2',
+        title: 'Song 2',
+        duration: const Duration(seconds: 200),
+      ),
     ];
 
     await catalog.savePlaybackSession(
@@ -400,7 +438,8 @@ void main() {
 
     // Overwriting the session
     await catalog.savePlaybackSession(
-      queueJson: '[{"sourceId":"s1","id":"t1","title":"Song 1","durationMs":266000}]',
+      queueJson:
+          '[{"sourceId":"s1","id":"t1","title":"Song 1","durationMs":266000}]',
       currentIndex: 0,
       positionMs: 12000,
       durationMs: 266000,
