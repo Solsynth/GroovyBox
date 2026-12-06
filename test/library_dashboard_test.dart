@@ -9,15 +9,17 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/explore.dart';
 import 'package:groovy_box/screens/settings.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:hooks_riverpod/misc.dart' show Override;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// An Apple Music account: it curates its own shelves and reports its size.
 class _AccountSource extends LibrarySource implements CuratedSource {
-  _AccountSource(this.digestValue, this.shelves);
+  _AccountSource(this.digestValue, this.shelves, {this.albumTracks = const {}});
 
   final LibraryDigest? digestValue;
   final List<LandingShelf> shelves;
+  final Map<String, List<LibrarySong>> albumTracks;
 
   @override
   final String id = 'apple-1';
@@ -34,6 +36,10 @@ class _AccountSource extends LibrarySource implements CuratedSource {
   Future<List<LandingShelf>> landingShelves() async => shelves;
 
   @override
+  Future<List<LibrarySong>> albumSongs(String albumId) async =>
+      albumTracks[albumId] ?? const [];
+
+  @override
   Future<LibraryDigest?> digest() async => digestValue;
 
   @override
@@ -44,15 +50,42 @@ class _AccountSource extends LibrarySource implements CuratedSource {
 }
 
 class _IdlePlayback extends Playback {
+  final queues = <List<LibrarySong>>[];
+
   @override
   PlaybackState build() => const PlaybackState();
+
+  @override
+  Future<void> playQueue(List<LibrarySong> songs, {int startIndex = 0}) async {
+    queues.add(songs);
+    state = state.copyWith(queue: songs, currentIndex: startIndex);
+  }
+}
+
+class _FakeRandomSongs extends RandomSongs {
+  _FakeRandomSongs(this.songs);
+
+  final List<LibrarySong> songs;
+
+  @override
+  Future<List<LibrarySong>> build() async => songs;
+}
+
+class _FakeRecentAlbums extends RecentAlbums {
+  _FakeRecentAlbums(this.albums);
+
+  final List<LibraryAlbum> albums;
+
+  @override
+  Future<List<LibraryAlbum>> build() async => albums;
 }
 
 Future<void> _pump(
   WidgetTester tester,
   _AccountSource source,
-  Widget page,
-) async {
+  Widget page, {
+  List<Override> overrides = const [],
+}) async {
   tester.view.physicalSize = const Size(1000, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -65,6 +98,7 @@ Future<void> _pump(
         sharedPreferencesProvider.overrideWithValue(prefs),
         librarySourcesProvider.overrideWithValue([source]),
         playbackProvider.overrideWith(_IdlePlayback.new),
+        ...overrides,
       ],
       child: MaterialApp(theme: createAppThemeSet().light, home: page),
     ),
@@ -178,6 +212,149 @@ void main() {
     expect(find.text('Recommended albums'), findsOneWidget);
     expect(find.text('Bronco'), findsOneWidget);
     expect(find.text('Orville Peck'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a shelf of album recommendations plays every record in order', (
+    tester,
+  ) async {
+    const first = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-1',
+      title: 'Kansas',
+      duration: Duration(minutes: 3),
+    );
+    const second = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-2',
+      title: 'Daytona Sand',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(
+        null,
+        [
+          LandingShelf(
+            title: 'Recommended albums',
+            sourceId: 'apple-1',
+            albums: const [
+              LibraryAlbum(
+                sourceId: 'apple-1',
+                id: 'album-1',
+                name: 'Bronco',
+                duration: Duration.zero,
+              ),
+              LibraryAlbum(
+                sourceId: 'apple-1',
+                id: 'album-2',
+                name: 'Stampede',
+                duration: Duration.zero,
+              ),
+            ],
+          ),
+        ],
+        albumTracks: const {
+          'album-1': [first],
+          'album-2': [second],
+        },
+      ),
+      const ExploreScreen(),
+    );
+
+    // The covers alone are not a queue: the header action reads the records
+    // and hands the transport every track, in the shelf's own order.
+    await tester.tap(find.text('Play all'));
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.map((song) => song.title), [
+      'Kansas',
+      'Daytona Sand',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the made-for-you shelf plays its whole draw', (tester) async {
+    const first = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'draw-1',
+      title: 'Kansas',
+      duration: Duration(minutes: 3),
+    );
+    const second = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'draw-2',
+      title: 'Daytona Sand',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(null, const []),
+      const ExploreScreen(),
+      overrides: [
+        randomSongsProvider.overrideWith(
+          () => _FakeRandomSongs(const [first, second]),
+        ),
+      ],
+    );
+
+    await tester.tap(find.text('Play all'));
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.map((song) => song.title), [
+      'Kansas',
+      'Daytona Sand',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the recently added shelf plays every record it lists', (
+    tester,
+  ) async {
+    const track = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'recent-track',
+      title: 'Kansas',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(
+        null,
+        const [],
+        albumTracks: const {
+          'album-1': [track],
+        },
+      ),
+      const ExploreScreen(),
+      overrides: [
+        recentAlbumsProvider.overrideWith(
+          () => _FakeRecentAlbums(const [
+            LibraryAlbum(
+              sourceId: 'apple-1',
+              id: 'album-1',
+              name: 'Bronco',
+              duration: Duration.zero,
+            ),
+          ]),
+        ),
+      ],
+    );
+
+    // The action reads the records the grid lists rather than opening them.
+    await tester.tap(find.text('Play all').last);
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.single.title, 'Kansas');
     expect(tester.takeException(), isNull);
   });
 

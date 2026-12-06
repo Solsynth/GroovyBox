@@ -67,6 +67,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     // nothing here and the shelves below carry it.
     final curated = ref.watch(landingShelvesProvider);
     final servers = ref.watch(librarySourcesProvider);
+    // A section's header action can need the shelf itself, not just its key:
+    // "play all" reads the records and playlists the shelf names.
+    final curatedByKey = {
+      for (final shelf in curated.value ?? const <LandingShelf>[])
+        DashboardSections.curated(shelf.sourceId, shelf.title): shelf,
+    };
 
     void refreshAll() {
       ref.read(recentAlbumsProvider.notifier).refresh();
@@ -139,7 +145,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                       id: key,
                       title: shelf.title,
                       subtitle: shelf.source,
-                      trailing: _trailingFor(context, key),
+                      trailing: _trailingFor(
+                        context,
+                        key,
+                        curatedShelf: curatedByKey[key],
+                        randomSongs: randomSongs.value ?? const [],
+                        recentAlbums: recentAlbums.value ?? const [],
+                      ),
                       builder: () => _bodyFor(
                         key,
                         shelf,
@@ -156,21 +168,61 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   /// The one action a section's header offers, when it has one.
-  Widget? _trailingFor(BuildContext context, String key) => switch (key) {
-    DashboardSections.smartShuffle => _shuffleActions(context),
-    DashboardSections.forYou => TextButton.icon(
-      onPressed: () => ref.read(randomSongsProvider.notifier).refresh(),
-      icon: const Icon(Symbols.shuffle_rounded, size: 18),
-      label: Text('exploreShuffle'.tr()),
-    ),
-    DashboardSections.recentlyAdded => TextButton(
-      // The collection is the tab beside this one; selecting it is the same
-      // move the bottom bar makes.
-      onPressed: () => _openLibrary(context),
-      child: Text('exploreSeeAll'.tr()),
-    ),
-    _ => null,
-  };
+  Widget? _trailingFor(
+    BuildContext context,
+    String key, {
+    LandingShelf? curatedShelf,
+    List<LibrarySong> randomSongs = const [],
+    List<LibraryAlbum> recentAlbums = const [],
+  }) {
+    // The account's own shelves are the ones that mix records with tracks, so
+    // they are the ones that need a queue assembled from what the cards name.
+    if (curatedShelf != null) {
+      final playable =
+          curatedShelf.songs.isNotEmpty ||
+          curatedShelf.albums.isNotEmpty ||
+          curatedShelf.playlists.isNotEmpty;
+      return playable
+          ? ShelfPlayAllButton(
+              songs: curatedShelf.songs,
+              albums: curatedShelf.albums,
+              playlists: curatedShelf.playlists,
+            )
+          : null;
+    }
+    return switch (key) {
+      DashboardSections.smartShuffle => _shuffleActions(context),
+      // "Made for you" is a draw from every library, so its header plays the
+      // same run the cards show; "Shuffle" still redraws that run.
+      DashboardSections.forYou => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (randomSongs.isNotEmpty) ShelfPlayAllButton(songs: randomSongs),
+          TextButton.icon(
+            onPressed: () => ref.read(randomSongsProvider.notifier).refresh(),
+            icon: const Icon(Symbols.shuffle_rounded, size: 18),
+            label: Text('exploreShuffle'.tr()),
+          ),
+        ],
+      ),
+      // The newest records are the other shelf assembled from every library.
+      // "Play all" reads their tracks on press; "See all" still opens the
+      // collection tab.
+      DashboardSections.recentlyAdded => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (recentAlbums.isNotEmpty) ShelfPlayAllButton(albums: recentAlbums),
+          TextButton(
+            // The collection is the tab beside this one; selecting it is the
+            // same move the bottom bar makes.
+            onPressed: () => _openLibrary(context),
+            child: Text('exploreSeeAll'.tr()),
+          ),
+        ],
+      ),
+      _ => null,
+    };
+  }
 
   /// The smart shuffle's three moves: play it, draw another, or go to the page
   /// that explains it. The first two act on the one shared plan, so the shelf

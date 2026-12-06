@@ -418,6 +418,146 @@ class PlaylistShelf extends StatelessWidget {
   }
 }
 
+/// Turns a shelf into one queue.
+///
+/// A shelf of album covers has no tracks to play until its records are read,
+/// and reading them while the page loads would make every visit pay for a
+/// queue the user may never start. The button does that work on press instead:
+/// it reads the shelf's albums and playlists through the same providers their
+/// own pages use, then starts the run in the order the shelf is drawn — its
+/// songs, then each record, then each playlist.
+///
+/// A record that fails to answer is skipped rather than taking the rest of the
+/// shelf with it; the queue is whatever could be read.
+class ShelfPlayAllButton extends ConsumerStatefulWidget {
+  final List<LibrarySong> songs;
+  final List<LibraryAlbum> albums;
+  final List<LibraryPlaylist> playlists;
+
+  const ShelfPlayAllButton({
+    super.key,
+    this.songs = const [],
+    this.albums = const [],
+    this.playlists = const [],
+  });
+
+  @override
+  ConsumerState<ShelfPlayAllButton> createState() => _ShelfPlayAllButtonState();
+}
+
+class _ShelfPlayAllButtonState extends ConsumerState<ShelfPlayAllButton> {
+  bool _busy = false;
+
+  Future<void> _play() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    // These providers are auto-disposed: a bare read would let them go before
+    // the answer arrived. Hold each one open for the length of the read.
+    final held = <ProviderSubscription<AsyncValue<List<LibrarySong>>>>[];
+
+    Future<List<LibrarySong>> readAlbum(LibraryAlbum album) {
+      final provider = albumTracksProvider((
+        album: (sourceId: album.sourceId, id: album.id),
+        title: album.name,
+      ));
+      held.add(ref.listenManual(provider, (_, _) {}));
+      return _read(() => ref.read(provider.future), album.name);
+    }
+
+    Future<List<LibrarySong>> readPlaylist(LibraryPlaylist playlist) {
+      final provider = playlistSongsProvider((
+        sourceId: playlist.sourceId,
+        id: playlist.id,
+      ));
+      held.add(ref.listenManual(provider, (_, _) {}));
+      return _read(() => ref.read(provider.future), playlist.name);
+    }
+
+    try {
+      final records = await _readAll(widget.albums, readAlbum);
+      final lists = await _readAll(widget.playlists, readPlaylist);
+      if (!mounted) return;
+
+      final queue = <LibrarySong>[];
+      final seen = <String>{};
+      for (final song in [
+        ...widget.songs,
+        for (final record in records) ...record,
+        for (final list in lists) ...list,
+      ]) {
+        // A shelf can name the same track twice — a song and the record it is
+        // on, or a deluxe and its standard edition. Play it once.
+        if (seen.add('${song.sourceId}\u0000${song.id}')) queue.add(song);
+      }
+      if (queue.isEmpty) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(SnackBar(content: Text('dashboardPlayAllEmpty'.tr())));
+        return;
+      }
+      ref.read(playbackProvider.notifier).playQueue(queue);
+    } finally {
+      for (final subscription in held) {
+        subscription.close();
+      }
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// One shelf item's tracks, or nothing when its own read failed.
+  Future<List<LibrarySong>> _read(
+    Future<List<LibrarySong>> Function() read,
+    String name,
+  ) async {
+    try {
+      return await read();
+    } catch (error) {
+      debugPrint('[Dashboard] play all: "$name": $error');
+      return const [];
+    }
+  }
+
+  /// Reads [items] a few at a time, in the shelf's order.
+  ///
+  /// A shelf can name dozens of records; asking every one at once is how a
+  /// store starts refusing requests. The answers are placed by their item's
+  /// position, so the queue follows the shelf even when a later read lands
+  /// first.
+  Future<List<List<LibrarySong>>> _readAll<T>(
+    List<T> items,
+    Future<List<LibrarySong>> Function(T item) read,
+  ) async {
+    const inFlight = 6;
+    final results = List<List<LibrarySong>>.filled(items.length, const []);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < items.length) {
+        final index = next++;
+        results[index] = await read(items[index]);
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < inFlight && i < items.length; i++) worker(),
+    ]);
+    return results;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: _busy ? null : _play,
+      icon: _busy
+          ? const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Symbols.play_arrow_rounded, size: 18),
+      label: Text('dashboardPlayAll'.tr()),
+    );
+  }
+}
+
 class _PlaylistCoverCard extends StatefulWidget {
   final LibraryPlaylist playlist;
   final VoidCallback onTap;

@@ -259,6 +259,8 @@
   "dashboardPinEmpty": "This playlist has no tracks yet.",
   "dashboardSourceEveryLibrary": "From every library",
   "dashboardSourceSolink": "Solink",
+  "dashboardPlayAll": "Play all",
+  "dashboardPlayAllEmpty": "Nothing on this shelf can be played right now.",
   "exploreMadeForYou": "Made for you",
   "exploreShuffle": "Shuffle",
   "shuffleTitle": "Smart shuffle",

@@ -258,6 +258,8 @@
   "dashboardPinEmpty": "这个歌单还没有曲目。",
   "dashboardSourceEveryLibrary": "来自全部曲库",
   "dashboardSourceSolink": "索尔之链",
+  "dashboardPlayAll": "播放全部",
+  "dashboardPlayAllEmpty": "这个分区暂时没有可播放的曲目。",
   "exploreMadeForYou": "为你准备",
   "exploreShuffle": "换一批",
   "shuffleTitle": "智能随机",
