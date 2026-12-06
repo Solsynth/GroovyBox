@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The application label must be a resource, not a literal: MusicKit's
+         SDKUriHandlerActivity reads ApplicationInfo.labelRes and calls
+         getString() on it. A literal label leaves labelRes at 0 and crashes
+         the activity with Resources$NotFoundException when Apple Music
+         returns the auth result. -->
+    <string name="app_name">GroovyBox</string>
+</resources>
