@@ -40,6 +40,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Apple's SDKUriHandlerActivity extends AppCompatActivity but the
+             AAR declares it without a theme, so it inherits this app's
+             non-AppCompat NormalTheme and crashes in onPostCreate. Merge the
+             SDK's own AppCompat theme onto it. -->
+        <activity
+            android:name="com.apple.android.sdk.authentication.SDKUriHandlerActivity"
+            android:theme="@style/MusicKitAuthTheme"
+            tools:node="merge" />
         <activity
             android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
             android:exported="true"
