@@ -87,7 +87,8 @@ class PulsarClient {
   PulsarClient({required this.dio, required String baseUrl})
     : _basePath = '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/pulsar',
       _siteBase = baseUrl.replaceAll(RegExp(r'/+$'), ''),
-      _shareBase = _shareBaseOf(baseUrl);
+      // The share now handled by the FlaotLand
+      _shareBase = "https://solian.app/share";
 
   final Dio dio;
   final String _basePath;
@@ -100,14 +101,6 @@ class PulsarClient {
   /// `mu.solian.app` where the API says `api.solian.app`. Blade routes
   /// `/m/:id` straight through to Pulsar with no auth.
   final String _shareBase;
-
-  /// Rewrites an `api.`-prefixed API host into the public share host; any
-  /// other base passes through unchanged.
-  static String _shareBaseOf(String apiBase) {
-    final base = apiBase.replaceAll(RegExp(r'/+$'), '');
-    final match = RegExp(r'^(https?://)api\.(.+)').firstMatch(base);
-    return match == null ? base : '${match.group(1)}mu.${match.group(2)}';
-  }
 
   Map<String, String> _headers(OAuthSession session) => {
     'Accept': 'application/json',
@@ -308,7 +301,10 @@ class PulsarClient {
   /// overlays live Pulsar presence from `/pulsar/presence/friends/activities`.
   Future<List<FriendListening>> friendsListening(OAuthSession session) async {
     List<dynamic>? data;
-    for (final path in ['/stargate/friends/overview', '/api/friends/overview']) {
+    for (final path in [
+      '/stargate/friends/overview',
+      '/api/friends/overview',
+    ]) {
       try {
         data = await _send<List<dynamic>>(
           () => dio.get<List<dynamic>>(
@@ -558,10 +554,7 @@ class PulsarClient {
 
   /// The signed-in account's own review on one item, or null when the
   /// account has not reviewed it (the server answers 404).
-  Future<PulsarReview?> myReview(
-    OAuthSession session,
-    String catalogId,
-  ) async {
+  Future<PulsarReview?> myReview(OAuthSession session, String catalogId) async {
     try {
       final data = await _send<Map<String, dynamic>>(
         () => dio.get<Map<String, dynamic>>(
@@ -832,10 +825,7 @@ class PulsarClient {
   }
 
   /// Withdraws this account's contribution.
-  Future<void> deleteLyricContribution(
-    OAuthSession session,
-    String id,
-  ) async {
+  Future<void> deleteLyricContribution(OAuthSession session, String id) async {
     await _send<Object?>(
       () => dio.delete<Object?>(
         '$_basePath/lyrics/$id',

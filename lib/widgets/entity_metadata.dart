@@ -1,7 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
-import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///
 /// Facts, prose and links used to be three sibling widgets with three gutters
 /// and two headers, which read as three unrelated notes. They are one thing,
-/// so they share one card and one rhythm: a compact dateline of facts, the
+/// so they share one header and one rhythm: a compact dateline of facts, the
 /// prose beneath it, and a quiet footer carrying the source and the outward
 /// links. The article the prose was drawn from is not drawn twice.
 class EntityOverview extends StatelessWidget {
@@ -81,70 +80,67 @@ class EntityOverview extends StatelessWidget {
             SolSpace.xxl,
             SolSpace.sm,
           ),
-          child: IslandCard(
-            padding: const EdgeInsets.all(SolSpace.xl),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (hasFacts)
-                  Wrap(
-                    spacing: SolSpace.sm,
-                    runSpacing: SolSpace.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (dateline.isNotEmpty)
-                        Text(
-                          dateline,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            letterSpacing: 0.1,
-                          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hasFacts)
+                Wrap(
+                  spacing: SolSpace.sm,
+                  runSpacing: SolSpace.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (dateline.isNotEmpty)
+                      Text(
+                        dateline,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          letterSpacing: 0.1,
                         ),
-                      for (final genre in genres) _FactPill(label: genre),
-                    ],
-                  ),
-                if (prose != null) ...[
-                  if (hasFacts) const SizedBox(height: SolSpace.lg),
-                  // A liner note is read, not skimmed: cap the measure so a
-                  // wide window does not turn a paragraph into a long line.
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: Text(
-                      prose,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        height: 1.6,
                       ),
+                    for (final genre in genres) _FactPill(label: genre),
+                  ],
+                ),
+              if (prose != null) ...[
+                if (hasFacts) const SizedBox(height: SolSpace.lg),
+                // A liner note is read, not skimmed: cap the measure so a
+                // wide window does not turn a paragraph into a long line.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Text(
+                    prose,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      height: 1.6,
                     ),
                   ),
-                ],
-                if (hasFooter) ...[
-                  if (hasFacts || prose != null)
-                    const SizedBox(height: SolSpace.lg),
-                  Wrap(
-                    spacing: SolSpace.sm,
-                    runSpacing: SolSpace.xs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (source != null)
-                        Padding(
-                          padding: const EdgeInsets.only(right: SolSpace.xs),
-                          child: Text(
-                            'entityProseSource'.tr(args: [source]),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant.withValues(
-                                alpha: 0.72,
-                              ),
+                ),
+              ],
+              if (hasFooter) ...[
+                if (hasFacts || prose != null)
+                  const SizedBox(height: SolSpace.lg),
+                Wrap(
+                  spacing: SolSpace.sm,
+                  runSpacing: SolSpace.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (source != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: SolSpace.xs),
+                        child: Text(
+                          'entityProseSource'.tr(args: [source]),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant.withValues(
+                              alpha: 0.72,
                             ),
                           ),
                         ),
-                      for (final link in links)
-                        _LinkButton(label: _labelOf(link), url: link.url),
-                    ],
-                  ),
-                ],
+                      ),
+                    for (final link in links)
+                      _LinkButton(label: _labelOf(link), url: link.url),
+                  ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ],
