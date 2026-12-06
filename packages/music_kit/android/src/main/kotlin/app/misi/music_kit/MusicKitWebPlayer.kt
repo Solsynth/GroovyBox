@@ -290,6 +290,12 @@ class MusicKitWebPlayer(
             "READY" -> {
                 ready = true
                 readAuth(data)
+                Log.i(
+                    TAG,
+                    "READY: isAuthorized=${data?.optBoolean("isAuthorized")} " +
+                        "tokenLength=${musicUserToken.length} " +
+                        "storefront=${data?.optString("storefrontId").orEmpty()}"
+                )
                 if (pendingAuth != null) {
                     if (musicUserToken.isNotEmpty() &&
                         data?.optBoolean("isAuthorized") == true
@@ -304,6 +310,12 @@ class MusicKitWebPlayer(
             }
             "AUTH_CHANGED" -> {
                 readAuth(data)
+                Log.i(
+                    TAG,
+                    "AUTH_CHANGED: isAuthorized=${data?.optBoolean("isAuthorized")} " +
+                        "tokenLength=${musicUserToken.length} " +
+                        "storefront=${data?.optString("storefrontId").orEmpty()}"
+                )
                 completeAuth()
             }
             "STATE_CHANGED" -> {
