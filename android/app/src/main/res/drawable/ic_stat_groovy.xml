@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Notification small icon: the same mono note as the themed launcher
+         layer, sized to the 24dp status-bar slot. Transparent background and
+         a white silhouette so Android can tint it for the system theme. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.03,1.53h2.08v21h-2.08z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.03,1.53h8.36v4.09h-8.36z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8.86,17.28m-5.25,0a5.25,5.25 0 1,0 10.5,0a5.25,5.25 0 1,0 -10.5,0" />
+</vector>

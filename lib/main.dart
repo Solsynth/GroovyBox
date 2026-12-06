@@ -137,6 +137,10 @@ Future<void> main() async {
       // before the widget tree exists, so the singleton translator is used;
       // Android keeps the name from the first run anyway.
       androidNotificationChannelName: 'notificationChannelName'.tr(),
+      // The status bar draws small icons as a tinted alpha mask, so the
+      // full-colour launcher icon would come out as a solid blob. The drawable
+      // is the same transparent mono note used for Android 13 themed icons.
+      androidNotificationIcon: 'drawable/ic_stat_groovy',
       androidNotificationOngoing: true,
       // Covers are served by the library at whatever size is asked for; the
       // notification never needs more than a thumbnail.
