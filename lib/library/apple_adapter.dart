@@ -770,6 +770,10 @@ class AppleMusicSource extends LibrarySource
             'id': song.id,
             'kind': 'song',
             if (isLibrary) 'isLibrary': true,
+            // MusicKit JS resolves catalog ids; a library id is not a
+            // playable store id. Carry the paired catalog id so the web
+            // player can queue the track.
+            if (song.catalogId != null) 'catalogId': song.catalogId,
           },
         },
       };

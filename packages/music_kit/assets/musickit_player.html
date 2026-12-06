@@ -410,19 +410,21 @@
           case 'SET_QUEUE': {
             const itemType = String(payload.itemType || 'songs').toLowerCase();
             const items = Array.isArray(payload.items) ? payload.items : [];
-            const libraryIds = [];
-            const catalogIds = [];
+            const ids = [];
             items.forEach(function (entry) {
-              const id = typeof entry === 'string'
-                ? entry
-                : (entry && entry.id ? String(entry.id) : null);
-              if (!id) return;
-              const isLibrary = entry && entry.attributes &&
-                entry.attributes.playParams &&
-                entry.attributes.playParams.isLibrary === true;
-              (isLibrary ? libraryIds : catalogIds).push(id);
+              if (typeof entry === 'string') {
+                ids.push(entry);
+                return;
+              }
+              if (!entry) return;
+              const attrs = entry.attributes || {};
+              const playParams = attrs.playParams || {};
+              // Library ids (i.…) are not playable queue ids for MusicKit
+              // JS. The paired catalog id is what the store resolves; fall
+              // back to the item id only when there is nothing else.
+              const id = playParams.catalogId || entry.id;
+              if (id) ids.push(String(id));
             });
-            const ids = catalogIds.concat(libraryIds);
             const startWith = typeof payload.startingAt === 'number' ? payload.startingAt : 0;
 
             if (ids.length === 0) {
@@ -430,9 +432,6 @@
               return { ok: true };
             }
 
-            const firstIsLibrary = items.length > 0 && items[0] &&
-              items[0].attributes && items[0].attributes.playParams &&
-              items[0].attributes.playParams.isLibrary === true;
             // Omit startWith at zero: MusicKit JS resolves it as a queue item
             // id, and item 0 does not exist until setQueue has populated the
             // queue (it threw "reading 'id' of undefined").
@@ -444,14 +443,19 @@
               descriptor.album = ids[0];
             } else if (itemType === 'playlists' || itemType === 'playlist') {
               descriptor.playlist = ids[0];
-            } else if (firstIsLibrary && libraryIds.length > 0) {
-              // The account's own tracks live in a different namespace from
-              // the store's; MusicKit JS resolves them through librarySongs.
-              descriptor.librarySongs = libraryIds;
             } else {
-              descriptor.songs = catalogIds.length > 0 ? catalogIds : libraryIds;
+              descriptor.songs = ids;
             }
-            await musicInstance.setQueue(descriptor);
+            try {
+              await musicInstance.setQueue(descriptor);
+            } catch (err) {
+              throw {
+                code: (err && err.code) || 'ERR_QUEUE',
+                message: ((err && err.message) || String(err)) +
+                  ' (itemType=' + itemType + ', ids=' + ids.length +
+                  ', first=' + (ids[0] || '') + ')',
+              };
+            }
             emitEvent('QUEUE_CHANGED', serializeQueue(musicInstance));
             return { ok: true };
           }
