@@ -768,15 +768,39 @@ class LibraryDatabase extends _$LibraryDatabase {
       "SELECT COALESCE(NULLIF(TRIM(t.artist), ''), 'Unknown artist') AS name, "
       'COUNT(*) AS plays, COALESCE(SUM(p.listened_ms), 0) AS listened '
       'FROM play_events p JOIN tracks t ON t.id = p.track_id '
-      'GROUP BY name ORDER BY plays DESC, listened DESC LIMIT ?',
-      variables: [Variable.withInt(limit)],
+      'GROUP BY name',
     ).get();
+    final counts = <String, ({String name, int plays, int listenedMs})>{};
+    for (final row in rows) {
+      final rawName = row.read<String>('name');
+      final plays = row.read<int>('plays');
+      final listenedMs = row.read<int>('listened');
+      final names = rawName == 'Unknown artist'
+          ? const ['Unknown artist']
+          : splitArtistNames(rawName);
+      for (final name in names) {
+        final key = name.toLowerCase();
+        final prev = counts[key];
+        counts[key] = prev == null
+            ? (name: name, plays: plays, listenedMs: listenedMs)
+            : (
+                name: prev.name,
+                plays: prev.plays + plays,
+                listenedMs: prev.listenedMs + listenedMs,
+              );
+      }
+    }
+    final sorted = counts.values.toList()
+      ..sort((a, b) {
+        final byPlays = b.plays.compareTo(a.plays);
+        return byPlays != 0 ? byPlays : b.listenedMs.compareTo(a.listenedMs);
+      });
     return [
-      for (final row in rows)
+      for (final entry in sorted.take(limit))
         (
-          name: row.read<String>('name'),
-          plays: row.read<int>('plays'),
-          listened: Duration(milliseconds: row.read<int>('listened')),
+          name: entry.name,
+          plays: entry.plays,
+          listened: Duration(milliseconds: entry.listenedMs),
         ),
     ];
   }

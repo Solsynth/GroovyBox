@@ -18,6 +18,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/player/sleep_timer.dart';
+import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
@@ -1649,13 +1650,12 @@ class _DockBar extends StatelessWidget {
                             if (playing.artistId != null && !playing.isRadio)
                               _CreditLink(
                                 label: playing.artist ?? playing.subtitle,
-                                onTap: () => context.router.push(
-                                  ArtistDetailRoute(
-                                    sourceId: playing.sourceId,
-                                    artistId: playing.artistId!,
-                                    artistName:
-                                        playing.artist ?? playing.subtitle,
-                                  ),
+                                onTap: () => openArtistFromCredit(
+                                  context,
+                                  sourceId: playing.sourceId,
+                                  artistId: playing.artistId,
+                                  artistName:
+                                      playing.artist ?? playing.subtitle,
                                 ),
                               )
                             else
@@ -1829,12 +1829,11 @@ class _TrackCopy extends ConsumerWidget {
               child: artistRef != null
                   ? _CreditLink(
                       label: playing.artist ?? playing.subtitle,
-                      onTap: () => context.router.push(
-                        ArtistDetailRoute(
-                          sourceId: artistRef.sourceId,
-                          artistId: artistRef.id,
-                          artistName: playing.artist ?? playing.subtitle,
-                        ),
+                      onTap: () => openArtistFromCredit(
+                        context,
+                        sourceId: artistRef.sourceId,
+                        artistId: artistRef.id,
+                        artistName: playing.artist ?? playing.subtitle,
                       ),
                     )
                   : _CreditText(label: playing.subtitle, centered: centered),
@@ -2041,12 +2040,11 @@ class _TrackMoreMenu extends ConsumerWidget {
           // opens like any other track's.
           onPressed: song.playing.artistId == null || song.playing.isRadio
               ? null
-              : () => context.router.push(
-                  ArtistDetailRoute(
-                    sourceId: song.sourceId,
-                    artistId: song.playing.artistId!,
-                    artistName: song.playing.artist ?? song.playing.subtitle,
-                  ),
+              : () => openArtistFromCredit(
+                  context,
+                  sourceId: song.sourceId,
+                  artistId: song.playing.artistId,
+                  artistName: song.playing.artist ?? song.playing.subtitle,
                 ),
           child: Text('playerGoToArtist'.tr()),
         ),

@@ -190,6 +190,34 @@ const matchingDurationTolerance = Duration(seconds: 4);
 /// [TrackIdentity], and so `"Yellow - Live"` and `"Yellow"` meet.
 String trackTitleKey(String title) => _normalize(title, isTitle: true);
 
+/// Splits a joined artist credit string (e.g. `"周杰伦 & 费玉清"`, `"A / B"`,
+/// `"A, B"`, `"A feat. B"`, `"A × B"`) into individual artist names,
+/// deduplicated case-insensitively in order of appearance.
+List<String> splitArtistNames(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty) return const [];
+  final parts = trimmed.split(_artistSplitRegex);
+  final seen = <String>{};
+  final result = <String>[];
+  for (final part in parts) {
+    final cleaned = part.trim();
+    if (cleaned.isEmpty) continue;
+    final key = cleaned.toLowerCase();
+    if (seen.add(key)) result.add(cleaned);
+  }
+  return result.isEmpty ? [trimmed] : result;
+}
+
+/// Separators between multiple credited artists across Apple Music, NetEase,
+/// Subsonic, Jellyfin, and local tags.
+final _artistSplitRegex = RegExp(
+  r'\s*(?:[&＆/、;；×]|(?<![Tt]yler),\s*(?![Tt]he\s+[Cc]reator\b))\s*|\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|x)\s+',
+  caseSensitive: false,
+);
+
+/// Connector words that join multiple artists without naming any of them.
+const _artistConnectorWords = {'and', 'with', 'vs', 'x', 'feat', 'ft', 'featuring'};
+
 /// The artist credit as its normalized words, for comparing two credits.
 ///
 /// Not the squeezed fingerprint key: `"Simon & Garfunkel"` and `"Simon
@@ -203,7 +231,7 @@ Set<String> trackArtistWords(String? artist) {
   ).toLowerCase();
   return {
     for (final word in stripped.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
-      if (word.isNotEmpty) word,
+      if (word.isNotEmpty && !_artistConnectorWords.contains(word)) word,
   };
 }
 

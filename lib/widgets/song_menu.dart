@@ -9,6 +9,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -189,12 +190,11 @@ List<List<SongMenuItem>> buildSongMenuSections(
       icon: Symbols.person_rounded,
       onSelected: track.artistId == null || track.isRadio
           ? null
-          : () => context.router.push(
-              ArtistDetailRoute(
-                sourceId: song.sourceId,
-                artistId: track.artistId!,
-                artistName: track.artist ?? track.subtitle,
-              ),
+          : () => openArtistFromCredit(
+              context,
+              sourceId: song.sourceId,
+              artistId: track.artistId,
+              artistName: track.artist ?? track.subtitle,
             ),
     ),
     SongMenuItem(

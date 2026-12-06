@@ -18,6 +18,7 @@ import '../data/local/library_database.dart';
 import 'lyrics.dart';
 import 'models.dart';
 import 'source.dart';
+import 'track_identity.dart';
 
 /// The directory the source joins: relative ids from the database resolve
 /// against it.
@@ -52,9 +53,9 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
     id: row.path,
     title: row.title,
     artist: row.artist,
-    // The local source groups artists by their lowercase name, and the
-    // artist page addresses that group with it — the name *is* the id here.
-    artistId: row.artist?.trim().toLowerCase(),
+    // The local source groups artists by their lowercase individual name, and
+    // the artist page addresses that group with it — the name *is* the id here.
+    artistId: splitArtistNames(row.artist).firstOrNull?.toLowerCase(),
     album: row.album,
     albumId: row.albumKey,
     artId: row.artPath,
@@ -110,17 +111,20 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
   Future<List<LibraryArtist>> artists() async {
     final rows = await _rows();
     final grouped = <String, List<LocalFileRow>>{};
+    final displayNames = <String, String>{};
     for (final row in rows) {
-      final name = row.artist?.trim();
-      if (name == null || name.isEmpty) continue;
-      grouped.putIfAbsent(name.toLowerCase(), () => []).add(row);
+      for (final name in splitArtistNames(row.artist)) {
+        final key = name.toLowerCase();
+        displayNames.putIfAbsent(key, () => name);
+        grouped.putIfAbsent(key, () => []).add(row);
+      }
     }
     return [
       for (final entry in grouped.entries)
         LibraryArtist(
           sourceId: id,
           id: entry.key,
-          name: entry.value.first.artist ?? '',
+          name: displayNames[entry.key] ?? entry.key,
           artId: entry.value
               .map((row) => row.artPath)
               .whereType<String>()
@@ -137,7 +141,10 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
   Future<List<LibraryAlbum>> artistAlbums(String artistId) async {
     final rows = [
       for (final row in await _rows())
-        if (row.artist?.trim().toLowerCase() == artistId) row,
+        if (splitArtistNames(
+          row.artist,
+        ).any((name) => name.toLowerCase() == artistId))
+          row,
     ];
     return _albumsOf(rows);
   }

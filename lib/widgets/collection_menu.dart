@@ -1,13 +1,12 @@
 import 'dart:async';
 
-import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
@@ -255,12 +254,11 @@ List<List<CollectionMenuItem>> buildAlbumMenuSections(
         label: 'playerGoToArtist'.tr(),
         icon: Symbols.person_rounded,
         onSelected: canGoToArtist
-            ? () => context.router.push(
-                ArtistDetailRoute(
-                  sourceId: album.sourceId,
-                  artistId: artistId,
-                  artistName: album.artist,
-                ),
+            ? () => openArtistFromCredit(
+                context,
+                sourceId: album.sourceId,
+                artistId: artistId,
+                artistName: album.artist,
               )
             : null,
       ),
