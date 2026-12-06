@@ -152,6 +152,14 @@ abstract class LibrarySource {
 
   String get displayName => config.displayName;
 
+  /// A name to show in the now-playing line instead of the kind's mark, when
+  /// this source's playback differs from the kind's default — an Apple Music
+  /// account signed in through MusicKit JS is the case this exists for.
+  ///
+  /// Null means the kind's own mark (or name, for a kind without one) is the
+  /// right label.
+  String? get playSourceLabel => null;
+
   /// The address shown next to a source in Settings. Empty when there is
   /// nothing to show: an Apple Music account has no server address.
   String get addressLabel => config.baseUrl;

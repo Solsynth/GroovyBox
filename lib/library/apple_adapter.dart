@@ -86,7 +86,7 @@ class AppleMusicAdapter implements LibraryAdapter {
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
       baseUrl: _apiRoot,
-      displayName: 'Apple Music',
+      displayName: isWebJs ? 'Apple Music Web' : 'Apple Music',
       auth: {
         'developerToken': developerToken,
         'userToken': userToken,
@@ -138,7 +138,7 @@ class AppleMusicAdapter implements LibraryAdapter {
       id: newSourceId(LibraryKind.appleMusic),
       kind: LibraryKind.appleMusic,
       baseUrl: _apiRoot,
-      displayName: 'Apple Music',
+      displayName: 'Apple Music Web',
       auth: {
         'developerToken': devToken,
         'userToken': userToken,
@@ -295,6 +295,18 @@ class AppleMusicSource extends LibrarySource
   /// alone rather than an API endpoint nobody typed.
   @override
   String get addressLabel => '';
+
+  /// Whether this connection signed in through the web MusicKit JS flow.
+  ///
+  /// Such a source is played by the web player (MusicKit JS) on platforms that
+  /// have one, and it names itself in the now-playing line instead of using
+  /// the Apple Music mark.
+  bool get isWebAuth =>
+      config.auth['authMode'] == 'web_js' ||
+      (config.auth['mediaUserToken']?.isNotEmpty ?? false);
+
+  @override
+  String? get playSourceLabel => isWebAuth ? displayName : null;
 
   static const _signedOut = LibraryException(
     'This Apple Music account is not signed in. Connect it again from Settings.',
@@ -1252,9 +1264,6 @@ class AppleMusicSource extends LibrarySource
     }
 
     // 2. Direct web-player API fallback when signed in via Web JS SDK or opted in.
-    final isWebAuth =
-        config.auth['authMode'] == 'web_js' ||
-        (config.auth['mediaUserToken']?.isNotEmpty ?? false);
     if ((ttml == null || ttml.isEmpty) && (isWebAuth || webLyricsEnabled)) {
       ttml = await _fetchAmpLyricsTtml(storefront, catalogId);
     }

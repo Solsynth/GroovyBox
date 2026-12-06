@@ -103,6 +103,10 @@ String songRowSubtitle(WidgetRef ref, LibrarySong song) => song.album == null
 String? playingSourceLabel(WidgetRef ref, LibrarySong song) {
   final source = ref.watch(librarySourceByIdProvider)[song.sourceId];
   if (source == null) return null;
+  // A source whose playback differs from its kind's default names itself
+  // instead of borrowing the mark (Apple Music Web, for one).
+  final ownLabel = source.playSourceLabel;
+  if (ownLabel != null) return ownLabel;
   // A kind with its own mark is drawn as that mark: "· Apple Music" beside a
   // title costs the title space and says less than the glyph does.
   if (source.kind.mark != null) return null;
@@ -116,6 +120,7 @@ String? playingSourceLabel(WidgetRef ref, LibrarySong song) {
 /// row never shows both a glyph and a name for the same library.
 IconData? playingSourceMark(WidgetRef ref, LibrarySong song) {
   final source = ref.watch(librarySourceByIdProvider)[song.sourceId];
+  if (source?.playSourceLabel != null) return null;
   return source?.kind.mark;
 }
 
