@@ -169,23 +169,44 @@ String buildSapisidHash(
 /// InnerTube client profile used for web browsing or direct stream resolution.
 class _InnertubeClient {
   final String name;
+
+  /// The numeric client id YouTube expects in `X-YouTube-Client-Name`.
+  ///
+  /// InnerTube checks this header together with the version below; without
+  /// them a player request is treated as an unknown client and frequently
+  /// answers `LOGIN_REQUIRED` ("Sign in to confirm you're not a bot") even
+  /// though the same context works from a browser or yt-dlp.
+  final int id;
   final String version;
   final String userAgent;
   final Map<String, dynamic> extraContext;
 
+  /// Whether the signed-in cookie may be sent with this client.
+  ///
+  /// VISIONOS does not support cookies and can answer with a signed-in
+  /// session's data if they are attached, so it is kept guest-only.
+  final bool includeAuth;
+
   const _InnertubeClient({
     required this.name,
+    required this.id,
     required this.version,
     required this.userAgent,
     this.extraContext = const {},
+    this.includeAuth = false,
   });
 
-  Map<String, dynamic> context({String hl = 'en', String gl = 'US'}) => {
+  Map<String, dynamic> context({
+    String hl = 'en',
+    String gl = 'US',
+    String? visitorData,
+  }) => {
     'client': {
       'clientName': name,
       'clientVersion': version,
       'hl': hl,
       'gl': gl,
+      'visitorData': ?visitorData,
       ...extraContext,
     },
   };
@@ -193,44 +214,62 @@ class _InnertubeClient {
 
 const _kWebRemixClient = _InnertubeClient(
   name: 'WEB_REMIX',
-  version: '1.20250409.01.00',
+  id: 67,
+  version: '1.20260707.12.00',
   userAgent:
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
 );
 
-/// Mobile clients that return direct (non-ciphered) audio stream URLs from
+/// Player clients that return direct (non-ciphered) audio stream URLs from
 /// `/player`, tried in order until one yields a playable audio format.
+///
+/// Mirrors yt-dlp's current unauth/signed-in defaults instead of the old
+/// mobile clients: VISIONOS needs no JavaScript or PO token, and TVHTML5 /
+/// ANDROID_MUSIC cover signed-in uploads. IOS and ANDROID_VR are deliberately
+/// absent — YouTube now requires a GVS PO token for their media URLs, so the
+/// player response can look fine while the following `googlevideo.com` open
+/// returns 403.
 const _kPlayerClients = [
   _InnertubeClient(
-    name: 'ANDROID_VR',
-    version: '1.61.48',
+    name: 'VISIONOS',
+    id: 101,
+    version: '1.02',
     userAgent:
-        'com.google.android.apps.youtube.vr.oculus/1.61.48 '
-        '(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
+        '(KHTML, like Gecko) Version/26.0 Safari/605.1.15',
     extraContext: {
-      'deviceMake': 'Oculus',
-      'deviceModel': 'Quest 3',
-      'osName': 'Android',
-      'osVersion': '12',
-      'androidSdkVersion': 32,
+      'deviceMake': 'Apple',
+      'deviceModel': 'RealityDevice17,1',
+      'userAgent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) '
+          'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 '
+          'Safari/605.1.15',
+      'osName': 'visionOS',
+      'osVersion': '26.5.23O471',
     },
   ),
   _InnertubeClient(
-    name: 'IOS',
-    version: '20.10.4',
+    name: 'TVHTML5',
+    id: 7,
+    version: '5.20260707',
     userAgent:
-        'com.google.ios.youtube/20.10.4 '
-        '(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        'Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 '
+        '(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1',
     extraContext: {
-      'deviceMake': 'Apple',
-      'deviceModel': 'iPhone16,2',
-      'osName': 'iPhone',
-      'osVersion': '18.3.2.22D82',
+      'deviceMake': 'Samsung',
+      'deviceModel': 'UKS9800',
+      'userAgent':
+          'Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 '
+          '(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1',
+      'osName': 'Tizen',
+      'osVersion': '2.4.0',
     },
+    includeAuth: true,
   ),
   _InnertubeClient(
     name: 'ANDROID_MUSIC',
+    id: 21,
     version: '8.10.52',
     userAgent:
         'com.google.android.apps.youtube.music/8.10.52 '
@@ -240,6 +279,7 @@ const _kPlayerClients = [
       'osVersion': '14',
       'androidSdkVersion': 34,
     },
+    includeAuth: true,
   ),
 ];
 
@@ -299,11 +339,23 @@ class YoutubeMusicSource extends LibrarySource
   Set<String>? _likedIds;
   DateTime _likedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Anonymous visitor identity InnerTube hands out per session.
+  ///
+  /// Player requests without one are increasingly answered with
+  /// `LOGIN_REQUIRED` ("Sign in to confirm you're not a bot"), even when the
+  /// client headers and context are otherwise valid. yt-dlp attaches the
+  /// visitor id from its webpage config to every API call; we mint one from
+  /// `/visitor_id`, which is the same value in a much smaller response.
+  String? _visitorData;
+  Future<String?>? _visitorDataLoading;
+  DateTime? _visitorDataFailedAt;
+
   // ---- HTTP layer -----------------------------------------------------------
 
   Map<String, String> _headersFor(
     _InnertubeClient client, {
     bool includeAuth = true,
+    String? visitorData,
   }) {
     final headers = <String, String>{
       'Content-Type': 'application/json',
@@ -311,6 +363,12 @@ class YoutubeMusicSource extends LibrarySource
       'Origin': _kYoutubeMusicOrigin,
       'Referer': '$_kYoutubeMusicOrigin/',
       'X-Origin': _kYoutubeMusicOrigin,
+      // InnerTube uses these to look up the client profile. Omitting them
+      // makes `/player` answer `LOGIN_REQUIRED` for many tracks, while the
+      // stream URL it did return is then refused by googlevideo.
+      'X-YouTube-Client-Name': '${client.id}',
+      'X-YouTube-Client-Version': client.version,
+      'X-Goog-Visitor-Id': ?visitorData,
     };
     if (includeAuth && _cookie != null) {
       final sapisid = extractSapisid(_cookie);
@@ -323,6 +381,50 @@ class YoutubeMusicSource extends LibrarySource
     return headers;
   }
 
+  /// The visitor identity for this source, minted once (and after a failure
+  /// not retried immediately, so an offline start does not add a doomed
+  /// `/visitor_id` round trip to every later request).
+  Future<String?> _ensureVisitorData() {
+    final ready = _visitorData;
+    if (ready != null) return Future.value(ready);
+    final failedAt = _visitorDataFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < const Duration(minutes: 5)) {
+      return Future.value(null);
+    }
+    return _visitorDataLoading ??= _fetchVisitorData().whenComplete(
+      () => _visitorDataLoading = null,
+    );
+  }
+
+  Future<String?> _fetchVisitorData() async {
+    try {
+      final response = await _dio.post<dynamic>(
+        '$_apiRoot/visitor_id',
+        queryParameters: const {'prettyPrint': 'false'},
+        data: {'context': _kWebRemixClient.context()},
+        options: Options(
+          headers: _headersFor(_kWebRemixClient, includeAuth: false),
+          extra: {kCachePolicyExtra: CachePolicy.none},
+        ),
+      );
+      final data = response.data;
+      final visitor = data is Map
+          ? _dig(data, ['responseContext', 'visitorData'])
+          : null;
+      if (visitor is String && visitor.isNotEmpty) {
+        _visitorData = visitor;
+        _visitorDataFailedAt = null;
+        return visitor;
+      }
+    } catch (_) {
+      // Not fatal: the request still goes out, and a later source request
+      // retries after the cooldown above.
+    }
+    _visitorDataFailedAt = DateTime.now();
+    return null;
+  }
+
   Future<Map<String, dynamic>> _post(
     String endpoint,
     Map<String, dynamic> body, {
@@ -331,9 +433,17 @@ class YoutubeMusicSource extends LibrarySource
     bool cacheable = true,
     bool mutating = false,
   }) async {
-    final payload = <String, dynamic>{'context': client.context(), ...body};
+    final visitorData = await _ensureVisitorData();
+    final payload = <String, dynamic>{
+      'context': client.context(visitorData: visitorData),
+      ...body,
+    };
     final options = Options(
-      headers: _headersFor(client, includeAuth: includeAuth),
+      headers: _headersFor(
+        client,
+        includeAuth: includeAuth,
+        visitorData: visitorData,
+      ),
       extra: switch ((cacheable, mutating)) {
         (_, true) => {
           kCachePolicyExtra: CachePolicy.none,
@@ -843,9 +953,9 @@ class YoutubeMusicSource extends LibrarySource
           'player',
           {'videoId': song.id, 'contentCheckOk': true, 'racyCheckOk': true},
           client: client,
-          // ANDROID_VR / IOS work reliably without web cookies; ANDROID_MUSIC
-          // uses auth when available for Premium / personal uploads.
-          includeAuth: client.name == 'ANDROID_MUSIC',
+          // VISIONOS is guest-only; the fallbacks carry the cookie for
+          // Premium / personal uploads that a guest cannot play.
+          includeAuth: client.includeAuth,
           cacheable: false,
         );
         final status = _dig(body, ['playabilityStatus', 'status']);
@@ -867,7 +977,11 @@ class YoutubeMusicSource extends LibrarySource
           );
           continue;
         }
-        final headers = {'User-Agent': client.userAgent};
+        final headers = <String, String>{
+          'User-Agent': client.userAgent,
+          'Referer': '$_kYoutubeMusicOrigin/',
+          'Accept': '*/*',
+        };
         final expires = _streamExpiry(resolved);
         if (_streamCache.length >= _kMaxStreamCacheEntries) {
           _streamCache.clear();

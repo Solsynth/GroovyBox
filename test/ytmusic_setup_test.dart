@@ -46,6 +46,17 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('YouTube Music sign-in opens the setup page by default', (
+    tester,
+  ) async {
+    await _pump(tester);
+
+    expect(find.text(LibraryKind.youtubeMusic.label), findsOneWidget);
+    expect(find.text('setupYoutubeMusicNote'.tr()), findsOneWidget);
+    expect(find.text('setupYoutubeMusicSignIn'.tr()), findsOneWidget);
+    expect(find.text('setupServerAddress'.tr()), findsNothing);
+  });
+
   testWidgets('picking YouTube Music shows optional cookie field and actions', (
     tester,
   ) async {

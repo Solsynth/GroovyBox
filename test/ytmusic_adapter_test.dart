@@ -15,7 +15,7 @@ class _FakeYoutubeMusic {
   final HttpServer _server;
 
   bool accountAccepted = true;
-  bool androidVrUnplayable = false;
+  bool visionosUnplayable = false;
   int playerCalls = 0;
 
   final List<({String path, Map<String, dynamic> body, HttpHeaders headers})>
@@ -44,6 +44,13 @@ class _FakeYoutubeMusic {
     response.headers.contentType = ContentType.json;
 
     switch (endpoint) {
+      case 'visitor_id':
+        response.write(
+          jsonEncode({
+            'responseContext': {'visitorData': 'visitor-test'},
+          }),
+        );
+
       case 'account/account_menu':
         if (!accountAccepted ||
             request.headers.value('authorization') == null) {
@@ -90,12 +97,12 @@ class _FakeYoutubeMusic {
         final clientName =
             ((body['context'] as Map?)?['client'] as Map?)?['clientName']
                 as String?;
-        if (androidVrUnplayable && clientName == 'ANDROID_VR') {
+        if (visionosUnplayable && clientName == 'VISIONOS') {
           response.write(
             jsonEncode({
               'playabilityStatus': {
                 'status': 'UNPLAYABLE',
-                'reason': 'Not available on VR',
+                'reason': 'Not available on visionOS',
               },
             }),
           );
@@ -803,15 +810,24 @@ void main() {
           duration: Duration.zero,
         );
 
-        // Force ANDROID_VR to fail so IOS fallback is exercised.
-        fake.androidVrUnplayable = true;
+        // Force VISIONOS to fail so the TVHTML5 fallback is exercised.
+        fake.visionosUnplayable = true;
         final uri = await source.resolveStreamUri(song);
-        expect(uri.path, '/high-IOS');
-        expect(
-          source.streamHeaders(song)['User-Agent'],
-          contains('ios.youtube'),
-        );
+        expect(uri.path, '/high-TVHTML5');
+        expect(source.streamHeaders(song)['User-Agent'], contains('SMART-TV'));
         expect(fake.playerCalls, 2);
+        // InnerTube needs the client identity in headers as well as context,
+        // or `/player` treats the request as a bot and GVS refuses the URL.
+        final player = fake.requests.last;
+        expect(player.headers.value('x-youtube-client-name'), '7');
+        expect(player.headers.value('x-youtube-client-version'), '5.20260707');
+        // The visitor id is minted once and carried on player requests too;
+        // without it YouTube answers `LOGIN_REQUIRED` as a bot check.
+        expect(player.headers.value('x-goog-visitor-id'), 'visitor-test');
+        expect(
+          ((player.body['context'] as Map)['client'] as Map)['visitorData'],
+          'visitor-test',
+        );
 
         // Second call hits in-memory stream cache.
         final cached = await source.resolveStreamUri(song);

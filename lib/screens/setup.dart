@@ -45,7 +45,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   final _serverController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
-  SetupOption _option = const BuiltInOption(LibraryKind.subsonic);
+  // YouTube Music is the lowest-friction first connection: its sign-in is one
+  // WebView button (or an optional cookie), while every other built-in kind
+  // opens on a server-address form. Start there instead of making people find
+  // it in the picker.
+  SetupOption _option = const BuiltInOption(LibraryKind.youtubeMusic);
   bool _busy = false;
   String? _error;
   String? _success;

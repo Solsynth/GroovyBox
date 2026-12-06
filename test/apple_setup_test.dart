@@ -93,6 +93,9 @@ void main() {
   testWidgets('picking Apple Music hides the server fields', (tester) async {
     await _pump(tester);
 
+    // Start from a server kind so the contrast is with a filled-in form.
+    await pickKind(tester, LibraryKind.subsonic);
+
     // A server kind has three fields to fill in.
     expect(find.byType(TextFormField), findsNWidgets(3));
     expect(find.text('setupTestConnection'.tr()), findsOneWidget);

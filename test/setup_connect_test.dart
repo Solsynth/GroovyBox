@@ -94,6 +94,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SetupScreen), findsOneWidget);
 
+    // The page opens on YouTube Music now; this test's fake is a Subsonic
+    // server, so pick it explicitly before filling the three-field form.
+    await tester.tap(find.byType(DropdownButtonFormField<SetupOption>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(LibraryKind.subsonic.label).last);
+    await tester.pumpAndSettle();
+
     await tester.enterText(
       find.byType(TextFormField).at(0),
       'https://music.example.com',
