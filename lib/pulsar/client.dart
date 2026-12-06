@@ -475,11 +475,15 @@ class PulsarClient {
   Future<List<PulsarReview>> reviews(
     String catalogId, {
     OAuthSession? session,
+    bool friendsOnly = false,
   }) async {
     final data = await _send<List<dynamic>>(
       () => dio.get<List<dynamic>>(
         '$_basePath/reviews',
-        queryParameters: {'catalog_id': catalogId},
+        queryParameters: {
+          'catalog_id': catalogId,
+          if (friendsOnly) 'friends_only': 'true',
+        },
         options: Options(
           headers: {
             ..._publicHeaders,

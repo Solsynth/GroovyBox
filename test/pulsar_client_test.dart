@@ -737,5 +737,20 @@ void main() {
       );
       expect(expired.nowPlaying, isNull);
     });
+
+    test('reviews passes friends_only=true when requested', () async {
+      RequestOptions? recorded;
+      final dio = Dio();
+      dio.httpClientAdapter = _MockDioAdapter((options) async {
+        recorded = options;
+        return _MockDioAdapter.json('[]', 200);
+      });
+      final client = PulsarClient(dio: dio, baseUrl: 'https://fleet.example');
+
+      await client.reviews('cat-1', session: _session, friendsOnly: true);
+      expect(recorded!.path, endsWith('/pulsar/reviews'));
+      expect(recorded!.queryParameters['catalog_id'], 'cat-1');
+      expect(recorded!.queryParameters['friends_only'], 'true');
+    });
   });
 }

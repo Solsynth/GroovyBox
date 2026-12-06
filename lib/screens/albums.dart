@@ -15,6 +15,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -220,6 +221,22 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                             ? profile?.artworkUrl
                             : null,
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'reviewsTitle'.tr(),
+                      onPressed: () => showAlbumReviewsSheet(
+                        context,
+                        title:
+                            albumName ??
+                            title ??
+                            'albumsDetailTitleFallback'.tr(),
+                        artist: artist,
+                        catalogId: profile?.id,
+                        artworkUrl: profile?.artworkUrl,
+                        sourceId: sourceId,
+                        albumId: albumId,
+                      ),
+                      icon: const Icon(Symbols.rate_review_rounded),
                     ),
                   ],
                 ),

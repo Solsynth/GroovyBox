@@ -9,6 +9,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -131,6 +132,10 @@ List<List<SongMenuItem>> buildSongMenuSections(
     unawaited(SongActionsRunner.share(context, song));
   }
 
+  void openReviews() {
+    unawaited(showTrackReviewsSheet(context, song));
+  }
+
   void download() {
     unawaited(_toggleDownload(context, container, song, downloaded));
   }
@@ -221,6 +226,11 @@ List<List<SongMenuItem>> buildSongMenuSections(
       label: 'playerShare'.tr(),
       icon: Symbols.ios_share_rounded,
       onSelected: share,
+    ),
+    SongMenuItem(
+      label: 'reviewsTitle'.tr(),
+      icon: Symbols.rate_review_rounded,
+      onSelected: song.isRadio ? null : openReviews,
     ),
   ]);
 

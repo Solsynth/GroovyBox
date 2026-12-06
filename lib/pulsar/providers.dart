@@ -553,6 +553,51 @@ Future<List<PulsarScrobble>> friendRecentHistory(
   return ref.read(pulsarClientProvider).userHistory(session, accountId);
 }
 
+/// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+@riverpod
+Future<String?> pulsarTrackCatalogId(Ref ref, LibrarySong song) async {
+  if (!ref.watch(networkStatusProvider)) return null;
+  final sources = ref.watch(librarySourceByIdProvider);
+  final session = ref.watch(pulsarSessionProvider).value;
+  final key = pulsarTrackKey(song, sources);
+  final item = await ref
+      .read(pulsarClientProvider)
+      .catalogForTrackKey(key, session: session);
+  return item?.id;
+}
+
+/// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+@riverpod
+Future<List<PulsarReview>> pulsarReviews(
+  Ref ref,
+  String catalogId, {
+  bool friendsOnly = false,
+}) async {
+  if (catalogId.isEmpty || !ref.watch(networkStatusProvider)) return const [];
+  final session = ref.watch(pulsarSessionProvider).value;
+  return ref
+      .read(pulsarClientProvider)
+      .reviews(catalogId, session: session, friendsOnly: friendsOnly);
+}
+
+/// Rating average and count for one Pulsar catalog item.
+@riverpod
+Future<PulsarReviewStats> pulsarReviewStats(Ref ref, String catalogId) async {
+  if (catalogId.isEmpty || !ref.watch(networkStatusProvider)) {
+    return const PulsarReviewStats(average: 0, count: 0);
+  }
+  return ref.read(pulsarClientProvider).reviewStats(catalogId);
+}
+
+/// The signed-in account's own review for one Pulsar catalog item, or null.
+@riverpod
+Future<PulsarReview?> pulsarMyReview(Ref ref, String catalogId) async {
+  if (catalogId.isEmpty || !ref.watch(networkStatusProvider)) return null;
+  final session = ref.watch(pulsarSessionProvider).value;
+  if (session == null) return null;
+  return ref.read(pulsarClientProvider).myReview(session, catalogId);
+}
+
 /// How far back the taste summary reaches.
 enum TasteWindow { all, year, month }
 

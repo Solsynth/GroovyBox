@@ -986,6 +986,348 @@ final class FriendRecentHistoryFamily extends $Family
   String toString() => r'friendRecentHistoryProvider';
 }
 
+/// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+
+@ProviderFor(pulsarTrackCatalogId)
+final pulsarTrackCatalogIdProvider = PulsarTrackCatalogIdFamily._();
+
+/// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+
+final class PulsarTrackCatalogIdProvider
+    extends $FunctionalProvider<AsyncValue<String?>, String?, FutureOr<String?>>
+    with $FutureModifier<String?>, $FutureProvider<String?> {
+  /// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+  PulsarTrackCatalogIdProvider._({
+    required PulsarTrackCatalogIdFamily super.from,
+    required LibrarySong super.argument,
+  }) : super(
+         retry: null,
+         name: r'pulsarTrackCatalogIdProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$pulsarTrackCatalogIdHash();
+
+  @override
+  String toString() {
+    return r'pulsarTrackCatalogIdProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<String?> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<String?> create(Ref ref) {
+    final argument = this.argument as LibrarySong;
+    return pulsarTrackCatalogId(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PulsarTrackCatalogIdProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$pulsarTrackCatalogIdHash() =>
+    r'1a77a7ac15eab093b4780efd8b5e7b78ccd6ea94';
+
+/// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+
+final class PulsarTrackCatalogIdFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<String?>, LibrarySong> {
+  PulsarTrackCatalogIdFamily._()
+    : super(
+        retry: null,
+        name: r'pulsarTrackCatalogIdProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Resolves the Pulsar catalog id for a track, if the fleet already holds one.
+
+  PulsarTrackCatalogIdProvider call(LibrarySong song) =>
+      PulsarTrackCatalogIdProvider._(argument: song, from: this);
+
+  @override
+  String toString() => r'pulsarTrackCatalogIdProvider';
+}
+
+/// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+
+@ProviderFor(pulsarReviews)
+final pulsarReviewsProvider = PulsarReviewsFamily._();
+
+/// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+
+final class PulsarReviewsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<PulsarReview>>,
+          List<PulsarReview>,
+          FutureOr<List<PulsarReview>>
+        >
+    with
+        $FutureModifier<List<PulsarReview>>,
+        $FutureProvider<List<PulsarReview>> {
+  /// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+  PulsarReviewsProvider._({
+    required PulsarReviewsFamily super.from,
+    required (String, {bool friendsOnly}) super.argument,
+  }) : super(
+         retry: null,
+         name: r'pulsarReviewsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$pulsarReviewsHash();
+
+  @override
+  String toString() {
+    return r'pulsarReviewsProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<PulsarReview>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<PulsarReview>> create(Ref ref) {
+    final argument = this.argument as (String, {bool friendsOnly});
+    return pulsarReviews(ref, argument.$1, friendsOnly: argument.friendsOnly);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PulsarReviewsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$pulsarReviewsHash() => r'fd820028ad7e4820015f63dbaa9de44b6d5820fe';
+
+/// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+
+final class PulsarReviewsFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          FutureOr<List<PulsarReview>>,
+          (String, {bool friendsOnly})
+        > {
+  PulsarReviewsFamily._()
+    : super(
+        retry: null,
+        name: r'pulsarReviewsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Reviews for one Pulsar catalog item, optionally filtered to friends only.
+
+  PulsarReviewsProvider call(String catalogId, {bool friendsOnly = false}) =>
+      PulsarReviewsProvider._(
+        argument: (catalogId, friendsOnly: friendsOnly),
+        from: this,
+      );
+
+  @override
+  String toString() => r'pulsarReviewsProvider';
+}
+
+/// Rating average and count for one Pulsar catalog item.
+
+@ProviderFor(pulsarReviewStats)
+final pulsarReviewStatsProvider = PulsarReviewStatsFamily._();
+
+/// Rating average and count for one Pulsar catalog item.
+
+final class PulsarReviewStatsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<PulsarReviewStats>,
+          PulsarReviewStats,
+          FutureOr<PulsarReviewStats>
+        >
+    with
+        $FutureModifier<PulsarReviewStats>,
+        $FutureProvider<PulsarReviewStats> {
+  /// Rating average and count for one Pulsar catalog item.
+  PulsarReviewStatsProvider._({
+    required PulsarReviewStatsFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'pulsarReviewStatsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$pulsarReviewStatsHash();
+
+  @override
+  String toString() {
+    return r'pulsarReviewStatsProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<PulsarReviewStats> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<PulsarReviewStats> create(Ref ref) {
+    final argument = this.argument as String;
+    return pulsarReviewStats(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PulsarReviewStatsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$pulsarReviewStatsHash() => r'4583cb83eec0f274d5bc6e3999efe343329a3f85';
+
+/// Rating average and count for one Pulsar catalog item.
+
+final class PulsarReviewStatsFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<PulsarReviewStats>, String> {
+  PulsarReviewStatsFamily._()
+    : super(
+        retry: null,
+        name: r'pulsarReviewStatsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Rating average and count for one Pulsar catalog item.
+
+  PulsarReviewStatsProvider call(String catalogId) =>
+      PulsarReviewStatsProvider._(argument: catalogId, from: this);
+
+  @override
+  String toString() => r'pulsarReviewStatsProvider';
+}
+
+/// The signed-in account's own review for one Pulsar catalog item, or null.
+
+@ProviderFor(pulsarMyReview)
+final pulsarMyReviewProvider = PulsarMyReviewFamily._();
+
+/// The signed-in account's own review for one Pulsar catalog item, or null.
+
+final class PulsarMyReviewProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<PulsarReview?>,
+          PulsarReview?,
+          FutureOr<PulsarReview?>
+        >
+    with $FutureModifier<PulsarReview?>, $FutureProvider<PulsarReview?> {
+  /// The signed-in account's own review for one Pulsar catalog item, or null.
+  PulsarMyReviewProvider._({
+    required PulsarMyReviewFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'pulsarMyReviewProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$pulsarMyReviewHash();
+
+  @override
+  String toString() {
+    return r'pulsarMyReviewProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<PulsarReview?> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<PulsarReview?> create(Ref ref) {
+    final argument = this.argument as String;
+    return pulsarMyReview(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PulsarMyReviewProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$pulsarMyReviewHash() => r'8821c782f86e0b6ec19eb94941573ca20ba2def2';
+
+/// The signed-in account's own review for one Pulsar catalog item, or null.
+
+final class PulsarMyReviewFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<PulsarReview?>, String> {
+  PulsarMyReviewFamily._()
+    : super(
+        retry: null,
+        name: r'pulsarMyReviewProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The signed-in account's own review for one Pulsar catalog item, or null.
+
+  PulsarMyReviewProvider call(String catalogId) =>
+      PulsarMyReviewProvider._(argument: catalogId, from: this);
+
+  @override
+  String toString() => r'pulsarMyReviewProvider';
+}
+
 /// The account's taste, aggregated by Pulsar over every scrobble the fleet
 /// has. Empty-without-session is silence, not an error: the profile page
 /// still shows the local listening story when the account is signed out.
