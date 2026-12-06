@@ -49,6 +49,11 @@
             typeof window.webkit.messageHandlers.musicKitBridge.postMessage === 'function'
           ) {
             window.webkit.messageHandlers.musicKitBridge.postMessage(serialized);
+          } else if (
+            window.MusicKitAndroid &&
+            typeof window.MusicKitAndroid.postMessage === 'function'
+          ) {
+            window.MusicKitAndroid.postMessage(serialized);
           } else if (window.parent && window.parent !== window) {
             window.parent.postMessage(serialized, '*');
           }

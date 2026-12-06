@@ -50,6 +50,7 @@ class MusicKitPlugin :
         const val MANIFEST_DEV_TOKEN_KEY = "com.apple.android.music.DEVELOPER_TOKEN"
 
         const val REQUEST_CODE_APPLE_MUSIC_AUTH = 0x414D // "AM"
+        const val REQUEST_CODE_APPLE_MUSIC_WEB_AUTH = 0x4157 // "AW"
 
         const val AUTH_FACTORY_CLASS = "com.apple.android.sdk.authentication.AuthenticationFactory"
         const val TOKEN_PROVIDER_CLASS = "com.apple.android.sdk.authentication.TokenProvider"
@@ -103,6 +104,7 @@ class MusicKitPlugin :
 
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingAuthReturnsTokenOnly: Boolean = false
+    private var pendingWebAuthResult: MethodChannel.Result? = null
 
     private var lastQueueEntries: List<Map<String, Any?>> = emptyList()
     private var lastCurrentIndex: Int = -1
@@ -198,6 +200,7 @@ class MusicKitPlugin :
             "requestAuthorizationStatus" -> handleRequestAuthorizationStatus(call, result)
             "requestDeveloperToken" -> result.success(developerToken)
             "requestUserToken" -> handleRequestUserToken(call, result)
+            "authorizeViaWeb" -> handleAuthorizeViaWeb(call, result)
             "currentCountryCode" -> result.success(applicationContext.resources.configuration.locales[0]?.country?.lowercase() ?: "us")
             "isPreparedToPlay" -> result.success(mediaPlayerController != null)
             "playbackTime" -> handlePlaybackTime(result)
@@ -306,6 +309,44 @@ class MusicKitPlugin :
         launchNativeAuth(developerToken, startScreenMessage, returnsTokenOnly = true, result = result)
     }
 
+    /**
+     * Opens MusicKit JS in a WebView and returns the web Music User Token.
+     *
+     * Separate from [launchNativeAuth]: the native SDK signs the account in
+     * for playback, while this path mints the `media-user-token` that Apple's
+     * web player API wants for TTML lyrics.
+     */
+    private fun handleAuthorizeViaWeb(call: MethodCall, result: MethodChannel.Result) {
+        val passedToken = call.argument<String>("developerToken")?.trim()
+        if (!passedToken.isNullOrEmpty()) {
+            developerToken = passedToken
+            prefs.edit().putString(KEY_DEV_TOKEN, passedToken).apply()
+        }
+        if (developerToken.isEmpty()) {
+            val msg = "Apple Music developer token is missing. Sign in with SolarPass or configure APPLE_MUSIC_DEVELOPER_TOKEN."
+            emitError(ERR_NO_DEVELOPER_TOKEN, msg)
+            result.error(ERR_NO_DEVELOPER_TOKEN, msg, null)
+            return
+        }
+        val currentActivity = activity
+        if (currentActivity == null) {
+            result.error(ERR_NO_ACTIVITY, "No active Android Activity for Apple Music web sign-in.", null)
+            return
+        }
+        if (pendingWebAuthResult != null) {
+            result.error(ERR_AUTH_FAILED, "An Apple Music web sign-in is already in progress.", null)
+            return
+        }
+        pendingWebAuthResult = result
+        val intent = Intent(currentActivity, MusicKitWebAuthActivity::class.java).apply {
+            putExtra(MusicKitWebAuthActivity.EXTRA_DEVELOPER_TOKEN, developerToken)
+            putExtra(MusicKitWebAuthActivity.EXTRA_APP_NAME, call.argument<String>("appName") ?: "GroovyBox")
+            putExtra(MusicKitWebAuthActivity.EXTRA_APP_BUILD, call.argument<String>("appBuild") ?: "1.0.0")
+        }
+        Log.i(TAG, "Opening MusicKit JS web sign-in")
+        currentActivity.startActivityForResult(intent, REQUEST_CODE_APPLE_MUSIC_WEB_AUTH)
+    }
+
     private fun launchNativeAuth(
         devToken: String,
         startScreenMessage: String?,
@@ -364,6 +405,32 @@ class MusicKitPlugin :
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_CODE_APPLE_MUSIC_WEB_AUTH) {
+            val pending = pendingWebAuthResult ?: return true
+            pendingWebAuthResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                val token = data
+                    ?.getStringExtra(MusicKitWebAuthActivity.EXTRA_MUSIC_USER_TOKEN)
+                    .orEmpty()
+                if (token.isNotEmpty()) {
+                    musicUserToken = token
+                    prefs.edit().putString(KEY_USER_TOKEN, token).apply()
+                    Log.i(TAG, "Apple Music web authorized: tokenLength=${token.length}")
+                    pending.success(token)
+                } else {
+                    pending.success(null)
+                }
+            } else {
+                val error = data?.getStringExtra(MusicKitWebAuthActivity.EXTRA_ERROR)
+                if (error.isNullOrEmpty()) {
+                    pending.success(null) // cancelled, not a failure
+                } else {
+                    Log.e(TAG, "Apple Music web sign-in failed: $error")
+                    pending.error(ERR_AUTH_FAILED, error, null)
+                }
+            }
+            return true
+        }
         if (requestCode != REQUEST_CODE_APPLE_MUSIC_AUTH) return false
         val pending = pendingAuthResult ?: return false
         pendingAuthResult = null

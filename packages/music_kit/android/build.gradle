@@ -73,4 +73,9 @@ dependencies {
     // dependencies are not supported when building an AAR"). This plugin only
     // reaches Apple's classes through reflection, so it needs no compile-time
     // dependency; the app just has to put the classes in the APK.
+    //
+    // MusicKitWebAuthActivity serves the MusicKit JS asset over the secure
+    // WebViewAssetLoader origin, which needs androidx.webkit. This is a Maven
+    // dependency, so it is allowed in a library module.
+    implementation 'androidx.webkit:webkit:1.12.0'
 }

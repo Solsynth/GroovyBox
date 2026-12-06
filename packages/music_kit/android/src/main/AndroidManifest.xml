@@ -8,4 +8,15 @@
     <queries>
         <package android:name="com.apple.android.music" />
     </queries>
+
+    <application>
+        <!-- Hosts MusicKit JS for `authorizeViaWeb`: Android has a native
+             SDK, but only the web SDK can mint a web media-user-token (used
+             by Apple's TTML lyrics endpoint). -->
+        <activity
+            android:name="app.misi.music_kit.MusicKitWebAuthActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+    </application>
 </manifest>
