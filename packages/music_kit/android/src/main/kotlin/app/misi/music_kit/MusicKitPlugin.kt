@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -35,6 +36,7 @@ class MusicKitPlugin :
     PluginRegistry.ActivityResultListener {
 
     private companion object {
+        const val TAG = "MusicKitPlugin"
         const val METHOD_CHANNEL = "plugins.misi.app/music_kit"
         const val PLAYER_STATE_CHANNEL = "plugins.misi.app/music_kit/player_state"
         const val PLAYER_QUEUE_CHANNEL = "plugins.misi.app/music_kit/player_queue"
@@ -351,9 +353,11 @@ class MusicKitPlugin :
 
             pendingAuthResult = result
             pendingAuthReturnsTokenOnly = returnsTokenOnly
+            Log.i(TAG, "launchNativeAuth: tokenOnly=$returnsTokenOnly component=${intent.component}")
             currentActivity.startActivityForResult(intent, REQUEST_CODE_APPLE_MUSIC_AUTH)
-        } catch (e: Exception) {
-            val msg = "Failed to launch Apple Music sign-in: ${e.message}"
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to launch Apple Music sign-in", t)
+            val msg = "Failed to launch Apple Music sign-in: ${t.message ?: t.javaClass.name}"
             emitError(ERR_AUTH_FAILED, msg)
             result.error(ERR_AUTH_FAILED, msg, null)
         }
@@ -364,6 +368,7 @@ class MusicKitPlugin :
         val pending = pendingAuthResult ?: return false
         pendingAuthResult = null
         val tokenOnly = pendingAuthReturnsTokenOnly
+        Log.i(TAG, "onActivityResult: resultCode=$resultCode tokenOnly=$tokenOnly data=${data?.dataString}")
 
         val manager = authManager
         if (manager == null || data == null) {
@@ -402,6 +407,10 @@ class MusicKitPlugin :
                         storefrontId = storefront
                         prefs.edit().putString(KEY_STOREFRONT, storefront).apply()
                     }
+                    Log.i(
+                        TAG,
+                        "Apple Music authorized: tokenLength=${token.length} storefront=${storefront ?: ""}"
+                    )
                     if (tokenOnly) {
                         pending.success(token)
                     } else {
@@ -428,10 +437,15 @@ class MusicKitPlugin :
                 emitError(ERR_AUTH_FAILED, msg)
                 pending.error(ERR_AUTH_FAILED, msg, null)
             }
-        } catch (e: Exception) {
-            val msg = "Error handling Apple Music auth result: ${e.message}"
+        } catch (t: Throwable) {
+            Log.e(TAG, "Apple Music auth result handling failed", t)
+            val msg = "Error handling Apple Music auth result: ${t.message ?: t.javaClass.name}"
             emitError(ERR_AUTH_FAILED, msg)
-            pending.error(ERR_AUTH_FAILED, msg, null)
+            try {
+                pending.error(ERR_AUTH_FAILED, msg, null)
+            } catch (_: Throwable) {
+                // The channel may already have been completed by the SDK.
+            }
         }
         return true
     }
@@ -481,8 +495,9 @@ class MusicKitPlugin :
 
             mediaPlayerController = controller
             controller
-        } catch (e: Exception) {
-            emitError(ERR_PLAYER, "Failed to initialize Android MusicKit player: ${e.message}")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to initialize Android MusicKit player", t)
+            emitError(ERR_PLAYER, "Failed to initialize Android MusicKit player: ${t.message ?: t.javaClass.name}")
             null
         }
     }
@@ -650,8 +665,9 @@ class MusicKitPlugin :
             lastCurrentIndex = startingAt.coerceIn(0, (lastQueueEntries.size - 1).coerceAtLeast(0))
             emitQueue()
             result.success(null)
-        } catch (e: Exception) {
-            val msg = "Failed to prepare Apple Music queue: ${e.cause?.message ?: e.message}"
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to prepare Apple Music queue", t)
+            val msg = "Failed to prepare Apple Music queue: ${t.cause?.message ?: t.message ?: t.javaClass.name}"
             emitError(ERR_PLAYER, msg)
             result.error(ERR_PLAYER, msg, null)
         }

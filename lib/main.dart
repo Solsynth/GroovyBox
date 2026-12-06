@@ -56,6 +56,14 @@ const kMinimumWindowSize = Size(380, 620);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // A platform-channel failure (Apple Music auth is the current one) arrives
+  // as an async error, and a release build otherwise dies with no trace. Log
+  // the error and keep the app alive long enough to report it.
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    debugPrint('[Unhandled] $error\n$stack');
+    return true;
+  };
+
   // Before either engine paints: a cover-heavy first screen should not spend
   // the session evicting the images it just decoded.
   configureImageCache();
