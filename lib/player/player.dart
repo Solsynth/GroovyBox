@@ -71,7 +71,9 @@ class PlaybackState {
   final int stationIndex;
 
   /// Whether the platform player owns the output level for the current track.
-  /// MusicKit has no volume API, so the settings slider cannot move it.
+  /// The native MusicKit SDKs have no volume API, so the settings slider cannot
+  /// move them; a MusicKit JS player reports false here and is attenuated by
+  /// the app instead.
   final bool volumeIsSystemControlled;
 
   /// Whether opening or playing the current track failed.
@@ -304,6 +306,30 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// (Apple Music). The media-kit player is idle then, and every transport
   /// call has to go to [_apple] instead.
   bool _appleMode = false;
+
+  /// Whether the current platform player exposes an app-settable volume.
+  ///
+  /// True for MusicKit JS (web, Windows, Linux, and the Android WebView
+  /// backend); false for the native SDKs, where the OS owns the level.
+  bool _appleOwnsVolume = false;
+
+  /// Platforms whose Apple backend is MusicKit JS and therefore has an
+  /// app-settable volume. iOS and macOS use native MusicKit regardless of how
+  /// the account signed in.
+  static bool get _appleWebPlayerPlatform {
+    if (kIsWeb) return true;
+    return Platform.isAndroid || Platform.isWindows || Platform.isLinux;
+  }
+
+  /// Whether [source] is played by a MusicKit JS backend with a volume.
+  ///
+  /// Web, Windows and Linux always use MusicKit JS. Android uses the native
+  /// SDK unless the source explicitly signed in through the web flow.
+  static bool _appleSourceOwnsVolume(LibrarySource source) {
+    if (!_appleWebPlayerPlatform) return false;
+    if (kIsWeb || Platform.isWindows || Platform.isLinux) return true;
+    return source.config.auth['authMode'] == 'web_js';
+  }
 
   /// Lazily built: a device that never opens an Apple Music library never
   /// touches the plugin.
@@ -1465,17 +1491,24 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// Sets the app's own output level.
   ///
   /// The state follows the slider either way, so the control never snaps back
-  /// under the user's finger; only a streamed track is actually attenuated.
-  /// MusicKit exposes no volume — the system player's level belongs to the
-  /// OS, and there is no API to reach it from here.
+  /// under the user's finger; only a streamed track — or the MusicKit JS
+  /// player, which exposes its own volume — is actually attenuated. The native
+  /// SDKs leave the level to the OS, so [volumeIsSystemControlled] stays true
+  /// there.
   Future<void> setVolume(double volume) async {
     state = state.copyWith(
       volume: volume,
-      volumeIsSystemControlled: _appleMode,
+      volumeIsSystemControlled: _appleMode && !_appleOwnsVolume,
     );
     // During an overlap the timer owns both decks' levels; the new master is
     // picked up from the state on its next tick.
-    if (_appleMode || _crossfading) return;
+    if (_crossfading) return;
+    if (_appleMode) {
+      if (_appleOwnsVolume) {
+        await _apple?.setVolume((volume / 100).clamp(0.0, 1.0));
+      }
+      return;
+    }
     await _player.setVolume(volume);
   }
 
@@ -1485,8 +1518,16 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// back afterwards. A paused transport, an overlap or the platform player
   /// has nothing to attenuate — the timer's pause at the end still lands.
   Future<void> applySleepFade(double factor) async {
-    if (_appleMode || _crossfading) return;
+    if (_crossfading) return;
     _sleepFading = factor < 1;
+    if (_appleMode) {
+      if (_appleOwnsVolume) {
+        await _apple?.setVolume(
+          ((state.volume * factor) / 100).clamp(0.0, 1.0),
+        );
+      }
+      return;
+    }
     if (!_sleepFading) {
       await _player.setVolume(state.volume);
       return;
@@ -1499,7 +1540,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Future<void> finishSleep() async {
     _sleepFading = false;
     await pause();
-    if (!_appleMode && !_crossfading) {
+    if (_appleMode) {
+      if (_appleOwnsVolume) {
+        await _apple?.setVolume((state.volume / 100).clamp(0.0, 1.0));
+      }
+      return;
+    }
+    if (!_crossfading) {
       await _player.setVolume(state.volume);
     }
   }
@@ -1771,8 +1818,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       // silent, the app's session down, and no newer open wanting playback —
       // does this attempt own the output.
       if (_superseded(ticket)) return false;
+      final ownsVolume = _appleSourceOwnsVolume(source);
+      _appleOwnsVolume = ownsVolume;
       _appleMode = true;
-      state = state.copyWith(volumeIsSystemControlled: true);
+      state = state.copyWith(volumeIsSystemControlled: !ownsVolume);
       // Retire the app's own media session *before* MusicKit starts playing,
       // so Control Center never briefly holds both the app's now-playing entry
       // and MusicKit's at the same time.
@@ -1819,6 +1868,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         }
       } catch (error) {
         logAppleFailure(error);
+      }
+      if (_appleOwnsVolume) {
+        unawaited(
+          _apple?.setVolume((state.volume / 100).clamp(0.0, 1.0)),
+        );
       }
       return true;
     }
@@ -2413,6 +2467,9 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         librarySourceByIdProvider,
       )[_order[index].sourceId];
       final restoredIsPlatform = restoredSource is PlatformPlayedSource;
+      final restoredOwnsVolume =
+          restoredSource != null && _appleSourceOwnsVolume(restoredSource);
+      _appleOwnsVolume = restoredOwnsVolume;
       _appleMode = restoredIsPlatform;
       state = state.copyWith(
         queue: _order,
@@ -2422,7 +2479,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         shuffle: session.shuffle,
         repeatMode: repeat,
         playing: false,
-        volumeIsSystemControlled: restoredIsPlatform,
+        volumeIsSystemControlled:
+            restoredIsPlatform && !restoredOwnsVolume,
       );
       _publish();
     } catch (_) {

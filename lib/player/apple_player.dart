@@ -68,6 +68,12 @@ class ApplePlayer {
   bool _started = false;
   String? _configuredSourceId;
 
+  /// Whether the current source is played by MusicKit JS. Only the JS player
+  /// exposes an app-settable volume; the native SDKs leave it to the OS.
+  bool _webPlayer = false;
+
+  bool get usesWebPlayer => _webPlayer;
+
   /// Whether a song is loaded in the system player.
   bool get isLoaded => _started;
 
@@ -143,6 +149,15 @@ class ApplePlayer {
     if (wasPlaying) await _client.play();
   }
 
+  /// Sets the MusicKit JS player's output level (0..1).
+  ///
+  /// The native SDKs have no volume of their own — the OS owns that level —
+  /// so this is a no-op unless the source is played by MusicKit JS.
+  Future<void> setVolume(double volume) async {
+    if (!_webPlayer) return;
+    await _client.setVolume(volume.clamp(0.0, 1.0));
+  }
+
   /// The system player is on a different index of the app's queue than the
   /// one the app loaded, because a track ended and it advanced.
   ///
@@ -186,6 +201,7 @@ class ApplePlayer {
       final devToken = auth['developerToken'];
       final userToken = auth['userToken'];
       final authMode = auth['authMode'];
+      _webPlayer = authMode == 'web_js';
       if (devToken != null || userToken != null) {
         await _client.configure(
           developerToken: devToken,

@@ -229,9 +229,10 @@ class _VolumeButtonState extends ConsumerState<VolumeButton>
       },
     );
 
-    // MusicKit has no volume API: a control that is still there but does
-    // nothing is worse than no control at all, so the row closes up around
-    // the missing button.
+    // The native MusicKit SDKs have no volume API: a control that is still
+    // there but does nothing is worse than no control at all, so the row
+    // closes up around the missing button. MusicKit JS sources report false
+    // here, so the fader stays.
     if (system) return const SizedBox.shrink();
 
     final anchor = Listener(
