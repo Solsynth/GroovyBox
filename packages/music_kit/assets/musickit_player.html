@@ -3,31 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Apple Music Player</title>
+  <title>GroovyBox — Apple Music</title>
   <style>
     html, body {
       margin: 0;
       padding: 0;
-      background: #111;
+      height: 100%;
+      background: radial-gradient(circle at 50% 0%, #1d1d24 0%, #0b0b0f 70%);
       color: #f5f5f7;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       display: flex;
       align-items: center;
       justify-content: center;
-      height: 100vh;
       overflow: hidden;
     }
-    .status {
+    .shell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      padding: 32px;
       text-align: center;
-      font-size: 14px;
-      opacity: 0.78;
-      padding: 16px;
+      animation: fade-in 240ms ease-out;
+    }
+    .icon {
+      width: 84px;
+      height: 84px;
+      border-radius: 22px;
+      filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.42));
+    }
+    .title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: 0.2px;
+    }
+    .status {
+      margin: 0;
+      max-width: 280px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: rgba(245, 245, 247, 0.62);
+    }
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.18);
+      border-top-color: #1bb3c9;
+      animation: spin 900ms linear infinite;
+    }
+    .shell.error .spinner { display: none; }
+    .shell.error .status { color: #ff8a80; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fade-in {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: none; }
     }
   </style>
   <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js" async></script>
 </head>
 <body>
-  <div class="status" id="status">Apple Music</div>
+  <main class="shell" id="shell">
+    <svg class="icon" viewBox="0 0 96 96" role="img" aria-label="GroovyBox">
+      <rect x="2" y="2" width="92" height="92" rx="24" fill="#1bb3c9" />
+      <rect x="20" y="20" width="56" height="56" rx="15" fill="#ffffff" />
+      <g fill="#1bb3c9">
+        <ellipse cx="40" cy="61" rx="9" ry="7" transform="rotate(-18 40 61)" />
+        <rect x="47" y="33" width="4" height="28" rx="2" />
+        <path d="M51 33l12 4v8l-12-4z" />
+      </g>
+    </svg>
+    <h1 class="title">GroovyBox</h1>
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="status" id="status">Connecting to Apple Music…</p>
+  </main>
   <script>
     (function () {
       'use strict';
@@ -36,6 +86,13 @@
       let musicKitLoaded = typeof window.MusicKit !== 'undefined';
       let listenersAttached = false;
       const pendingInitResolvers = [];
+
+      function setStatus(text, isError) {
+        const status = document.getElementById('status');
+        const shell = document.getElementById('shell');
+        if (status) status.textContent = text;
+        if (shell) shell.classList.toggle('error', Boolean(isError));
+      }
 
       function postToNative(payload) {
         try {
@@ -295,12 +352,20 @@
 
         switch (type) {
           case 'AUTHORIZE': {
-            const token = await musicInstance.authorize();
+            setStatus('Waiting for Apple Music sign-in…');
+            let token;
+            try {
+              token = await musicInstance.authorize();
+            } catch (err) {
+              setStatus((err && err.message) || 'Apple Music sign-in failed.', true);
+              throw err;
+            }
             const result = {
               isAuthorized: Boolean(musicInstance.isAuthorized || token),
               musicUserToken: token || musicInstance.musicUserToken || '',
               storefrontId: musicInstance.storefrontId || '',
             };
+            setStatus('Signed in. Returning to GroovyBox…');
             emitEvent('AUTH_CHANGED', result);
             return result;
           }
@@ -464,6 +529,7 @@
             const normalized = (err && typeof err === 'object')
               ? { code: err.code || 'ERR_BRIDGE', message: err.message || String(err) }
               : { code: 'ERR_BRIDGE', message: String(err) };
+            setStatus(normalized.message, true);
             reply(msg.id, null, normalized);
           });
       }

@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- White rounded card, kept inside the adaptive-icon safe zone. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,28h36a10,10 0 0 1 10,10v32a10,10 0 0 1 -10,10h-36a10,10 0 0 1 -10,-10v-32a10,10 0 0 1 10,-10z" />
+    <!-- The note: stem, flag and head. -->
+    <path
+        android:fillColor="#1BB3C9"
+        android:pathData="M54,38h4v26h-4z" />
+    <path
+        android:fillColor="#1BB3C9"
+        android:pathData="M58,38l12,4v8l-12,-4z" />
+    <path
+        android:fillColor="#1BB3C9"
+        android:pathData="M46,57 m-9,0 a9,7 0 1,0 18,0 a9,7 0 1,0 -18,0" />
+</vector>
