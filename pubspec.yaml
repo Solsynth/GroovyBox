@@ -49,6 +49,9 @@ dependencies:
   riverpod_annotation: ^4.0.8
   dio: ^5.11.1
   crypto: ^3.0.8
+  # Marketplace packages arrive as ZIPs while the plugin runtime installs
+  # folders, so the download is unpacked before it reaches the registry.
+  archive: ^4.7.1
   cupertino_ui: ^1.1.7
   liquid_glass_renderer: ^1.0.0-dev.2
   audio_service: ^0.18.19

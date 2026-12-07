@@ -7,9 +7,10 @@ the app would ship resolvers it cannot licence, which is the one thing this
 folder exists to avoid.
 
 A plugin is a folder with `manifest.json` and `main.js`. Install one from
-**Settings → Plugins → Install from folder…**; the app copies it into its own
-plugins directory (`{appSupport}/plugins/<plugin id>`), loads it, and every
-provider it declares becomes a library you can connect like any other.
+**Settings → Plugins → Install from folder…**, or browse published packages in
+**Settings → Plugins → Browse marketplace…**; either way the app copies it into
+its own plugins directory (`{appSupport}/plugins/<plugin id>`), loads it, and
+every provider it declares becomes a library you can connect like any other.
 
 ## The three examples
 

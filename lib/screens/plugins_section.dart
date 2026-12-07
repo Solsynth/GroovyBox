@@ -8,13 +8,16 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
 import '../library/plugins/plugin_host.dart';
 import '../widgets/common.dart';
+import 'plugin_marketplace_sheet.dart';
 
-/// Settings → Plugins: what is installed, and the two things that change it.
+/// Settings → Plugins: what is installed, and the three things that change it.
 ///
 /// A plugin is a folder with a `manifest.json` and a `main.js`, installed by
 /// copying it into the app's own plugins directory. The app ships none: the
-/// resolvers a user wants are theirs to install, which is why this section is
-/// a folder picker rather than a catalogue.
+/// resolvers a user wants are theirs to install, from a folder they already
+/// have or from the marketplace, which downloads a package and hands it to the
+/// same installer. Both routes end in one registry, so the rows below are the
+/// whole truth either way.
 class PluginsSection extends ConsumerStatefulWidget {
   const PluginsSection({super.key});
 
@@ -101,6 +104,17 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                   ),
                   isThreeLine: plugin.directoryPath.isNotEmpty,
                 ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: SolSpace.lg,
+                ),
+                enabled: host != null,
+                leading: const Icon(Symbols.storefront_rounded),
+                title: Text('settingsPluginsMarketplace'.tr()),
+                onTap: host == null
+                    ? null
+                    : () => PluginMarketplaceSheet.show(context),
+              ),
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: SolSpace.lg,
