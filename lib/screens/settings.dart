@@ -966,10 +966,19 @@ class _LibrarySection extends ConsumerWidget {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            'settingsReindexDone'.plural(
-              result.libraries,
-              args: ['${result.libraries}', '${result.tracks}'],
-            ),
+            result.removedTracks == 0
+                ? 'settingsReindexDone'.plural(
+                    result.libraries,
+                    args: ['${result.libraries}', '${result.tracks}'],
+                  )
+                : 'settingsReindexDonePruned'.plural(
+                    result.libraries,
+                    args: [
+                      '${result.libraries}',
+                      '${result.tracks}',
+                      '${result.removedTracks}',
+                    ],
+                  ),
           ),
         ),
       );

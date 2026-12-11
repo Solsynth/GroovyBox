@@ -33,6 +33,9 @@ class LibraryReindexResult {
   /// Stale links dropped, including local files that left their folder.
   final int removedLinks;
 
+  /// Canonical songs forgotten because no connected library can serve them.
+  final int removedTracks;
+
   /// Problems that did not stop the rest of the pass, already naming the
   /// library or file they belong to.
   final List<String> failures;
@@ -41,6 +44,7 @@ class LibraryReindexResult {
     required this.libraries,
     required this.tracks,
     required this.removedLinks,
+    this.removedTracks = 0,
     this.failures = const [],
   });
 }
@@ -93,6 +97,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     var libraries = 0;
     var tracks = 0;
     var removed = 0;
+    var removedTracks = 0;
 
     state = const LibraryReindexState(running: true);
 
@@ -178,6 +183,16 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
       }
     }
 
+    // A song that no source can serve after the links were rebuilt is a record
+    // of something every library has lost. Removing it also removes the
+    // lyrics, plays and playlist entries that hang off it: they describe a
+    // song this device can no longer play.
+    try {
+      removedTracks = await catalog.pruneOrphanTracks();
+    } catch (error) {
+      failures.add('${'settingsReindexPruneFailed'.tr()}: $error');
+    }
+
     // Every list page was drawn from the old index and old snapshots; rebuild
     // them once the pass is finished rather than after each library, so a page
     // never shows a half-reindexed library beside an untouched one.
@@ -197,6 +212,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
       libraries: libraries,
       tracks: tracks,
       removedLinks: removed,
+      removedTracks: removedTracks,
       failures: failures,
     );
     state = LibraryReindexState(lastResult: result);

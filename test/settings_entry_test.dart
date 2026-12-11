@@ -119,7 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Reindex every library?'), findsOneWidget);
     expect(
-      find.textContaining('Your music, accounts and playlists are not changed'),
+      find.textContaining('Your files, accounts and playlists are not changed'),
       findsOneWidget,
     );
 

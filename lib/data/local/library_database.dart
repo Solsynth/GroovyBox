@@ -704,6 +704,20 @@ class LibraryDatabase extends _$LibraryDatabase {
     return missing.length;
   }
 
+  /// Forgets every canonical track that no source can serve any more,
+  /// returning how many rows were removed.
+  ///
+  /// A track with no links is one every connected library has lost — a server
+  /// removed, a local file deleted, an item a reindex proved gone. Its lyrics,
+  /// plays, hearts and playlist entries cascade with it: they describe a song
+  /// this device can no longer play, and keeping them is what a reindex is for
+  /// repairing.
+  Future<int> pruneOrphanTracks() => customUpdate(
+    'DELETE FROM tracks '
+    'WHERE id NOT IN (SELECT DISTINCT track_id FROM track_links)',
+    updates: {tracks},
+  );
+
   /// The fingerprint of one track, or null when the row is gone.
   Future<String?> fingerprintOf(int trackId) async {
     final row = await (select(

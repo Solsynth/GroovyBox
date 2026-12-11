@@ -426,6 +426,13 @@ class LibraryCatalog {
   Future<int> pruneLinks(String sourceId, Set<String> keep) =>
       _db.pruneLinks(sourceId, keep);
 
+  /// Forgets canonical tracks that no connected source can serve any more.
+  ///
+  /// Used by a reindex after its links are rebuilt: a row left without a link
+  /// names a song every library has lost, so its lyrics, plays and playlist
+  /// entries go with it.
+  Future<int> pruneOrphanTracks() => _db.pruneOrphanTracks();
+
   /// Songs the app knows about, whether or not a source still serves them.
   Future<int> trackCount() => _db.trackCount();
 

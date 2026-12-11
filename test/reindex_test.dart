@@ -59,7 +59,7 @@ void main() {
           duration: Duration(minutes: 3),
         ),
       );
-      await catalog.adopt(
+      final goneTrackId = await catalog.adopt(
         const LibrarySong(
           sourceId: 'a',
           id: 'gone',
@@ -67,6 +67,11 @@ void main() {
           artist: 'Artist',
           duration: Duration(minutes: 3),
         ),
+      );
+      await catalog.recordPlay(
+        trackId: goneTrackId,
+        sourceId: 'a',
+        startedAt: DateTime.now(),
       );
 
       final source = _WholeSource(_config, const [
@@ -109,14 +114,18 @@ void main() {
       expect(result.libraries, 1);
       expect(result.tracks, 2);
       expect(result.removedLinks, 1);
+      expect(result.removedTracks, 1);
       expect(result.failures, isEmpty);
       expect(await db.trackIdForLink('a', 'kept'), isNotNull);
       expect(await db.trackIdForLink('a', 'new'), isNotNull);
       expect(await db.trackIdForLink('a', 'gone'), isNull);
 
-      // The canonical row for the dropped link stays: play history and lyrics
-      // belong to the song, not to the copy that disappeared.
-      expect(await db.trackCount(), 3);
+      // A song no connected library can serve any more leaves no canonical row
+      // behind: its lyrics, plays and playlist entries would describe
+      // something this device can no longer play.
+      expect(await db.trackCount(), 2);
+      // The play went with the row, not into a table pointing at nothing.
+      expect(await db.playCountOf(goneTrackId), 0);
     },
   );
 }
