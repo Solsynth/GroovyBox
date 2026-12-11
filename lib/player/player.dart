@@ -859,6 +859,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (own != null) {
       final attempt = await trySource(own, song);
       if (attempt != null) return attempt;
+      // A platform-played row is not a stream: only the system player can
+      // sound it. Searching the other libraries for a copy here would let the
+      // preloaded deck replace MusicKit's playback at the automatic
+      // hand-over, while opening the same row directly hands it to the
+      // platform player. The row keeps its own engine; only the preferred
+      // library above may stand in for it, exactly as a direct open does.
+      if (own is PlatformPlayedSource) return null;
     }
 
     final copies = await findCopies(
@@ -1397,8 +1404,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         _publish();
       } else if (state.repeatMode == PlaybackRepeatMode.off &&
           ref.read(infinitePlaybackEnabledProvider)) {
+        // Drawing the next tracks is a library read; a pause or a skip during
+        // it already said playback is going somewhere else.
+        final transition = _transitionRun;
         final appended = await _appendInfiniteTracks();
-        if (appended) {
+        if (appended && transition == _transitionRun && !_disposed) {
           await _jumpTo((state.currentIndex ?? 0) + 1);
           _publish();
         }
@@ -1471,6 +1481,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       currentIndex: 0,
       duration: current.duration,
     );
+    // The system player's run is the app's order from the current index on.
+    // Reordering the queue without rewriting it would leave the system's next
+    // entry pointing at a row the app no longer plays there — the app would
+    // follow a stale index and step over tracks.
+    if (_appleMode) await _resyncAppleQueue();
     _publish();
     _saveSession();
   }
@@ -1903,6 +1918,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           _onPosition(position);
         },
         onAdvance: _onAppleAdvance,
+        onCompleted: _onAppleCompleted,
         onTrack: _onAppleTrack,
         onQueue: _onAppleQueue,
         // The source that owns the item spells it for the platform player;
@@ -2132,6 +2148,25 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         platformOwned: _appleMode,
       ),
     );
+  }
+
+  /// The system player ran out of entries: the run it was given ended.
+  ///
+  /// The platform forwards no end-of-track event, so this is the reliable
+  /// word that the last MusicKit row finished — the clock can be a tick short
+  /// of the duration when the player stops, and a missed tick used to leave
+  /// the transport stopped at the end of the Apple run even when the app's
+  /// queue had more tracks behind it. The app's own player picks the next row
+  /// up through the ordinary completion path.
+  void _onAppleCompleted() {
+    if (!_appleMode) return;
+    // A station is an endless run the system generates; its track boundaries
+    // are already reported through `_onAppleTrack`, and leaving the station
+    // row because the player paused near a generated track would be wrong.
+    if (state.queueRow?.isRadio ?? false) return;
+    if (_appleCompleted) return;
+    _appleCompleted = true;
+    unawaited(_onTrackCompleted());
   }
 
   /// The system player moved to another entry of the run it was given: a
@@ -2445,6 +2480,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     // A preloaded track is already decoded and paused at its first sample, so
     // this is the hand-over that has no network wait and no audible gap.
     if (await _promotePreloaded()) return;
+    // The hand-over above is an await, and a skip, pause or another open may
+    // have moved playback on while it ran. Advancing now would step over the
+    // row that open just started — the MusicKit track this completion does not
+    // own.
+    if (_disposed || _crossfading || transition != _transitionRun) return;
     switch (state.repeatMode) {
       case PlaybackRepeatMode.single:
         // media-kit already honours single mode on its own; this keeps the
@@ -2467,6 +2507,9 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           if (ref.read(infinitePlaybackEnabledProvider)) {
             final appended = await _appendInfiniteTracks();
             if (appended) {
+              // The library read above is an await; a pause or a skip during
+              // it may have said playback stops here.
+              if (_disposed || transition != _transitionRun) return;
               await next();
               return;
             }

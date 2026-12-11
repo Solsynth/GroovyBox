@@ -82,7 +82,7 @@ class _ScriptedPlayer extends Fake implements Player {
 }
 
 class _PlatformSource extends Fake
-    implements LibrarySource, PlatformPlayedSource {
+    implements LibrarySource, PlatformPlayedSource, SimilarSource {
   @override
   String get id => 'apple-1';
 
@@ -111,6 +111,24 @@ class _PlatformSource extends Fake
   Uri? artworkUri(String? artId, {int size = 600}) => null;
   @override
   Uri streamUri(LibrarySong song) => throw StateError('no stream URL');
+
+  /// What Apple answers with for "more like this": a genre station the system
+  /// player runs itself.
+  @override
+  Future<List<LibrarySong>> similarSongs(
+    LibrarySong song, {
+    int limit = 30,
+  }) async => const [
+    LibrarySong(
+      sourceId: 'apple-1',
+      id: 'ra.1',
+      title: 'Station',
+      duration: Duration.zero,
+      isRadio: true,
+      radioUrl: 'https://music.apple.com/station/ra.1',
+      radioPlayParams: {'id': 'ra.1', 'kind': 'radioStation'},
+    ),
+  ];
 }
 
 class _StreamSource extends Fake implements LibrarySource {
@@ -237,9 +255,12 @@ void main() {
   late ProviderContainer container;
   late LibraryDatabase db;
 
-  Future<ProviderContainer> boot({List<LibrarySong> held = const []}) async {
+  Future<ProviderContainer> boot({
+    List<LibrarySong> held = const [],
+    bool infinite = false,
+  }) async {
     SharedPreferences.setMockInitialValues({
-      'app_infinite_playback': false,
+      'app_infinite_playback': infinite,
       'app_seamless_playback': true,
       'app_crossfade_seconds': 0.0,
     });
@@ -304,6 +325,26 @@ void main() {
     expect(state.current?.title, 'Native Song');
     expect(player.opened, ['https://sub.example.com/s.1.mp3']);
     expect(kit.calls, contains('stop'), reason: 'MusicKit is retired');
+  });
+
+  test('an Apple Music queue that ends goes on with a similar-track run', () async {
+    container = await boot(infinite: true);
+    final transport = container.read(playbackProvider.notifier);
+    await transport.playQueue([_apple]);
+    await pumpEventQueue();
+
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+    kit.statuses.add(ApplePlayerStatus.stopped);
+    // The run lookup is a library read; give it room to land.
+    for (var i = 0; i < 20; i++) {
+      await pumpEventQueue();
+    }
+
+    final state = container.read(playbackProvider);
+    expect(state.queue, hasLength(2));
+    expect(state.queueRow?.isRadio, isTrue);
+    expect(kit.queues.last.single['id'], 'ra.1');
   });
 
   test('a paused MusicKit track is not completed by a later stop', () async {

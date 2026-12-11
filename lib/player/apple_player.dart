@@ -33,6 +33,7 @@ class ApplePlayer {
     required this.onStatus,
     required this.onPosition,
     required this.onAdvance,
+    this.onCompleted,
     this.onTrack,
     this.onQueue,
     required this.sourceFor,
@@ -45,6 +46,14 @@ class ApplePlayer {
   /// Called with the index in the *app's* queue when the system player moved
   /// there by itself.
   final void Function(int index) onAdvance;
+
+  /// Called when the system player stopped because it ran out of entries.
+  ///
+  /// The platform forwards no end-of-track event, so this is how the transport
+  /// learns that the last track of a run finished and the next row — which may
+  /// belong to the app's own player — is due. The player is still "started"
+  /// when this fires; the transport decides what plays next.
+  final void Function()? onCompleted;
 
   /// Called with the track the system reports, which for a station is the
   /// only statement of what is on the air: a station generates its own run
@@ -111,6 +120,7 @@ class ApplePlayer {
   Future<void> stop() async {
     _stopClock();
     _started = false;
+    _wasPlaying = false;
     await _client.stop();
   }
 
@@ -120,6 +130,7 @@ class ApplePlayer {
   Future<void> clearQueue() async {
     _stopClock();
     _started = false;
+    _wasPlaying = false;
     await _client.clearQueue();
   }
 
@@ -187,6 +198,10 @@ class ApplePlayer {
     // system index 0 is app index [startingAt], and the system reports its
     // index, so an automatic advance is one addition.
     final songs = queue.sublist(startingAt);
+    // A status still in flight belongs to the queue this call is replacing. It
+    // must not read as "the old run finished" and advance the transport.
+    _wasPlaying = false;
+    _stopClock();
     // The *source* knows how its items are spelled for the platform player;
     // this bridge only knows it is talking to one.
     final source = sourceFor?.call(songs.first);
@@ -271,15 +286,30 @@ class ApplePlayer {
     _statusSub ??= _client.status.listen(
       (status) {
         if (!_started) return;
+        final wasPlaying = _wasPlaying;
         _wasPlaying =
             status == ApplePlayerStatus.playing ||
             status == ApplePlayerStatus.seeking;
-        onStatus(status);
+        // The clock is retired before the transport hears about the stop: a
+        // poll already in flight would otherwise deliver the old track's last
+        // position into whatever the transport starts next.
         if (status == ApplePlayerStatus.playing) {
           _startClock();
         } else if (status == ApplePlayerStatus.stopped ||
             status == ApplePlayerStatus.paused) {
           _stopClock();
+        }
+        onStatus(status);
+        // The system reports no completion of its own. A stop that follows
+        // playback on the last entry of the run is the end of the run — the
+        // only signal the transport gets that the next app row is due, and
+        // without it MusicKit simply goes quiet whenever that row is not its
+        // own.
+        if (status == ApplePlayerStatus.stopped &&
+            wasPlaying &&
+            _length > 0 &&
+            _systemIndex >= _length - 1) {
+          onCompleted?.call();
         }
       },
       // A platform that refuses the stream must not take the transport down
@@ -308,14 +338,21 @@ class ApplePlayer {
     );
   }
 
+  /// Bumped whenever the clock starts or stops, so a `playbackTime` read that
+  /// was already in flight cannot report into a track it no longer belongs to.
+  int _clockRun = 0;
+
   /// The system player reports no position stream, so the clock is polled
   /// while it is running. One read per second is what a scrubber needs, and
   /// it stops the moment playback does.
   void _startClock() {
     if (_clock?.isActive ?? false) return;
+    final run = ++_clockRun;
     _clock = Timer.periodic(const Duration(seconds: 1), (_) async {
       try {
-        onPosition(await _client.playbackTime());
+        final position = await _client.playbackTime();
+        if (run != _clockRun) return;
+        onPosition(position);
       } catch (error) {
         logAppleFailure(error);
       }
@@ -323,6 +360,7 @@ class ApplePlayer {
   }
 
   void _stopClock() {
+    _clockRun++;
     _clock?.cancel();
     _clock = null;
   }
