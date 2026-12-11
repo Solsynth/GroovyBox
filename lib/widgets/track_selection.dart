@@ -146,6 +146,67 @@ class SelectionCover extends StatelessWidget {
   }
 }
 
+/// The tick, painted inside a row's leading slot when the row has no artwork
+/// (such as an album tracklist, where every track shares the hero's cover).
+///
+/// Keeps the same width as the track number it replaces so entering selection
+/// mode never re-flows the list.
+class SelectionLeading extends StatelessWidget {
+  final TrackSelection selection;
+  final String rowKey;
+  final Widget child;
+
+  const SelectionLeading({
+    super.key,
+    required this.selection,
+    required this.rowKey,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!selection.active) return child;
+    final scheme = Theme.of(context).colorScheme;
+    final ticked = selection.contains(rowKey);
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return Semantics(
+      button: true,
+      selected: ticked,
+      label: 'playlistSelectionToggle'.tr(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => selection.toggle(rowKey),
+        child: AnimatedContainer(
+          duration: motion,
+          curve: Curves.easeOutCubic,
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: ticked ? scheme.primary : Colors.transparent,
+            shape: BoxShape.circle,
+            border: ticked
+                ? null
+                : Border.all(
+                    color: scheme.outlineVariant,
+                    width: 1.5,
+                  ),
+          ),
+          child: ticked
+              ? Icon(
+                  Symbols.check_rounded,
+                  size: 14,
+                  color: scheme.onPrimary,
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
 /// The controls a batch needs, floating over the page rather than living in
 /// the hero.
 ///

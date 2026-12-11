@@ -341,10 +341,7 @@ class _OwnedPlaylistDetailScreenState
                           ),
                         ),
                       )
-                    else ...[
-                      const SliverToBoxAdapter(
-                        child: PlaylistTrackTableHeader(),
-                      ),
+                    else
                       SliverList.builder(
                         itemCount: filtered.length,
                         itemBuilder: (context, index) {
@@ -353,66 +350,58 @@ class _OwnedPlaylistDetailScreenState
                           final key = '${entry.entryId}';
                           return PlaylistAnimatedRow(
                             index: index,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SongTrackRow(
-                                  song: song,
-                                  subtitle: playlistTrackSubtitle(ref, song),
-                                  // The row's shape does not change with the mode:
-                                  // the position keeps its slot and the cover takes
-                                  // the tick.
-                                  leading: Text(
-                                    '${entry.position + 1}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurfaceVariant,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                  ),
-                                  artwork: SelectionCover(
-                                    selection: _selection,
-                                    rowKey: key,
-                                    child: LibraryArtwork(
-                                      sourceId: song.sourceId,
-                                      artId: song.artId,
-                                      size: 46,
-                                      radius: SolRadius.xs,
+                            child: SongTrackRow(
+                              song: song,
+                              subtitle: playlistTrackSubtitle(ref, song),
+                              // The row's shape does not change with the mode:
+                              // the position keeps its slot and the cover takes
+                              // the tick.
+                              leading: Text(
+                                '${entry.position + 1}',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelMedium
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
-                                  ),
-                                  trailing: formatDuration(song.duration),
-                                  queue: trackList,
-                                  queueIndex: entry.position,
-                                  showMenu: !_selection.active,
-                                  removeLabel: 'playlistRemoveTrack'.tr(),
-                                  onRemove: () => _removeEntry(entry),
-                                  onTap: () {
-                                    if (_selection.active) {
-                                      _selection.toggle(key);
-                                      return;
-                                    }
-                                    ref
-                                        .read(playbackProvider.notifier)
-                                        .playQueue(
-                                          trackList,
-                                          startIndex: entry.position,
-                                        );
-                                  },
+                              ),
+                              artwork: SelectionCover(
+                                selection: _selection,
+                                rowKey: key,
+                                child: LibraryArtwork(
+                                  sourceId: song.sourceId,
+                                  artId: song.artId,
+                                  size: 46,
+                                  radius: SolRadius.xs,
                                 ),
-                                if (index < filtered.length - 1)
-                                  const PlaylistTrackDivider(indent: 112),
-                              ],
+                              ),
+                              trailing: formatDuration(song.duration),
+                              queue: trackList,
+                              queueIndex: entry.position,
+                              showMenu: !_selection.active,
+                              removeLabel: 'playlistRemoveTrack'.tr(),
+                              onRemove: () => _removeEntry(entry),
+                              onTap: () {
+                                if (_selection.active) {
+                                  _selection.toggle(key);
+                                  return;
+                                }
+                                ref
+                                    .read(playbackProvider.notifier)
+                                    .playQueue(
+                                      trackList,
+                                      startIndex: entry.position,
+                                    );
+                              },
                             ),
                           );
                         },
                       ),
-                    ],
                   ];
                 },
                 loading: () => const [

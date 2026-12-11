@@ -998,11 +998,11 @@ class _TopSongsSection extends StatelessWidget {
     final theme = Theme.of(context);
     const rowsPerColumn = 3;
     final columnCount = (songs.length + rowsPerColumn - 1) ~/ rowsPerColumn;
-    // Each row is ~60px tall (44px artwork + padding + hairline divider).
+    // Each row is 60px tall (44px artwork + padding).
     final visibleRows = songs.length < rowsPerColumn
         ? songs.length
         : rowsPerColumn;
-    final gridHeight = visibleRows * 62.0;
+    final gridHeight = visibleRows * 60.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1033,23 +1033,12 @@ class _TopSongsSection extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (var i = start; i < end; i++) ...[
+                    for (var i = start; i < end; i++)
                       _CompactTopSongRow(
                         song: songs[i],
                         queue: songs,
                         queueIndex: i,
                       ),
-                      if (i < end - 1)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 56),
-                          child: Container(
-                            height: 0.5,
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: 0.22,
-                            ),
-                          ),
-                        ),
-                    ],
                   ],
                 ),
               );

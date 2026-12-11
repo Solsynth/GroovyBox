@@ -795,28 +795,21 @@ class _LibraryResultsState extends ConsumerState<_LibraryResults> {
                         final song = visibleTracks[index];
                         return PlaylistAnimatedRow(
                           index: index,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SongTrackRow(
-                                song: song,
-                                subtitle: songRowSubtitle(ref, song),
-                                trailing: formatDuration(song.duration),
-                                artwork: LibraryArtwork(
-                                  sourceId: song.sourceId,
-                                  artId: song.artId,
-                                  size: 44,
-                                  radius: SolRadius.xs,
-                                ),
-                                queue: tracks,
-                                queueIndex: index,
-                                onTap: () => ref
-                                    .read(playbackProvider.notifier)
-                                    .playQueue(tracks, startIndex: index),
-                              ),
-                              if (index < visibleTracks.length - 1)
-                                const PlaylistTrackDivider(),
-                            ],
+                          child: SongTrackRow(
+                            song: song,
+                            subtitle: songRowSubtitle(ref, song),
+                            trailing: formatDuration(song.duration),
+                            artwork: LibraryArtwork(
+                              sourceId: song.sourceId,
+                              artId: song.artId,
+                              size: 44,
+                              radius: SolRadius.xs,
+                            ),
+                            queue: tracks,
+                            queueIndex: index,
+                            onTap: () => ref
+                                .read(playbackProvider.notifier)
+                                .playQueue(tracks, startIndex: index),
                           ),
                         );
                       },
@@ -958,13 +951,12 @@ class _MultiColumnSongsShelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     const rowsPerColumn = 3;
     final columnCount = (songs.length + rowsPerColumn - 1) ~/ rowsPerColumn;
     final visibleRows = songs.length < rowsPerColumn
         ? songs.length
         : rowsPerColumn;
-    final height = visibleRows * 62.0;
+    final height = visibleRows * 60.0;
 
     return SizedBox(
       height: height,
@@ -980,23 +972,12 @@ class _MultiColumnSongsShelf extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = start; i < end; i++) ...[
+                for (var i = start; i < end; i++)
                   _CompactSearchSongRow(
                     song: songs[i],
                     queue: fullQueue,
                     queueIndex: i,
                   ),
-                  if (i < end - 1)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 56),
-                      child: Container(
-                        height: 0.5,
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.2,
-                        ),
-                      ),
-                    ),
-                ],
               ],
             ),
           );
@@ -1392,25 +1373,18 @@ class _ExploreResultsState extends ConsumerState<_ExploreResults> {
                             final song = visibleSongs[index];
                             return PlaylistAnimatedRow(
                               index: index,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _StoreRow(
-                                    key: ValueKey(
-                                      'song:${song.sourceId}:${song.id}',
-                                    ),
-                                    title: song.title,
-                                    subtitle: song.subtitle,
-                                    store: _storeName(song.sourceId),
-                                    artId: song.artId,
-                                    sourceId: song.sourceId,
-                                    kind: CatalogKind.songs,
-                                    id: song.id,
-                                    playable: song,
-                                  ),
-                                  if (index < visibleSongs.length - 1)
-                                    const PlaylistTrackDivider(),
-                                ],
+                              child: _StoreRow(
+                                key: ValueKey(
+                                  'song:${song.sourceId}:${song.id}',
+                                ),
+                                title: song.title,
+                                subtitle: song.subtitle,
+                                store: _storeName(song.sourceId),
+                                artId: song.artId,
+                                sourceId: song.sourceId,
+                                kind: CatalogKind.songs,
+                                id: song.id,
+                                playable: song,
                               ),
                             );
                           },
@@ -1656,7 +1630,6 @@ class _MultiColumnStoreSongsShelf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     const rowsPerColumn = 3;
     final columnCount = (songs.length + rowsPerColumn - 1) ~/ rowsPerColumn;
     final visibleRows = songs.length < rowsPerColumn
@@ -1678,7 +1651,7 @@ class _MultiColumnStoreSongsShelf extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = start; i < end; i++) ...[
+                for (var i = start; i < end; i++)
                   _StoreRow(
                     key: ValueKey('song:${songs[i].sourceId}:${songs[i].id}'),
                     title: songs[i].title,
@@ -1691,17 +1664,6 @@ class _MultiColumnStoreSongsShelf extends StatelessWidget {
                     playable: songs[i],
                     compact: true,
                   ),
-                  if (i < end - 1)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 56),
-                      child: Container(
-                        height: 0.5,
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.2,
-                        ),
-                      ),
-                    ),
-                ],
               ],
             ),
           );

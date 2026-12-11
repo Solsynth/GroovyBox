@@ -9,7 +9,6 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
-import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -308,10 +307,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                           ),
                         ),
                       )
-                    else ...[
-                      const SliverToBoxAdapter(
-                        child: PlaylistTrackTableHeader(),
-                      ),
+                    else
                       SliverList.builder(
                         itemCount: filtered.length,
                         itemBuilder: (context, position) {
@@ -325,75 +321,64 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                               (position == 0 ||
                                   filtered[position - 1].entry.disc !=
                                       entry.disc);
-                          final nextIsSameDisc =
-                              position < filtered.length - 1 &&
-                              (!discLayout.isMultiDisc ||
-                                  filtered[position + 1].entry.disc ==
-                                      entry.disc);
+                          final trackRow = SongTrackRow(
+                            song: song,
+                            // An album is a sequence: the number is the
+                            // position in the record, which the title does not
+                            // carry. In selection mode the same slot carries
+                            // the tick so rows stay compact without redundant
+                            // per-track album covers.
+                            leading: SelectionLeading(
+                              selection: _selection,
+                              rowKey: key,
+                              child: Text(
+                                '${song.track ?? entry.indexInDisc + 1}',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelMedium
+                                    ?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ),
+                            subtitle:
+                                song.artist ?? 'commonUnknownArtist'.tr(),
+                            trailing: formatDuration(song.duration),
+                            queue: list,
+                            queueIndex: index,
+                            showMenu: !_selection.active,
+                            onTap: () {
+                              if (_selection.active) {
+                                _selection.toggle(key);
+                                return;
+                              }
+                              ref
+                                  .read(playbackProvider.notifier)
+                                  .playQueue(list, startIndex: index);
+                            },
+                          );
                           return PlaylistAnimatedRow(
                             index: position,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (showDiscHeader)
-                                  AlbumDiscHeader(
-                                    disc: entry.disc,
-                                    isFirst: position == 0,
-                                  ),
-                                SongTrackRow(
-                                  song: song,
-                                  // An album is a sequence: the number is the
-                                  // position in the record, which the title
-                                  // does not carry.
-                                  leading: Text(
-                                    '${song.track ?? entry.indexInDisc + 1}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelMedium
-                                        ?.copyWith(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                  ),
-                                  artwork: SelectionCover(
-                                    selection: _selection,
-                                    rowKey: key,
-                                    child: LibraryArtwork(
-                                      sourceId: song.sourceId,
-                                      artId: song.artId,
-                                      size: 46,
-                                      radius: SolRadius.xs,
-                                      fallbackIcon: Symbols.album,
-                                    ),
-                                  ),
-                                  subtitle:
-                                      song.artist ?? 'commonUnknownArtist'.tr(),
-                                  trailing: formatDuration(song.duration),
-                                  queue: list,
-                                  queueIndex: index,
-                                  showMenu: !_selection.active,
-                                  onTap: () {
-                                    if (_selection.active) {
-                                      _selection.toggle(key);
-                                      return;
-                                    }
-                                    ref
-                                        .read(playbackProvider.notifier)
-                                        .playQueue(list, startIndex: index);
-                                  },
-                                ),
-                                if (nextIsSameDisc)
-                                  const PlaylistTrackDivider(indent: 112),
-                              ],
-                            ),
+                            child: showDiscHeader
+                                ? Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      AlbumDiscHeader(
+                                        disc: entry.disc,
+                                        isFirst: position == 0,
+                                      ),
+                                      trackRow,
+                                    ],
+                                  )
+                                : trackRow,
                           );
                         },
                       ),
-                    ],
                   ];
                 },
                 loading: () => const [
@@ -444,51 +429,34 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         fleetDiscLayout.isMultiDisc &&
                         (index == 0 ||
                             fleetTracks[index - 1].disc != entry.disc);
+                    final row = TrackRow(
+                      leading: Text(
+                        '${track.position == 0 ? entry.indexInDisc + 1 : track.position}',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      title: track.title,
+                      subtitle: track.artist ?? artist ?? '',
+                      trailing: track.length > Duration.zero
+                          ? formatDuration(track.length)
+                          : null,
+                    );
+                    if (!showDiscHeader) return row;
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (showDiscHeader)
-                          AlbumDiscHeader(
-                            disc: entry.disc,
-                            isFirst: index == 0,
-                          ),
-                        ListTile(
-                          leading: Text(
-                            '${track.position == 0 ? entry.indexInDisc + 1 : track.position}',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                          title: Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: track.artist == null
-                              ? null
-                              : Text(
-                                  track.artist!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                          trailing: track.length > Duration.zero
-                              ? Text(
-                                  formatDuration(track.length),
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
-                                )
-                              : null,
+                        AlbumDiscHeader(
+                          disc: entry.disc,
+                          isFirst: index == 0,
                         ),
+                        row,
                       ],
                     );
                   },

@@ -319,10 +319,7 @@ class _SolinkFavouritesScreenState
                             ),
                           ),
                         )
-                      else ...[
-                        const SliverToBoxAdapter(
-                          child: PlaylistTrackTableHeader(),
-                        ),
+                      else
                         SliverList.builder(
                           itemCount: filteredTracks.length,
                           itemBuilder: (context, position) {
@@ -359,36 +356,28 @@ class _SolinkFavouritesScreenState
 
                             return KeyedSubtree(
                               key: ValueKey(catalogId),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _CloudFavouriteRow(
+                              child: _CloudFavouriteRow(
+                                track: track,
+                                song: song,
+                                onPlay: onTap,
+                                onAdjustMatch: _selection.active
+                                    ? null
+                                    : openMatchSheet,
+                                artwork: SelectionCover(
+                                  selection: _selection,
+                                  rowKey: catalogId,
+                                  child: _CloudFavouriteCover(
                                     track: track,
                                     song: song,
-                                    onPlay: onTap,
-                                    onAdjustMatch: _selection.active
-                                        ? null
-                                        : openMatchSheet,
-                                    artwork: SelectionCover(
-                                      selection: _selection,
-                                      rowKey: catalogId,
-                                      child: _CloudFavouriteCover(
-                                        track: track,
-                                        song: song,
-                                      ),
-                                    ),
-                                    onLongPress: _selection.active
-                                        ? null
-                                        : () => _remove(catalogId, track, song),
                                   ),
-                                  if (position < filteredTracks.length - 1)
-                                    const PlaylistTrackDivider(),
-                                ],
+                                ),
+                                onLongPress: _selection.active
+                                    ? null
+                                    : () => _remove(catalogId, track, song),
                               ),
                             );
                           },
                         ),
-                      ],
                     ],
                     // Collections are not tracks: a search is about finding a
                     // recording, so the section steps aside while one is open

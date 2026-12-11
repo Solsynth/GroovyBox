@@ -407,8 +407,8 @@ class TrackRow extends StatelessWidget {
   /// A fixed slot before the artwork: a track number in an album, where the
   /// position in the record is information the title does not carry.
   ///
-  /// [wide] is the width reserved, in logical pixels; the leading content is
-  /// right aligned in it so single digits line up with two.
+  /// [leadingWidth] is the width reserved, in logical pixels; the leading
+  /// content is centred in it so single and double digits sit evenly.
   final Widget? leading;
   final double leadingWidth;
   final Widget? artwork;
@@ -464,15 +464,14 @@ class TrackRow extends StatelessWidget {
                 if (leading != null) ...[
                   SizedBox(
                     width: leadingWidth,
-                    // Centred against the row's two lines, not their first:
-                    // a number aligned to the box's top read as raised above
-                    // the title it belongs to.
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: leading,
-                    ),
+                    // Centred horizontally in its slot and vertically against
+                    // the row's two lines so numbers never hug the next column
+                    // or float above the title.
+                    child: Center(child: leading),
                   ),
-                  const SizedBox(width: SolSpace.sm),
+                  SizedBox(
+                    width: artwork != null ? SolSpace.sm : SolSpace.md,
+                  ),
                 ],
                 if (artwork != null) ...[
                   artwork!,

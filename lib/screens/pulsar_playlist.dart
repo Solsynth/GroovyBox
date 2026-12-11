@@ -467,10 +467,7 @@ class _PulsarPlaylistDetailScreenState
                               ),
                             ),
                           )
-                        else ...[
-                          const SliverToBoxAdapter(
-                            child: PlaylistTrackTableHeader(),
-                          ),
+                        else
                           SliverList.builder(
                             itemCount: filteredRows.length,
                             itemBuilder: (context, index) {
@@ -547,18 +544,10 @@ class _PulsarPlaylistDetailScreenState
                                     );
                               return PlaylistAnimatedRow(
                                 index: index,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    row,
-                                    if (index < filteredRows.length - 1)
-                                      const PlaylistTrackDivider(),
-                                  ],
-                                ),
+                                child: row,
                               );
                             },
                           ),
-                        ],
                       ];
                     },
                     loading: () => const [

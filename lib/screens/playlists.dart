@@ -177,43 +177,32 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                         ),
                       ),
                     )
-                  else ...[
-                    const SliverToBoxAdapter(
-                      child: PlaylistTrackTableHeader(),
-                    ),
+                  else
                     SliverList.builder(
                       itemCount: filtered.length,
                       itemBuilder: (context, index) {
                         final (originalIndex, song) = filtered[index];
                         return PlaylistAnimatedRow(
                           index: index,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SongTrackRow(
-                                song: song,
-                                subtitle: playlistTrackSubtitle(ref, song),
-                                trailing: formatDuration(song.duration),
-                                artwork: LibraryArtwork(
-                                  sourceId: song.sourceId,
-                                  artId: song.artId,
-                                  size: 46,
-                                  radius: SolRadius.xs,
-                                ),
-                                queue: list,
-                                queueIndex: originalIndex,
-                                onTap: () => ref
-                                    .read(playbackProvider.notifier)
-                                    .playQueue(list, startIndex: originalIndex),
-                              ),
-                              if (index < filtered.length - 1)
-                                const PlaylistTrackDivider(),
-                            ],
+                          child: SongTrackRow(
+                            song: song,
+                            subtitle: playlistTrackSubtitle(ref, song),
+                            trailing: formatDuration(song.duration),
+                            artwork: LibraryArtwork(
+                              sourceId: song.sourceId,
+                              artId: song.artId,
+                              size: 46,
+                              radius: SolRadius.xs,
+                            ),
+                            queue: list,
+                            queueIndex: originalIndex,
+                            onTap: () => ref
+                                .read(playbackProvider.notifier)
+                                .playQueue(list, startIndex: originalIndex),
                           ),
                         );
                       },
                     ),
-                  ],
                 ];
               },
               loading: () => const [
