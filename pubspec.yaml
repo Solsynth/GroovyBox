@@ -15,12 +15,12 @@ dependencies:
     sdk: flutter
 
   # Design system + routing + state
-  material_ui: ^1.11.1
+  material_ui: ^1.13.0
   material_color_utilities: ^0.13.0
   material_symbols_icons: ^4.2960.0
   # Solsynth's mark ships as SVG: its dark arc has to follow the theme, and a
   # bitmap tile would either be black-on-black or carry a background square.
-  flutter_svg: ^2.5.0
+  flutter_svg: ^2.5.1
   auto_route: ^11.2.0
   hooks_riverpod: ^3.5.0
   # JS plugin runtime (git, not a path copy): the same package Island uses.
@@ -52,19 +52,19 @@ dependencies:
   # Marketplace packages arrive as ZIPs while the plugin runtime installs
   # folders, so the download is unpacked before it reaches the registry.
   archive: ^4.7.1
-  cupertino_ui: ^1.1.7
-  liquid_glass_renderer: ^1.0.0-dev.2
+  cupertino_ui: ^1.1.8
+  liquid_glass_renderer: ^1.0.0-dev.3
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   path_provider: ^2.1.6
   path: ^1.9.1
-  drift: ^2.35.4
+  drift: ^2.36.0
   drift_flutter: ^0.3.1
   romanize: ^0.0.3
   kana_kit: ^2.1.1
   kuromoji: ^1.0.5
-  permission_handler: ^13.0.2
-  file_picker: ^13.4.0
+  permission_handler: ^13.1.1
+  file_picker: ^13.6.1
   share_plus: ^13.3.1
   # 6.x pulls desktop_webview_window 0.4, which builds against WebKitGTK 4.1 /
   # libsoup3 instead of the 4.0 / libsoup2 pair current Ubuntu no longer ships.
@@ -92,7 +92,7 @@ dependencies:
   # Release notes arrive as Markdown from Solsynth Express. This renderer
   # builds Flutter's own Material widgets, so it is styled from an explicit
   # sheet rather than the ambient theme (see `widgets/release_sheet.dart`).
-  flutter_markdown_plus: ^1.0.12
+  flutter_markdown_plus: ^1.1.0
   # Solsynth Express: release feed + update check (diagnostics, changelogs).
   # Pinned to a commit so a server-side change is a deliberate bump; the
   # package's UI layer is not used, only `api.dart` (see lib/core/updates.dart).
@@ -116,11 +116,11 @@ dev_dependencies:
   # a real directory without a platform channel.
   path_provider_platform_interface: ^2.1.3
   plugin_platform_interface: ^2.1.8
-  build_runner: ^2.16.1
-  auto_route_generator: ^10.6.0
+  build_runner: ^2.16.2
+  auto_route_generator: ^10.7.0
   riverpod_generator: ^4.0.10
   flutter_launcher_icons: ^0.14.4
-  drift_dev: ^2.35.3
+  drift_dev: ^2.36.0
 
 # solsynth_express's island_ui_foundation dependency pins window_manager from a
 # fork (0.5.x API). This app is on 0.6.0 and only imports the package's
