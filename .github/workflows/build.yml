@@ -41,6 +41,10 @@ jobs:
     steps:
       - name: Clone repository
         uses: actions/checkout@v4
+      # windows-latest no longer ships unzip, which flutter-action needs to
+      # extract the SDK archive.
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

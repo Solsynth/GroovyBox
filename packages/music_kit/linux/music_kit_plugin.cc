@@ -221,8 +221,10 @@ void EvalBridgeEnvelope(MusicKitPlugin* self, const std::string& envelope) {
   if (!self->webview) return;
   std::string js = "window.__musicKitReceive && window.__musicKitReceive(" +
                    envelope + ");";
-  webkit_web_view_run_javascript(self->webview, js.c_str(), nullptr, nullptr,
-                                 nullptr);
+  webkit_web_view_evaluate_javascript(self->webview, js.c_str(),
+                                      static_cast<gssize>(js.length()),
+                                      nullptr, nullptr, nullptr, nullptr,
+                                      nullptr);
 }
 
 void HandleBridgeMessage(MusicKitPlugin* self, const std::string& raw_json) {
