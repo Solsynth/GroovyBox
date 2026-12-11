@@ -11,6 +11,7 @@ import '../data/local/library_database.dart';
 import '../widgets/common.dart';
 import 'aggregate.dart';
 import 'catalog.dart';
+import 'downloads.dart';
 import 'http_cache.dart';
 import 'local_library.dart';
 import 'lookup.dart';
@@ -664,7 +665,9 @@ class AlbumSongs extends _$AlbumSongs {
 /// what its route carried.
 @riverpod
 Future<LibraryAlbum?> albumInfo(Ref ref, LibraryRef album) async {
-  if (!ref.watch(networkStatusProvider)) return null;
+  if (!ref.watch(networkStatusProvider) || album.id.startsWith('offline:')) {
+    return _offlineAlbumInfo(ref, album);
+  }
   final source = ref.watch(librarySourceByIdProvider)[album.sourceId];
   if (source == null) return null;
   try {
@@ -698,8 +701,13 @@ typedef AlbumTracksTarget = ({LibraryRef album, String? title});
 @riverpod
 Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
   final album = target.album;
+  final online = ref.watch(networkStatusProvider);
   final own = await ref.watch(albumSongsProvider(album).future);
   if (own.isNotEmpty) return own;
+  if (!ref.mounted) return const [];
+  if (!online || album.id.startsWith('offline:')) {
+    return _offlineAlbumTracks(ref, target);
+  }
   final info = await ref.watch(albumInfoProvider(album).future);
   final name = (info?.name ?? target.title)?.trim();
   if (name == null || name.isEmpty) return const [];
@@ -836,10 +844,230 @@ class LibraryArtists extends AsyncNotifier<List<LibraryArtist>> {
 /// person who happens to share the name.
 @riverpod
 Future<List<LibraryAlbum>> artistAlbums(Ref ref, LibraryRef artist) async {
-  if (!ref.watch(networkStatusProvider)) return const [];
+  final cache = ref.watch(snapshotCacheProvider);
+  final key = SnapshotKeys.artistAlbums(artist);
+  if (!ref.watch(networkStatusProvider) ||
+      artist.id.startsWith('offline-artist:')) {
+    final cached = cache == null
+        ? null
+        : await cache.restoreList(key, SnapshotAlbumJson.fromSnapshotJson);
+    if (cached != null && cached.isNotEmpty) return cached;
+    return _offlineArtistAlbums(ref, artist);
+  }
   final source = ref.watch(librarySourceByIdProvider)[artist.sourceId];
   if (source == null) return const [];
-  return source.artistAlbums(artist.id);
+  final fresh = await source.artistAlbums(artist.id);
+  if (cache != null) {
+    await cache.store(
+      key,
+      fresh,
+      (raw) => [
+        for (final album in raw! as List<LibraryAlbum>)
+          album.toSnapshotJson(),
+      ],
+    );
+  }
+  return fresh;
+}
+
+Future<LibraryAlbum?> _offlineAlbumInfo(Ref ref, LibraryRef album) async {
+  final recent =
+      ref.watch(recentAlbumsProvider).value ?? const <LibraryAlbum>[];
+  for (final candidate in recent) {
+    if (candidate.sourceId == album.sourceId && candidate.id == album.id) {
+      return candidate;
+    }
+  }
+  final downloaded = await ref.watch(downloadedAlbumsProvider.future);
+  if (!ref.mounted) return null;
+  final match = await _matchDownloadedAlbum(ref, downloaded, album, null);
+  if (match == null) return null;
+  return _libraryAlbumFromDownloaded(
+    match,
+    sourceId: album.sourceId,
+    albumId: album.id,
+  );
+}
+
+Future<List<LibrarySong>> _offlineAlbumTracks(
+  Ref ref,
+  AlbumTracksTarget target,
+) async {
+  final downloaded = await ref.watch(downloadedAlbumsProvider.future);
+  if (!ref.mounted) return const [];
+  final match = await _matchDownloadedAlbum(
+    ref,
+    downloaded,
+    target.album,
+    target.title,
+  );
+  if (match == null) return const [];
+  return [for (final track in match.tracks) track.song];
+}
+
+Future<DownloadedAlbum?> _matchDownloadedAlbum(
+  Ref ref,
+  List<DownloadedAlbum> downloaded,
+  LibraryRef album,
+  String? title,
+) async {
+  if (album.id.startsWith('offline:')) {
+    final key = album.id.substring('offline:'.length);
+    for (final entry in downloaded) {
+      if (entry.key == key) return entry;
+    }
+    return null;
+  }
+  final db = ref.watch(libraryDatabaseProvider);
+  final links = db == null
+      ? const <(String, String), TrackLinkRow>{}
+      : await db.linksBySourceIds([album.sourceId]);
+  for (final entry in downloaded) {
+    for (final track in entry.tracks) {
+      if (track.song.sourceId != album.sourceId) continue;
+      if (links[(track.song.sourceId, track.song.id)]?.albumExternalId ==
+          album.id) {
+        return entry;
+      }
+    }
+  }
+  final needle = title?.trim().toLowerCase();
+  if (needle != null && needle.isNotEmpty) {
+    for (final entry in downloaded) {
+      if (entry.name.trim().toLowerCase() == needle &&
+          entry.tracks.any((track) => track.song.sourceId == album.sourceId)) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
+
+LibraryAlbum _libraryAlbumFromDownloaded(
+  DownloadedAlbum downloaded, {
+  required String sourceId,
+  required String albumId,
+}) {
+  return LibraryAlbum(
+    sourceId: sourceId,
+    id: albumId,
+    name: downloaded.name,
+    artist: downloaded.artist,
+    artId: downloaded.tracks
+        .map((track) => track.song.artId)
+        .whereType<String>()
+        .firstOrNull,
+    songCount: downloaded.tracks.length,
+    duration: downloaded.duration,
+    year: downloaded.tracks
+        .map((track) => track.song.year)
+        .whereType<int>()
+        .firstOrNull,
+  );
+}
+
+Future<List<LibraryAlbum>> _offlineArtistAlbums(
+  Ref ref,
+  LibraryRef artist,
+) async {
+  final artists =
+      ref.watch(libraryArtistsProvider).value ?? const <LibraryArtist>[];
+  final recent =
+      ref.watch(recentAlbumsProvider).value ?? const <LibraryAlbum>[];
+  final db = ref.watch(libraryDatabaseProvider);
+  String? artistName;
+  if (artist.id.startsWith('offline-artist:')) {
+    artistName = artist.id.substring('offline-artist:'.length);
+  } else {
+    for (final candidate in artists) {
+      if (candidate.sourceId == artist.sourceId && candidate.id == artist.id) {
+        artistName = candidate.name;
+        break;
+      }
+    }
+  }
+  final downloaded = await ref.watch(downloadedAlbumsProvider.future);
+  if (!ref.mounted) return const [];
+  final links = db == null
+      ? const <(String, String), TrackLinkRow>{}
+      : await db.linksBySourceIds([
+          artist.sourceId,
+          for (final album in downloaded)
+            for (final track in album.tracks) track.song.sourceId,
+        ]);
+
+  final results = <LibraryAlbum>[];
+  final seenIds = <String>{};
+  final seenNames = <String>{};
+
+  for (final entry in downloaded) {
+    if (!entry.isAlbum) continue;
+    final matchesById = entry.tracks.any(
+      (track) =>
+          track.song.sourceId == artist.sourceId &&
+          links[(track.song.sourceId, track.song.id)]?.artistExternalId ==
+              artist.id,
+    );
+    final matchesByName =
+        artistName != null &&
+        (_matchesArtistCredit(entry.artist, artistName) ||
+            entry.tracks.any(
+              (track) =>
+                  _matchesArtistCredit(track.song.albumArtist, artistName!) ||
+                  _matchesArtistCredit(track.song.artist, artistName),
+            ));
+    if (!matchesById && !matchesByName) continue;
+    final firstTrack = entry.tracks.first;
+    final resolvedAlbumId = entry.tracks
+        .map((track) => links[(track.song.sourceId, track.song.id)]?.albumExternalId)
+        .whereType<String>()
+        .firstOrNull;
+    final albumId = resolvedAlbumId ?? 'offline:${entry.key}';
+    final sourceId = resolvedAlbumId != null
+        ? entry.tracks
+              .firstWhere(
+                (track) =>
+                    links[(track.song.sourceId, track.song.id)]
+                        ?.albumExternalId ==
+                    resolvedAlbumId,
+              )
+              .song
+              .sourceId
+        : firstTrack.song.sourceId;
+    if (seenIds.add('$sourceId:$albumId')) {
+      seenNames.add(entry.name.trim().toLowerCase());
+      results.add(
+        _libraryAlbumFromDownloaded(
+          entry,
+          sourceId: sourceId,
+          albumId: albumId,
+        ),
+      );
+    }
+  }
+
+  for (final album in recent) {
+    if (album.sourceId != artist.sourceId) continue;
+    final matchesId = album.artistId == artist.id;
+    final matchesName =
+        artistName != null && _matchesArtistCredit(album.artist, artistName);
+    if (!matchesId && !matchesName) continue;
+    final nameKey = album.name.trim().toLowerCase();
+    if (seenIds.add('${album.sourceId}:${album.id}') &&
+        seenNames.add(nameKey)) {
+      results.add(album);
+    }
+  }
+  return results;
+}
+
+bool _matchesArtistCredit(String? credit, String targetName) {
+  if (credit == null || credit.trim().isEmpty) return false;
+  final needle = targetName.trim().toLowerCase();
+  if (credit.trim().toLowerCase() == needle) return true;
+  return splitArtistNames(
+    credit,
+  ).any((name) => name.trim().toLowerCase() == needle);
 }
 
 /// A record the fleet names, as this device could actually open it.

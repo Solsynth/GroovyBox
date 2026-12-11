@@ -883,6 +883,14 @@
     "one": "{} record",
     "other": "{} records"
   },
+  "offlineArtistCount": {
+    "one": "{} artist",
+    "other": "{} artists"
+  },
+  "offlinePlaylistCount": {
+    "one": "{} playlist",
+    "other": "{} playlists"
+  },
   "offlineTracks": "Downloaded tracks",
   "offlineTrackCount": {
     "one": "{} track",

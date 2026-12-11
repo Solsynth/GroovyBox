@@ -1,33 +1,221 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/connectivity.dart';
-import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/data/local/library_database.dart';
+import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/providers.dart' hide OwnedPlaylistEntry;
+import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/player/player.dart';
+import 'package:groovy_box/pulsar/models.dart';
+import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/screens/albums.dart';
+import 'package:groovy_box/screens/library.dart';
+import 'package:groovy_box/widgets/artist_card.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
 import 'package:groovy_box/widgets/format.dart';
-import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Local albums, artists and tracks resolved from downloaded files and cached
+/// library links so the offline dashboard can open the same detail pages as
+/// online mode.
+class OfflineCollections {
+  final List<LibraryAlbum> albums;
+  final List<LibraryArtist> artists;
+  final List<DownloadedTrack> tracks;
+
+  const OfflineCollections({
+    this.albums = const [],
+    this.artists = const [],
+    this.tracks = const [],
+  });
+}
+
+/// Resolves downloaded records, artists and tracks into library models that
+/// route straight to [AlbumDetailRoute] and [ArtistDetailRoute].
+final offlineCollectionsProvider = FutureProvider<OfflineCollections>((
+  ref,
+) async {
+  final downloaded = await ref.watch(downloadedAlbumsProvider.future);
+  final tracks = [for (final album in downloaded) ...album.tracks];
+  if (downloaded.isEmpty) {
+    return const OfflineCollections();
+  }
+
+  final db = ref.watch(libraryDatabaseProvider);
+  final sourceIds = {for (final track in tracks) track.song.sourceId};
+  final links = db == null
+      ? const <(String, String), TrackLinkRow>{}
+      : await db.linksBySourceIds(sourceIds);
+
+  final recentAlbums =
+      ref.watch(recentAlbumsProvider).value ?? const <LibraryAlbum>[];
+  final cachedArtists =
+      ref.watch(libraryArtistsProvider).value ?? const <LibraryArtist>[];
+  final cachedArtistByName = <String, LibraryArtist>{
+    for (final artist in cachedArtists) artist.name.trim().toLowerCase(): artist,
+  };
+
+  final albums = <LibraryAlbum>[];
+  final artistBuilders = <String, _OfflineArtistAccumulator>{};
+
+  for (final entry in downloaded) {
+    final first = entry.tracks.first;
+    final linkedAlbum = entry.tracks
+        .map((track) {
+          final link = links[(track.song.sourceId, track.song.id)];
+          if (link?.albumExternalId == null) return null;
+          return (sourceId: track.song.sourceId, id: link!.albumExternalId!);
+        })
+        .whereType<({String sourceId, String id})>()
+        .firstOrNull;
+    final recentMatch = linkedAlbum != null
+        ? null
+        : _matchRecentAlbum(recentAlbums, entry);
+    final sourceId =
+        linkedAlbum?.sourceId ?? recentMatch?.sourceId ?? first.song.sourceId;
+    final albumId =
+        linkedAlbum?.id ?? recentMatch?.id ?? 'offline:${entry.key}';
+    final artId = entry.tracks
+        .map((track) => track.song.artId)
+        .whereType<String>()
+        .firstOrNull;
+
+    albums.add(
+      LibraryAlbum(
+        sourceId: sourceId,
+        id: albumId,
+        name: entry.name,
+        artist: entry.artist,
+        artId: artId,
+        songCount: entry.tracks.length,
+        duration: entry.duration,
+        year: entry.tracks
+            .map((track) => track.song.year)
+            .whereType<int>()
+            .firstOrNull,
+      ),
+    );
+
+    if (entry.isAlbum) {
+      final credit = entry.artist;
+      for (final name in splitArtistNames(credit)) {
+        final key = name.trim().toLowerCase();
+        if (key.isEmpty) continue;
+        artistBuilders
+            .putIfAbsent(
+              key,
+              () => _OfflineArtistAccumulator(
+                name: name.trim(),
+                fallbackSourceId: first.song.sourceId,
+                fallbackArtId: artId,
+              ),
+            )
+            .recordAlbum(entry.key);
+      }
+    }
+  }
+
+  for (final track in tracks) {
+    final credit = track.song.albumArtist ?? track.song.artist;
+    final names = splitArtistNames(credit);
+    final link = links[(track.song.sourceId, track.song.id)];
+    for (var i = 0; i < names.length; i++) {
+      final name = names[i].trim();
+      final key = name.toLowerCase();
+      if (key.isEmpty) continue;
+      final acc = artistBuilders.putIfAbsent(
+        key,
+        () => _OfflineArtistAccumulator(
+          name: name,
+          fallbackSourceId: track.song.sourceId,
+          fallbackArtId: track.song.artId,
+        ),
+      );
+      if (i == 0 && link?.artistExternalId != null) {
+        acc.linkedSourceId ??= track.song.sourceId;
+        acc.linkedArtistId ??= link!.artistExternalId;
+      }
+      acc.fallbackArtId ??= track.song.artId;
+    }
+  }
+
+  final artists = [
+    for (final entry in artistBuilders.entries)
+      entry.value.build(cachedArtistByName[entry.key]),
+  ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  return OfflineCollections(albums: albums, artists: artists, tracks: tracks);
+});
+
+LibraryAlbum? _matchRecentAlbum(
+  List<LibraryAlbum> recentAlbums,
+  DownloadedAlbum entry,
+) {
+  final needle = entry.name.trim().toLowerCase();
+  final sourceIds = {for (final track in entry.tracks) track.song.sourceId};
+  for (final album in recentAlbums) {
+    if (!sourceIds.contains(album.sourceId)) continue;
+    if (album.name.trim().toLowerCase() == needle) return album;
+  }
+  return null;
+}
+
+class _OfflineArtistAccumulator {
+  final String name;
+  final String fallbackSourceId;
+  String? fallbackArtId;
+  String? linkedSourceId;
+  String? linkedArtistId;
+  final Set<String> _albumKeys = {};
+
+  _OfflineArtistAccumulator({
+    required this.name,
+    required this.fallbackSourceId,
+    this.fallbackArtId,
+  });
+
+  void recordAlbum(String albumKey) => _albumKeys.add(albumKey);
+
+  LibraryArtist build(LibraryArtist? cached) {
+    final sourceId =
+        cached?.sourceId ?? linkedSourceId ?? fallbackSourceId;
+    final id =
+        cached?.id ?? linkedArtistId ?? 'offline-artist:${name.toLowerCase()}';
+    final artId = cached?.artId ?? fallbackArtId;
+    final artSourceId = cached?.artId != null
+        ? cached!.coverSourceId
+        : fallbackSourceId;
+    return LibraryArtist(
+      sourceId: sourceId,
+      id: id,
+      name: cached?.name ?? name,
+      artId: artId,
+      artSourceId: artSourceId,
+      albumCount: _albumKeys.isEmpty ? cached?.albumCount : _albumKeys.length,
+    );
+  }
+}
+
 /// The home page when this device has no network path.
 ///
-/// It deliberately reads only local records: downloaded albums and tracks,
-/// their covers written beside them, and the player. Nothing here watches a
-/// library source, a snapshot refresh or a remote cover, so the page opens at
-/// the speed of SQLite and cannot put a request on a dead network.
+/// It reads local records and cached snapshots, and reuses the online mode's
+/// album, artist and playlist detail routes rather than maintaining separate
+/// offline sheets.
 class OfflineScreen extends ConsumerWidget {
   const OfflineScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final albums = ref.watch(downloadedAlbumsProvider);
+    final collections = ref.watch(offlineCollectionsProvider);
+    final playlists = _buildPlaylistEntries(ref);
 
     return Scaffold(
       body: ContentFrame(
@@ -45,11 +233,13 @@ class OfflineScreen extends ConsumerWidget {
               ),
             ),
             const SliverToBoxAdapter(child: _OfflineNotice()),
-            ...albums.when(
-              data: (list) {
-                final tracks = [for (final album in list) ...album.tracks];
-                final songs = [for (final track in tracks) track.song];
-                if (list.isEmpty) {
+            ...collections.when(
+              data: (data) {
+                final hasAnyMusic =
+                    data.albums.isNotEmpty ||
+                    data.tracks.isNotEmpty ||
+                    playlists.isNotEmpty;
+                if (!hasAnyMusic) {
                   return [
                     SliverToBoxAdapter(
                       child: EmptyState(
@@ -67,51 +257,112 @@ class OfflineScreen extends ConsumerWidget {
                     ),
                   ];
                 }
+                final songs = [for (final track in data.tracks) track.song];
                 return [
-                  SliverToBoxAdapter(
-                    child: SectionHeader(
-                      title: 'offlineAlbums'.tr(),
-                      subtitle: 'offlineAlbumCount'.plural(list.length),
-                      trailing: TextButton(
-                        onPressed: () =>
-                            context.router.push(const DownloadsRoute()),
-                        child: Text('offlineManage'.tr()),
+                  if (data.albums.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        title: 'offlineAlbums'.tr(),
+                        subtitle: 'offlineAlbumCount'.plural(
+                          data.albums.length,
+                        ),
+                        trailing: TextButton(
+                          onPressed: () =>
+                              context.router.push(const DownloadsRoute()),
+                          child: Text('offlineManage'.tr()),
+                        ),
                       ),
                     ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: SolSpace.xl,
-                    ),
-                    sliver: SliverGrid.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 200,
-                            mainAxisSpacing: SolSpace.md,
-                            crossAxisSpacing: SolSpace.md,
-                            childAspectRatio: 0.74,
-                          ),
-                      itemCount: list.length,
-                      itemBuilder: (context, index) => _OfflineAlbumCard(
-                        album: list[index],
-                        onTap: () => _openAlbum(context, list[index]),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SolSpace.xl,
+                      ),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 200,
+                              mainAxisSpacing: SolSpace.md,
+                              crossAxisSpacing: SolSpace.md,
+                              childAspectRatio: 0.72,
+                            ),
+                        itemCount: data.albums.length,
+                        itemBuilder: (context, index) => AlbumCard(
+                          album: data.albums[index],
+                          onTap: () => _openAlbum(context, data.albums[index]),
+                        ),
                       ),
                     ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: SectionHeader(
-                      title: 'offlineTracks'.tr(),
-                      subtitle: 'offlineTrackCount'.plural(tracks.length),
+                  ],
+                  if (data.artists.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        title: 'libraryArtists'.tr(),
+                        subtitle: 'offlineArtistCount'.plural(
+                          data.artists.length,
+                        ),
+                      ),
                     ),
-                  ),
-                  SliverList.builder(
-                    itemCount: tracks.length,
-                    itemBuilder: (context, index) => _OfflineTrackRow(
-                      track: tracks[index],
-                      songs: songs,
-                      index: index,
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: SolSpace.xl,
+                      ),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 180,
+                              mainAxisSpacing: SolSpace.lg,
+                              crossAxisSpacing: SolSpace.md,
+                              childAspectRatio: 0.78,
+                            ),
+                        itemCount: data.artists.length,
+                        itemBuilder: (context, index) => ArtistCard(
+                          artist: data.artists[index],
+                          onTap: () =>
+                              _openArtist(context, data.artists[index]),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
+                  if (playlists.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        title: 'libraryPlaylists'.tr(),
+                        subtitle: 'offlinePlaylistCount'.plural(
+                          playlists.length,
+                        ),
+                        trailing: data.albums.isEmpty
+                            ? TextButton(
+                                onPressed: () =>
+                                    context.router.push(const DownloadsRoute()),
+                                child: Text('offlineManage'.tr()),
+                              )
+                            : null,
+                      ),
+                    ),
+                    SliverList.builder(
+                      itemCount: playlists.length,
+                      itemBuilder: (context, index) =>
+                          PlaylistCard(entry: playlists[index]),
+                    ),
+                  ],
+                  if (data.tracks.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        title: 'offlineTracks'.tr(),
+                        subtitle: 'offlineTrackCount'.plural(
+                          data.tracks.length,
+                        ),
+                      ),
+                    ),
+                    SliverList.builder(
+                      itemCount: data.tracks.length,
+                      itemBuilder: (context, index) => _OfflineTrackRow(
+                        track: data.tracks[index],
+                        songs: songs,
+                        index: index,
+                      ),
+                    ),
+                  ],
                 ];
               },
               loading: () => const [
@@ -139,13 +390,56 @@ class OfflineScreen extends ConsumerWidget {
     );
   }
 
-  void _openAlbum(BuildContext context, DownloadedAlbum album) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      builder: (_) => _OfflineAlbumSheet(album: album),
+  List<PlaylistEntry> _buildPlaylistEntries(WidgetRef ref) {
+    final ownedList =
+        ref.watch(ownedPlaylistsProvider).value ?? const <OwnedPlaylist>[];
+    final serverList =
+        ref.watch(playlistsProvider).value ?? const <LibraryPlaylist>[];
+    final cloudList =
+        ref.watch(pulsarPlaylistsProvider).value ?? const <PulsarPlaylist>[];
+    final covers = ref.watch(pulsarPlaylistCoversProvider).value ?? const {};
+    final favourites = ref.watch(pulsarFavouritesProvider).value;
+    final sources = ref.watch(librarySourceByIdProvider);
+
+    return [
+      for (final playlist in ownedList) OwnedPlaylistEntry(playlist),
+      for (final playlist in serverList)
+        ServerPlaylistEntry(
+          playlist,
+          origin: sources[playlist.sourceId]?.displayName,
+        ),
+      for (final playlist in cloudList)
+        CloudPlaylistEntry(playlist, cover: covers[playlist.id]),
+      if (favourites != null &&
+          favourites.any((item) => !item.kind.isCollection))
+        CloudFavouritesEntry(
+          count: favourites.where((item) => !item.kind.isCollection).length,
+          cover: favourites
+              .map((item) => item.catalogItem?.artworkUrl)
+              .whereType<String>()
+              .where((url) => url.isNotEmpty)
+              .firstOrNull,
+        ),
+    ];
+  }
+
+  void _openAlbum(BuildContext context, LibraryAlbum album) {
+    context.router.push(
+      AlbumDetailRoute(
+        sourceId: album.sourceId,
+        albumId: album.id,
+        albumName: album.name,
+      ),
+    );
+  }
+
+  void _openArtist(BuildContext context, LibraryArtist artist) {
+    context.router.push(
+      ArtistDetailRoute(
+        sourceId: artist.sourceId,
+        artistId: artist.id,
+        artistName: artist.name,
+      ),
     );
   }
 }
@@ -199,62 +493,6 @@ class _OfflineNotice extends StatelessWidget {
   }
 }
 
-/// One record in the offline grid.
-class _OfflineAlbumCard extends StatelessWidget {
-  final DownloadedAlbum album;
-  final VoidCallback onTap;
-
-  const _OfflineAlbumCard({required this.album, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: SolRadius.cardRadius,
-      child: Padding(
-        padding: const EdgeInsets.all(SolSpace.xs),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: DownloadedArtwork(
-                artPath: album.artPath,
-                expand: true,
-                radius: SolRadius.md,
-                fallbackIcon: album.isAlbum
-                    ? Symbols.album_rounded
-                    : Symbols.music_note_rounded,
-              ),
-            ),
-            const SizedBox(height: SolSpace.sm),
-            Text(
-              album.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              [
-                album.artist ?? 'commonUnknownArtist'.tr(),
-                'offlineTrackCount'.plural(album.tracks.length),
-              ].join('  ·  '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Every kept track, in the order the albums above were grouped.
 class _OfflineTrackRow extends ConsumerWidget {
   final DownloadedTrack track;
@@ -282,148 +520,6 @@ class _OfflineTrackRow extends ConsumerWidget {
       onTap: () => ref
           .read(playbackProvider.notifier)
           .playQueue(songs, startIndex: index),
-    );
-  }
-}
-
-/// One record opened from the offline grid: its tracks and a way to play it.
-class _OfflineAlbumSheet extends ConsumerWidget {
-  final DownloadedAlbum album;
-
-  const _OfflineAlbumSheet({required this.album});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final discLayout = resolveAlbumDiscs(
-      album.tracks,
-      discOf: (track) => track.song.discNumber,
-      trackOf: (track) => track.song.track,
-    );
-    final orderedTracks = discLayout.entries;
-    final songs = [for (final entry in orderedTracks) entry.item.song];
-    final height = MediaQuery.sizeOf(context).height * 0.72;
-
-    return SafeArea(
-      child: SizedBox(
-        height: height,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                SolSpace.lg,
-                SolSpace.xs,
-                SolSpace.lg,
-                SolSpace.md,
-              ),
-              child: Row(
-                children: [
-                  DownloadedArtwork(
-                    artPath: album.artPath,
-                    size: 64,
-                    radius: SolRadius.sm,
-                    fallbackIcon: album.isAlbum
-                        ? Symbols.album_rounded
-                        : Symbols.music_note_rounded,
-                  ),
-                  const SizedBox(width: SolSpace.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          album.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: SolSpace.xs),
-                        Text(
-                          [
-                            album.artist ?? 'commonUnknownArtist'.tr(),
-                            'offlineTrackCount'.plural(album.tracks.length),
-                            formatDuration(album.duration),
-                          ].join('  ·  '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: SolSpace.sm),
-                  IconButton.filled(
-                    tooltip: 'offlinePlayAll'.tr(),
-                    onPressed: () {
-                      ref.read(playbackProvider.notifier).playQueue(songs);
-                      Navigator.of(context).maybePop();
-                    },
-                    icon: const Icon(Symbols.play_arrow_rounded),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView.builder(
-                padding: EdgeInsets.only(
-                  bottom:
-                      SolSpace.md +
-                      solSheetBottomInset(context, includeSafeArea: false),
-                ),
-                itemCount: orderedTracks.length,
-                itemBuilder: (context, index) {
-                  final entry = orderedTracks[index];
-                  final track = entry.item;
-                  final showDiscHeader =
-                      discLayout.isMultiDisc &&
-                      (index == 0 ||
-                          orderedTracks[index - 1].disc != entry.disc);
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (showDiscHeader)
-                        AlbumDiscHeader(
-                          disc: entry.disc,
-                          isFirst: index == 0,
-                          padding: EdgeInsets.fromLTRB(
-                            SolSpace.lg,
-                            index == 0 ? SolSpace.xs : SolSpace.md,
-                            SolSpace.lg,
-                            SolSpace.xs,
-                          ),
-                        ),
-                      SongTrackRow(
-                        song: track.song,
-                        subtitle: [
-                          track.song.artist ?? 'commonUnknownArtist'.tr(),
-                          downloadSizeLine(track),
-                        ].join('  ·  '),
-                        artwork: DownloadedArtwork(
-                          artPath: track.artPath,
-                          size: 40,
-                        ),
-                        trailing: formatDuration(track.song.duration),
-                        queue: songs,
-                        queueIndex: index,
-                        onTap: () {
-                          ref
-                              .read(playbackProvider.notifier)
-                              .playQueue(songs, startIndex: index);
-                          Navigator.of(context).maybePop();
-                        },
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

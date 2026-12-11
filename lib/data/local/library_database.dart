@@ -513,6 +513,18 @@ class LibraryDatabase extends _$LibraryDatabase {
   Future<List<TrackLinkRow>> linksOf(int trackId) =>
       (select(trackLinks)..where((link) => link.trackId.equals(trackId))).get();
 
+  /// Track links for [sourceIds], keyed by `(sourceId, externalId)`.
+  Future<Map<(String, String), TrackLinkRow>> linksBySourceIds(
+    Iterable<String> sourceIds,
+  ) async {
+    final ids = sourceIds.toSet().toList();
+    if (ids.isEmpty) return const {};
+    final rows = await (select(
+      trackLinks,
+    )..where((link) => link.sourceId.isIn(ids))).get();
+    return {for (final row in rows) (row.sourceId, row.externalId): row};
+  }
+
   /// Adopts one item seen on one source and returns the canonical track.
   ///
   /// Three cases, in order: the item is already linked (its metadata is

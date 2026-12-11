@@ -882,6 +882,14 @@
     "one": "{} 张专辑",
     "other": "{} 张专辑"
   },
+  "offlineArtistCount": {
+    "one": "{} 位艺人",
+    "other": "{} 位艺人"
+  },
+  "offlinePlaylistCount": {
+    "one": "{} 个歌单",
+    "other": "{} 个歌单"
+  },
   "offlineTracks": "已下载歌曲",
   "offlineTrackCount": {
     "one": "{} 首歌曲",

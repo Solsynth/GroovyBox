@@ -158,6 +158,9 @@ abstract final class SnapshotKeys {
   static String albumSongs(LibraryRef album) =>
       'albumSongs:${album.sourceId}:${album.id}';
 
+  static String artistAlbums(LibraryRef artist) =>
+      'artistAlbums:${artist.sourceId}:${artist.id}';
+
   static String playlistSongs(LibraryRef playlist) =>
       'playlistSongs:${playlist.sourceId}:${playlist.id}';
 

@@ -184,8 +184,12 @@ class _BodyState extends ConsumerState<_Body> {
               candidate.id == widget.artistId,
         )
         .firstOrNull;
-    final artId = listed?.artId;
-    final artSourceId = listed?.coverSourceId ?? widget.sourceId;
+    final fallbackAlbumArt = albums
+        .where((album) => album.artId != null && album.artId!.isNotEmpty)
+        .firstOrNull;
+    final artId = listed?.artId ?? fallbackAlbumArt?.artId;
+    final artSourceId =
+        listed?.coverSourceId ?? fallbackAlbumArt?.sourceId ?? widget.sourceId;
     final source = ref.watch(librarySourceByIdProvider)[widget.sourceId];
     final catalogId =
         source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(widget.artistId)
