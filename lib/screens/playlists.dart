@@ -13,6 +13,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/pulsar_upload.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -128,6 +129,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                       },
                       secondaryActions: [
                         CollectionDownloadButton(songs: list),
+                        if (SongActionsRunner.canCreateStation(ref, list))
+                          CreateStationButton(songs: list),
                         PulsarUploadButton(
                           localKey: PulsarPlaylistLinks.sourceKey(
                             sourceId,

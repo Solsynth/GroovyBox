@@ -425,6 +425,26 @@ abstract interface class SimilarSource implements LibrarySource {
   Future<List<LibrarySong>> similarSongs(LibrarySong song, {int limit = 30});
 }
 
+/// A library that can turn a set of chosen tracks into an endless station.
+///
+/// The capability behind "Create Station": the user names the music, and the
+/// service answers with a run that keeps going from there. Apple Music is the
+/// case this exists for — its station endpoint takes the seeds and returns a
+/// station the platform player resolves itself, so the app never has to know
+/// the generated order.
+///
+/// A station is represented as a [LibrarySong] with `isRadio` set, exactly
+/// like the stations a source already lists on its landing shelves. The
+/// caller queues that one row and the platform player runs it.
+abstract interface class StationSource implements LibrarySource {
+  /// Builds a station from [seeds], all belonging to this source.
+  ///
+  /// The caller filters radio rows and widens the seed set; this method only
+  /// has to answer with the station, or throw [LibraryException] when the
+  /// service refuses to build one.
+  Future<LibrarySong> createStation(List<LibrarySong> seeds);
+}
+
 /// A server library whose whole catalogue can be enumerated, for the
 /// "download the library" action.
 ///

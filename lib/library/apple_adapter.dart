@@ -241,7 +241,8 @@ class AppleMusicSource extends LibrarySource
         PlatformPlayedSource,
         CuratedSource,
         ExtendableSource,
-        SimilarSource {
+        SimilarSource,
+        StationSource {
   @override
   final SourceConfig config;
   final Dio _dio;
@@ -384,30 +385,95 @@ class AppleMusicSource extends LibrarySource
         options: Options(extra: {kCachePolicyExtra: cache}),
       );
     } on DioException catch (error) {
-      final status = error.response?.statusCode;
-      if (status == 401 || status == 403) {
-        throw LibraryException(
-          'Apple Music refused the request (HTTP $status).',
-          code: status,
-          messageKey: status == 403
-              ? 'libraryAppleMusicSubscription'
-              : 'libraryAppleMusicSignedOut',
-        );
-      }
-      if (error.type == DioExceptionType.badResponse) {
-        throw LibraryException(
-          'Apple Music returned HTTP $status.',
-          code: status,
-          messageKey: 'libraryHttpError',
-          messageArgs: [status?.toString() ?? 'error'],
-        );
-      }
-      throw describeAppleError(error);
+      throw _failureFor(error);
     }
 
     final data = response.data;
     if (data is! Map) throw _malformed;
     return Map<String, dynamic>.from(data);
+  }
+
+  /// One failed Apple request, in the vocabulary the UI already shows.
+  ///
+  /// Both hosts answer 401/403 for the same two account problems, so the
+  /// mapping lives here rather than being repeated at every request site.
+  LibraryException _failureFor(DioException error) {
+    final status = error.response?.statusCode;
+    if (status == 401 || status == 403) {
+      return LibraryException(
+        'Apple Music refused the request (HTTP $status).',
+        code: status,
+        messageKey: status == 403
+            ? 'libraryAppleMusicSubscription'
+            : 'libraryAppleMusicSignedOut',
+      );
+    }
+    if (error.type == DioExceptionType.badResponse) {
+      return LibraryException(
+        'Apple Music returned HTTP $status.',
+        code: status,
+        messageKey: 'libraryHttpError',
+        messageArgs: [status?.toString() ?? 'error'],
+      );
+    }
+    return describeAppleError(error);
+  }
+
+  /// The web player's API host, with the session headers Apple's AMP
+  /// endpoints expect.
+  ///
+  /// The REST host accepts `Music-User-Token`; the web host reads the same
+  /// token as `Media-User-Token` and refuses an auth request from outside an
+  /// apple.com origin. Station creation is served by this host, which is why
+  /// the client is kept separately from [_dio] rather than changing the
+  /// headers every other read already uses.
+  Dio? _ampClient;
+
+  Dio get _amp {
+    final existing = _ampClient;
+    if (existing != null) return existing;
+    final mediaUserToken =
+        config.auth['mediaUserToken'] ?? config.auth['userToken'] ?? '';
+    return _ampClient = Dio(
+      BaseOptions(
+        baseUrl: _ampApiRoot,
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 25),
+        responseType: ResponseType.json,
+        headers: {
+          'Authorization': 'Bearer ${config.auth['developerToken'] ?? ''}',
+          'Media-User-Token': mediaUserToken,
+          'Music-User-Token': mediaUserToken,
+          'Origin': 'https://music.apple.com',
+          'Referer': 'https://music.apple.com/',
+          'Accept-Language': 'en',
+        },
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> _ampPost(
+    String path, {
+    Map<String, dynamic>? query,
+    required Object data,
+  }) async {
+    if (config.auth['developerToken'] == null ||
+        (config.auth['mediaUserToken'] ?? config.auth['userToken']) == null) {
+      throw _signedOut;
+    }
+    final Response<dynamic> response;
+    try {
+      response = await _amp.post<dynamic>(
+        path,
+        queryParameters: query,
+        data: data,
+      );
+    } on DioException catch (error) {
+      throw _failureFor(error);
+    }
+    final body = response.data;
+    if (body is! Map) throw _malformed;
+    return Map<String, dynamic>.from(body);
   }
 
   /// Every list endpoint answers with `{data: [...], next?}`.
@@ -775,9 +841,10 @@ class AppleMusicSource extends LibrarySource
   LibrarySong _station(Map<String, dynamic> json) {
     final attributes = _attributes(json);
     final playParams = attributes['playParams'];
+    final stationId = '${json['id']}';
     return LibrarySong(
       sourceId: id,
-      id: '${json['id']}',
+      id: stationId,
       title: attributes['name'] as String? ?? 'Radio',
       artId: _artTemplate(attributes),
       duration: Duration.zero,
@@ -785,7 +852,10 @@ class AppleMusicSource extends LibrarySource
       radioUrl: attributes['url'] as String?,
       radioPlayParams: playParams is Map
           ? Map<String, dynamic>.from(playParams)
-          : null,
+          // A continuous station's response may omit its play parameters.
+          // They are how the platform player resolves the row, so state the
+          // shape the station is: a track-based radio station.
+          : {'id': stationId, 'kind': 'radioStation', 'format': 'tracks'},
     );
   }
 
@@ -1240,7 +1310,52 @@ class AppleMusicSource extends LibrarySource
     return null;
   }
 
-  /// A genre station built from [seed]'s own genres.
+  /// How many seeds one station request carries.
+  ///
+  /// Apple accepts a run of seeds; more than a handful makes the station an
+  /// average of everything and stops sounding like the queue it followed.
+  static const _stationSeedLimit = 10;
+
+  /// Builds a continuous station from the tracks the user named.
+  ///
+  /// Apple's undocumented `stations/continuous` endpoint takes catalog songs
+  /// (or account-only library songs that have no store counterpart) and
+  /// answers with a track-based station. The app never sees the generated
+  /// order: the station is a [LibrarySong.isRadio] row and the platform player
+  /// runs it, exactly like a station recommended on the landing page.
+  @override
+  Future<LibrarySong> createStation(List<LibrarySong> seeds) async {
+    final data = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final song in seeds) {
+      if (song.isRadio) continue;
+      // The store answers a catalog seed; a library resource is the fallback
+      // only when the account's copy names no store equivalent at all.
+      final catalogId =
+          song.catalogId ?? (_isCatalogId(song.id) ? song.id : null);
+      final key = catalogId == null ? 'library:${song.id}' : 'song:$catalogId';
+      if (!seen.add(key)) continue;
+      data.add(
+        catalogId == null
+            ? {'id': song.id, 'type': 'library-songs'}
+            : {'id': catalogId, 'type': 'songs'},
+      );
+      if (data.length >= _stationSeedLimit) break;
+    }
+    if (data.isEmpty) throw _noStationSeeds;
+
+    final body = await _ampPost(
+      '/v1/me/stations/continuous',
+      query: {'platform': 'web'},
+      data: {'data': data},
+    );
+    final results = body['results'];
+    final station = results is Map ? results['station'] : null;
+    if (station is! Map) throw _noStation;
+    return _station(Map<String, dynamic>.from(station));
+  }
+
+  /// More like [seed], as Apple's own station.
   ///
   /// Apple has no "similar tracks" list: the platform player's answer to
   /// "more like this" is a station, and a station id is what a queue entry
@@ -1248,11 +1363,21 @@ class AppleMusicSource extends LibrarySource
   /// station is all the caller gets — its running order is the system
   /// player's — so this answers with the station as one row, which is exactly
   /// what [LibrarySong.isRadio] means everywhere else.
+  ///
+  /// A station seeded by the track itself is the closest answer. The older
+  /// genre search remains the fallback for seeds Apple will not build a
+  /// continuous station from (an account-only track, a region where the
+  /// endpoint is not offered), so an ended queue still goes on.
   @override
   Future<List<LibrarySong>> similarSongs(
     LibrarySong seed, {
     int limit = 30,
   }) async {
+    try {
+      return [await createStation([seed])];
+    } catch (_) {
+      // Fall through to the genre station below.
+    }
     final genre = seed.genre?.trim();
     if (genre == null || genre.isEmpty) return const [];
     final storefront = await _storefront();
@@ -1344,22 +1469,7 @@ class AppleMusicSource extends LibrarySource
         config.auth['mediaUserToken'] ?? config.auth['userToken'] ?? '';
     if (devToken.isEmpty || mediaUserToken.isEmpty) return null;
 
-    final ampDio = Dio(
-      BaseOptions(
-        baseUrl: _ampApiRoot,
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 15),
-        responseType: ResponseType.json,
-        headers: {
-          'Authorization': 'Bearer $devToken',
-          'Media-User-Token': mediaUserToken,
-          'Music-User-Token': mediaUserToken,
-          'Origin': 'https://music.apple.com',
-          'Referer': 'https://music.apple.com/',
-          'Accept-Language': 'en',
-        },
-      ),
-    );
+    final ampDio = _amp;
 
     final encodedSf = _path(storefront);
     final encodedId = _path(catalogId);
@@ -1525,6 +1635,16 @@ class AppleMusicSource extends LibrarySource
 const _malformed = LibraryException(
   'Malformed Apple Music response.',
   messageKey: 'libraryMalformedResponse',
+);
+
+const _noStationSeeds = LibraryException(
+  'A station needs at least one Apple Music track.',
+  messageKey: 'playerStationNeedsTracks',
+);
+
+const _noStation = LibraryException(
+  'Apple Music could not start a station from these tracks.',
+  messageKey: 'playerStationUnavailable',
 );
 
 /// Transport failures the REST layer can diagnose itself, in the same

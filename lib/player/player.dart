@@ -2615,6 +2615,29 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     }
   }
 
+  /// The last few rows of the queue that belong to [seed]'s library, newest
+  /// first, as seeds for a station.
+  ///
+  /// A station made from one track can drift after a single outlier; the run
+  /// that led to it is a better description of what should keep playing. Only
+  /// rows from the same library are offered — a second source cannot continue
+  /// a station that belongs to another — and a station row is never a seed.
+  List<LibrarySong> _stationSeedsFor(LibrarySong seed) {
+    final index = state.currentIndex;
+    if (index == null || index < 0 || index >= state.queue.length) {
+      return [seed];
+    }
+    final seeds = <LibrarySong>[];
+    final seen = <String>{};
+    for (var i = index; i >= 0 && seeds.length < 5; i--) {
+      final row = state.queue[i];
+      if (row.sourceId != seed.sourceId || row.isRadio) continue;
+      if (!seen.add(row.id)) continue;
+      seeds.add(row);
+    }
+    return seeds.isEmpty ? [seed] : seeds;
+  }
+
   Future<bool> _appendInfiniteTracks() async {
     if (_isFetchingInfinite) return false;
     _isFetchingInfinite = true;
@@ -2641,14 +2664,27 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         final aggregator = ref.read(libraryAggregatorProvider);
         // The provider that served the last track is asked what comes next, so
         // the queue sounds like the record it followed instead of like a random
-        // draw from the whole library. A source that cannot answer this (or a
-        // queue that ended on nothing) falls through to the shuffle below.
+        // draw from the whole library. A library that can build a station gets
+        // the last few rows as seeds, which keeps the run's direction better
+        // than one track can. A source that cannot answer this (or a queue
+        // that ended on nothing) falls through to the shuffle below.
         final seed = state.current;
         if (seed != null && !seed.isRadio) {
           try {
-            songs = await aggregator.similarSongs(seed, limit: 20);
+            final station = await aggregator.createStation(
+              _stationSeedsFor(seed),
+            );
+            if (station != null) songs = [station];
           } catch (_) {
-            // The neighbours read failed: the shuffle is next, not a stop.
+            // The station was refused: the provider's own similar answer is
+            // next, not a stop.
+          }
+          if (songs.isEmpty) {
+            try {
+              songs = await aggregator.similarSongs(seed, limit: 20);
+            } catch (_) {
+              // The neighbours read failed: the shuffle is next, not a stop.
+            }
           }
         }
         if (songs.isEmpty) {

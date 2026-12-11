@@ -17,6 +17,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -318,6 +319,7 @@ class _PulsarPlaylistDetailScreenState
             for (var i = 0; i < playlist.items.length; i++)
               (playlist.items[i], resolved[i]),
           ];
+    final selected = _selectedSongs(pairs);
 
     return Scaffold(
       body: SelectionBarOverlay(
@@ -330,6 +332,9 @@ class _PulsarPlaylistDetailScreenState
               .read(playbackProvider.notifier)
               .playQueue(_selectedSongs(pairs)),
           onAddToPlaylist: () => _addSelected(pairs),
+          onCreateStation: SongActionsRunner.canCreateStation(ref, selected)
+              ? () => SongActionsRunner.startStation(context, selected)
+              : null,
           onDownload: () => _downloadSelected(pairs),
           onRemove: !isOwner
               ? null
@@ -434,6 +439,11 @@ class _PulsarPlaylistDetailScreenState
                                   icon: const Icon(Symbols.delete_rounded),
                                 ),
                               ],
+                              if (SongActionsRunner.canCreateStation(
+                                ref,
+                                playable,
+                              ))
+                                CreateStationButton(songs: playable),
                               SelectionToggleButton(selection: _selection),
                               // A Solink playlist is a favourite in its own
                               // right: its source is [kSolinkSourceId], since

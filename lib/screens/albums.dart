@@ -19,6 +19,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -151,6 +152,10 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
           (index: i, entry: discLayout.entries[i]),
     ];
     final keys = [for (final song in list) DownloadsController.keyOf(song)];
+    final selected = [
+      for (final song in list)
+        if (_selection.contains(DownloadsController.keyOf(song))) song,
+    ];
     final barOffset = solFloatingBarOffset(context);
     final extraBottom = _selection.active
         ? kSelectionBarHeight + SolSpace.md
@@ -185,6 +190,9 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
           selection: _selection,
           keys: keys,
           onPlay: () => _playSelected(list),
+          onCreateStation: SongActionsRunner.canCreateStation(ref, selected)
+              ? () => SongActionsRunner.startStation(context, selected)
+              : null,
           onDownload: () => _downloadSelected(list),
           onRemove: () => _removeSelectedDownloads(list),
           removeTooltip: 'downloadsSelectionRemove'.tr(),
@@ -244,6 +252,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         },
                   secondaryActions: [
                     CollectionDownloadButton(songs: list),
+                    if (SongActionsRunner.canCreateStation(ref, list))
+                      CreateStationButton(songs: list),
                     if (list.isNotEmpty && !_selection.active)
                       SelectionToggleButton(selection: _selection),
                     // The heart is outside the playable guard: a record the

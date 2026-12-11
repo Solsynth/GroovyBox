@@ -132,6 +132,16 @@ class _FakeApple {
   /// and can refuse the whole request), and must follow the page's `next`.
   final recentlyAddedQueries = <Map<String, String>>[];
 
+  /// The body of the most recent continuous-station request.
+  Map<String, dynamic>? lastContinuousBody;
+
+  /// Its query: the AMP endpoint expects the web platform marker.
+  Map<String, String> lastContinuousQuery = const {};
+
+  /// Answer the continuous-station endpoint with a refusal, so the fallback
+  /// path can be exercised.
+  bool failContinuous = false;
+
   static Future<_FakeApple> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeApple(server);
@@ -156,6 +166,19 @@ class _FakeApple {
     }
 
     final path = request.uri.path;
+    if (request.method == 'POST' && path == '/v1/me/stations/continuous') {
+      lastContinuousQuery = request.uri.queryParameters;
+      final raw = await utf8.decoder.bind(request).join();
+      lastContinuousBody = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      if (failContinuous) {
+        request.response.statusCode = HttpStatus.internalServerError;
+        request.response.write('{"errors":[{"status":"500"}]}');
+      } else {
+        request.response.write(jsonEncode(_continuousStation()));
+      }
+      await request.response.close();
+      return;
+    }
     final body = switch (path) {
       '/v1/me/library/artists' => _artists(),
       '/v1/me/library/recently-added' => _recentlyAddedPage(request),
@@ -298,6 +321,28 @@ class _FakeApple {
     ],
   };
 
+  /// The station the continuous endpoint answers with, in the shape the
+  /// adapter maps back into a radio row.
+  Map<String, dynamic> _continuousStation() => {
+    'results': {
+      'station': {
+        'id': 'ra.cp-1',
+        'type': 'stations',
+        'attributes': {
+          'name': 'Station from seeds',
+          'isLive': false,
+          'mediaKind': 'audio',
+          'url': 'https://music.apple.com/us/station/x/ra.cp-1',
+          'playParams': {
+            'id': 'ra.cp-1',
+            'kind': 'radioStation',
+            'format': 'tracks',
+          },
+        },
+      },
+    },
+  };
+
   /// A "recently played" container mixes the two kinds: the record is a cover
   /// that opens its page, the track plays in one tap.
   Map<String, dynamic> _albumMixContents() => {
@@ -405,6 +450,27 @@ class _FakeApple {
   /// A catalog search: resources typed `songs`, whose ids are store ids.
   Map<String, dynamic> _catalogSearch(HttpRequest request) {
     lastCatalogQuery = request.uri.queryParameters;
+    // "More like this" asks the same endpoint for a station; answer the
+    // genre fallback distinctly from the store's song results.
+    if (lastCatalogQuery['types'] == 'stations') {
+      return {
+        'results': {
+          'stations': {
+            'data': [
+              {
+                'id': 'ra.genre',
+                'type': 'stations',
+                'attributes': {
+                  'name': 'Country Radio',
+                  'url': 'https://music.apple.com/us/station/x/ra.genre',
+                  'playParams': {'id': 'ra.genre', 'kind': 'radioStation'},
+                },
+              },
+            ],
+          },
+        },
+      };
+    }
     return _catalogBody();
   }
 
@@ -586,6 +652,101 @@ void main() {
     // The store refuses a page larger than 25 outright, so the ceiling is the
     // adapter's, not the caller's.
     expect(server.lastCatalogQuery['limit'], '25');
+  });
+
+  test('a station is built from the tracks the user chose', () async {
+    final source = AppleMusicSource(connected(), ampApiRoot: server.baseUrl);
+
+    final station = await source.createStation([
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: 'i.1',
+        title: 'A library track',
+        duration: Duration(minutes: 3),
+        catalogId: '1607593874',
+      ),
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: '1745015575',
+        title: 'A store track',
+        duration: Duration(minutes: 3),
+      ),
+      // The same store recording again: one seed, not two.
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: '1607593874',
+        title: 'A store track',
+        duration: Duration(minutes: 3),
+      ),
+    ]);
+
+    expect(station.isRadio, isTrue);
+    expect(station.sourceId, 'apple-1');
+    expect(station.id, 'ra.cp-1');
+    expect(station.title, 'Station from seeds');
+    expect(station.radioPlayParams, containsPair('kind', 'radioStation'));
+    expect(server.lastContinuousBody?['data'], [
+      {'id': '1607593874', 'type': 'songs'},
+      {'id': '1745015575', 'type': 'songs'},
+    ]);
+    expect(server.lastContinuousQuery['platform'], 'web');
+  });
+
+  test('an account-only seed keeps the library id a station accepts', () async {
+    final source = AppleMusicSource(connected(), ampApiRoot: server.baseUrl);
+
+    await source.createStation([
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: 'i.9',
+        title: 'Only in the account',
+        duration: Duration(minutes: 3),
+      ),
+    ]);
+
+    expect(server.lastContinuousBody?['data'], [
+      {'id': 'i.9', 'type': 'library-songs'},
+    ]);
+  });
+
+  test('more-like-this asks for a station seeded by the track', () async {
+    final source = AppleMusicSource(connected(), ampApiRoot: server.baseUrl);
+
+    final stations = await source.similarSongs(
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: '1745015575',
+        title: 'A store track',
+        duration: Duration(minutes: 3),
+        genre: 'Country',
+        catalogId: '1745015575',
+      ),
+    );
+
+    expect(stations.single.isRadio, isTrue);
+    expect(stations.single.id, 'ra.cp-1');
+    expect(server.lastContinuousBody?['data'], [
+      {'id': '1745015575', 'type': 'songs'},
+    ]);
+  });
+
+  test('a refused station falls back to the genre station', () async {
+    server.failContinuous = true;
+    final source = AppleMusicSource(connected(), ampApiRoot: server.baseUrl);
+
+    final stations = await source.similarSongs(
+      const LibrarySong(
+        sourceId: 'apple-1',
+        id: '1745015575',
+        title: 'A store track',
+        duration: Duration(minutes: 3),
+        genre: 'Country',
+        catalogId: '1745015575',
+      ),
+    );
+
+    expect(stations.single.id, 'ra.genre');
+    expect(server.lastCatalogQuery['types'], 'stations');
   });
 
   test('a forbidden account reports the subscription, not a crash', () async {

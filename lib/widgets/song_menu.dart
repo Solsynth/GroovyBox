@@ -109,6 +109,10 @@ List<List<SongMenuItem>> buildSongMenuSections(
 
   final playable = source != null && song.sourceId.isNotEmpty;
   final track = song.playing;
+  // A station is a run the source builds from a track, so only a source that
+  // implements the capability offers it. A station row is already a run: it
+  // cannot seed another one.
+  final canCreateStation = playable && source is StationSource && !song.isRadio;
 
   void say(String key, [List<String> args = const []]) {
     ScaffoldMessenger.maybeOf(context)
@@ -133,6 +137,10 @@ List<List<SongMenuItem>> buildSongMenuSections(
   void addToQueue() {
     unawaited(playback.addToQueue([song]));
     say('playerQueued', [song.playing.title]);
+  }
+
+  void createStation() {
+    unawaited(SongActionsRunner.startStation(context, [song]));
   }
 
   void remember() {
@@ -197,6 +205,11 @@ List<List<SongMenuItem>> buildSongMenuSections(
       label: 'playerAddToQueue'.tr(),
       icon: Symbols.queue_music_rounded,
       onSelected: playable && !song.isRadio ? addToQueue : null,
+    ),
+    SongMenuItem(
+      label: 'playerCreateStation'.tr(),
+      icon: Symbols.radio_rounded,
+      onSelected: canCreateStation ? createStation : null,
     ),
   ]);
 

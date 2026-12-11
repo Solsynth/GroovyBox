@@ -13,6 +13,7 @@ import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:groovy_box/pulsar/links.dart';
 import 'package:groovy_box/widgets/pulsar_upload.dart';
@@ -223,6 +224,10 @@ class _OwnedPlaylistDetailScreenState
         : 0.0;
     final list = entries.value ?? const <OwnedPlaylistEntry>[];
     final keys = [for (final e in list) '${e.entryId}'];
+    final selected = [
+      for (final e in list)
+        if (_selection.contains('${e.entryId}')) e.song,
+    ];
 
     return Scaffold(
       body: SelectionBarOverlay(
@@ -235,6 +240,9 @@ class _OwnedPlaylistDetailScreenState
           keys: keys,
           onPlay: () => _playSelected(list),
           onAddToPlaylist: () => _addSelected(list),
+          onCreateStation: SongActionsRunner.canCreateStation(ref, selected)
+              ? () => SongActionsRunner.startStation(context, selected)
+              : null,
           onDownload: () => _downloadSelected(list),
           onRemove: () => _removeSelected(list),
         ),
@@ -315,6 +323,11 @@ class _OwnedPlaylistDetailScreenState
                             songs: (ref) =>
                                 PulsarUpload.deviceSongs(ref, playlistId),
                           ),
+                          if (SongActionsRunner.canCreateStation(
+                            ref,
+                            trackList,
+                          ))
+                            CreateStationButton(songs: trackList),
                           SelectionToggleButton(selection: _selection),
                         ],
                       ),

@@ -222,6 +222,7 @@ class SelectionToolbar extends StatelessWidget {
 
   final VoidCallback? onPlay;
   final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onCreateStation;
   final VoidCallback? onDownload;
   final VoidCallback? onRemove;
 
@@ -236,6 +237,7 @@ class SelectionToolbar extends StatelessWidget {
     required this.keys,
     this.onPlay,
     this.onAddToPlaylist,
+    this.onCreateStation,
     this.onDownload,
     this.onRemove,
     this.removeTooltip,
@@ -309,6 +311,12 @@ class SelectionToolbar extends StatelessWidget {
                 tooltip: 'playlistSelectionAdd'.tr(),
                 icon: Symbols.playlist_add_rounded,
                 onPressed: enabled ? onAddToPlaylist : null,
+              ),
+            if (onCreateStation != null)
+              _BarAction(
+                tooltip: 'playerCreateStation'.tr(),
+                icon: Symbols.radio_rounded,
+                onPressed: enabled ? onCreateStation : null,
               ),
             if (onDownload != null)
               _BarAction(

@@ -46,7 +46,7 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 |------|------|
 | **OpenSubsonic** | 支持 Navidrome、Jellyfin、Gonic、Airsonic 等兼容服务器，使用加盐令牌认证 |
 | **Jellyfin** | 原生 Jellyfin 登录、曲库浏览与相似歌曲推荐 |
-| **Apple Music** | 浏览个人精选、最近播放与电台，在 macOS 14+ 和 iOS 15+ 上通过系统 `ApplicationMusicPlayer` 原生播放。需要有效的 Apple Music 订阅；Android 上还需安装 Apple Music 应用并登录 |
+| **Apple Music** | 浏览个人精选、最近播放与电台，在 macOS 14+ 和 iOS 15+ 上通过系统 `ApplicationMusicPlayer` 原生播放，并可任意选择 Apple Music 歌曲或专辑创建专属无限电台。需要有效的 Apple Music 订阅；Android 上还需安装 Apple Music 应用并登录 |
 | **网易云音乐** | 连接自托管的 [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 服务，支持扫码登录、每日推荐、红心歌单与曲库搜索 |
 | **本地音频** | 在平台允许时选择文件夹（否则保存在应用内部存储）创建本地文件曲库，再向其中添加歌曲；自动解析内嵌标签、封面与歌词并纳入统一曲库 |
 

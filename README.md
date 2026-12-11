@@ -46,7 +46,7 @@ There is no setup gate: GroovyBox opens straight into your library and lets you 
 |--------|---------|
 | **OpenSubsonic** | Stream from Navidrome, Jellyfin, Gonic, Airsonic, and compatible servers using salted token authentication |
 | **Jellyfin** | Native Jellyfin sign-in, browsing, and similar-track recommendations |
-| **Apple Music** | Browse personal mixes, recently played, and radio stations, played natively through `ApplicationMusicPlayer` on macOS 14+ and iOS 15+. Requires an active Apple Music subscription; on Android the Apple Music app must be installed and signed in |
+| **Apple Music** | Browse personal mixes, recently played, and radio stations, play natively through `ApplicationMusicPlayer` on macOS 14+ and iOS 15+, and create your own endless station from any Apple Music track or album. Requires an active Apple Music subscription; on Android the Apple Music app must be installed and signed in |
 | **NetEase Cloud Music** | Connect your own self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) bridge with QR sign-in, daily mixes, red-heart favorites, and catalog search |
 | **Local Audio** | Create a Local Files library in a folder you choose (or in app storage where the platform cannot share one), then add songs to it; embedded tags, covers, and lyrics are extracted automatically into your library |
 

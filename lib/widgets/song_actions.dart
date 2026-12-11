@@ -6,6 +6,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/pulsar/client.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -490,8 +491,78 @@ abstract final class SongActionsRunner {
     }
   }
 
+  /// Whether [songs] can seed a station: every row belongs to one source and
+  /// that source can build one.
+  ///
+  /// A mixed selection has no single station to build — the seeds are ids in
+  /// different libraries — so the control is not offered rather than dropping
+  /// half the selection on the floor.
+  static bool canCreateStation(WidgetRef ref, Iterable<LibrarySong> songs) {
+    final list = [
+      for (final song in songs)
+        if (!song.isRadio) song,
+    ];
+    if (list.isEmpty) return false;
+    final sourceId = list.first.sourceId;
+    for (final song in list) {
+      if (song.sourceId != sourceId) return false;
+    }
+    return ref.read(librarySourceByIdProvider)[sourceId] is StationSource;
+  }
+
+  /// Builds a station from [seeds] and hands it to the transport.
+  ///
+  /// The service call is the only slow part; once the station row is in hand,
+  /// queueing it is the same one-row play a station card already performs.
+  static Future<void> startStation(
+    BuildContext context,
+    List<LibrarySong> seeds,
+  ) async {
+    if (seeds.isEmpty || !context.mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final station = await container
+          .read(libraryAggregatorProvider)
+          .createStation(seeds);
+      if (station == null) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text('playerStationUnavailable'.tr())),
+        );
+        return;
+      }
+      await container.read(playbackProvider.notifier).playQueue([station]);
+    } catch (error) {
+      if (context.mounted) _report(context, error);
+    }
+  }
+
   static void _report(BuildContext context, Object error) {
     ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(SnackBar(content: Text(describeServerError(error))));
+  }
+}
+
+/// "Create station" beside a collection whose tracks can seed one.
+///
+/// Draws nothing when the collection is mixed across libraries or its library
+/// has no station capability, so an ordinary local album keeps the same header
+/// it had before. The control is one tap and no dialog: the service's own
+/// station is the answer, and the player page opens on it.
+class CreateStationButton extends ConsumerWidget {
+  final List<LibrarySong> songs;
+
+  const CreateStationButton({super.key, required this.songs});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!SongActionsRunner.canCreateStation(ref, songs)) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      tooltip: 'playerCreateStation'.tr(),
+      onPressed: () => SongActionsRunner.startStation(context, songs),
+      icon: const Icon(Symbols.radio_rounded),
+    );
   }
 }

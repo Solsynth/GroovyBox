@@ -131,6 +131,23 @@ class _PlatformSource extends Fake
   ];
 }
 
+class _StationAppleSource extends _PlatformSource implements StationSource {
+  final seeds = <List<LibrarySong>>[];
+
+  @override
+  Future<LibrarySong> createStation(List<LibrarySong> seeds) async {
+    this.seeds.add(seeds);
+    return const LibrarySong(
+      sourceId: 'apple-1',
+      id: 'ra.2',
+      title: 'Station from the run',
+      duration: Duration.zero,
+      isRadio: true,
+      radioPlayParams: {'id': 'ra.2', 'kind': 'radioStation'},
+    );
+  }
+}
+
 class _StreamSource extends Fake implements LibrarySource {
   _StreamSource({this.holds = const []});
 
@@ -239,6 +256,14 @@ const _apple = LibrarySong(
   duration: Duration(minutes: 3),
 );
 
+const _apple2 = LibrarySong(
+  sourceId: 'apple-1',
+  id: 'i.2',
+  title: 'Apple Song Two',
+  artist: 'The Artist',
+  duration: Duration(minutes: 3),
+);
+
 const _native = LibrarySong(
   sourceId: 'sub-1',
   id: 's.1',
@@ -258,6 +283,7 @@ void main() {
   Future<ProviderContainer> boot({
     List<LibrarySong> held = const [],
     bool infinite = false,
+    LibrarySource? platform,
   }) async {
     SharedPreferences.setMockInitialValues({
       'app_infinite_playback': infinite,
@@ -275,7 +301,7 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         libraryDatabaseProvider.overrideWithValue(db),
         librarySourcesProvider.overrideWithValue([
-          _PlatformSource(),
+          platform ?? _PlatformSource(),
           _StreamSource(holds: held),
         ]),
         musicKitClientProvider.overrideWithValue(kit),
@@ -345,6 +371,31 @@ void main() {
     expect(state.queue, hasLength(2));
     expect(state.queueRow?.isRadio, isTrue);
     expect(kit.queues.last.single['id'], 'ra.1');
+  });
+
+  test('an Apple run seeds its station from the tracks it followed', () async {
+    final apple = _StationAppleSource();
+    container = await boot(infinite: true, platform: apple);
+    final transport = container.read(playbackProvider.notifier);
+    await transport.playQueue([_apple, _apple2]);
+    await pumpEventQueue();
+
+    // The system advances to the second entry, then finishes the run.
+    kit.indices.add(1);
+    await pumpEventQueue();
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+    kit.statuses.add(ApplePlayerStatus.stopped);
+    for (var i = 0; i < 20; i++) {
+      await pumpEventQueue();
+    }
+
+    // The station is seeded by the run that led to it, newest first, rather
+    // than by the last track alone.
+    expect(apple.seeds, hasLength(1));
+    expect(apple.seeds.single.map((song) => song.id), ['i.2', 'i.1']);
+    expect(container.read(playbackProvider).queueRow?.isRadio, isTrue);
+    expect(kit.queues.last.single['id'], 'ra.2');
   });
 
   test('a paused MusicKit track is not completed by a later stop', () async {

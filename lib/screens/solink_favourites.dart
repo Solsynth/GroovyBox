@@ -19,6 +19,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -187,6 +188,7 @@ class _SolinkFavouritesScreenState
         if (!item.kind.isCollection)
           if (item.catalogId != null) item.catalogId!,
     ];
+    final selected = _selectedSongs(list, resolved);
 
     return Scaffold(
       body: SelectionBarOverlay(
@@ -199,6 +201,9 @@ class _SolinkFavouritesScreenState
               .read(playbackProvider.notifier)
               .playQueue(_selectedSongs(list, resolved)),
           onAddToPlaylist: () => _addSelected(list, resolved),
+          onCreateStation: SongActionsRunner.canCreateStation(ref, selected)
+              ? () => SongActionsRunner.startStation(context, selected)
+              : null,
           onDownload: () => _downloadSelected(list, resolved),
           onRemove: () => _removeSelected(list),
         ),

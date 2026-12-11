@@ -34,12 +34,45 @@ class _SimilarSource extends LibrarySource implements SimilarSource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
-LibrarySong _song(String id, {String title = 'Track'}) => LibrarySong(
-  sourceId: 'a',
-  id: id,
-  title: title,
-  duration: const Duration(seconds: 200),
-);
+/// A source that can build a station, recording the seeds it was given.
+class _StationSource extends LibrarySource implements StationSource {
+  _StationSource(this.id);
+
+  @override
+  final String id;
+  final asked = <List<LibrarySong>>[];
+
+  @override
+  SourceConfig get config => SourceConfig(
+    id: id,
+    kind: LibraryKind.appleMusic,
+    baseUrl: 'https://$id.example.com',
+    displayName: id,
+  );
+
+  @override
+  Future<LibrarySong> createStation(List<LibrarySong> seeds) async {
+    asked.add(seeds);
+    return LibrarySong(
+      sourceId: id,
+      id: 'ra.$id',
+      title: 'Station',
+      duration: Duration.zero,
+      isRadio: true,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+LibrarySong _song(String id, {String title = 'Track', String sourceId = 'a'}) =>
+    LibrarySong(
+      sourceId: sourceId,
+      id: id,
+      title: title,
+      duration: const Duration(seconds: 200),
+    );
 
 void main() {
   test('the seed is never in its own similar list', () async {
@@ -87,5 +120,30 @@ void main() {
     // the empty answer the same way it merges a list.
     final songs = await aggregator.similarSongs(_song('seed'));
     expect(songs, isEmpty);
+  });
+
+  test('a station is built by the library that served its seeds', () async {
+    final apple = _StationSource('apple');
+    final other = _StationSource('other');
+    final aggregator = LibraryAggregator([apple, other]);
+
+    final station = await aggregator.createStation([
+      _song('a1', sourceId: 'apple'),
+      _song('o1', sourceId: 'other'),
+      _song('a2', sourceId: 'apple'),
+    ]);
+
+    expect(station?.sourceId, 'apple');
+    expect(station?.isRadio, isTrue);
+    // Mixed sources do not become one station: the seeds that belong to the
+    // first library's run are the ones it is asked about.
+    expect(apple.asked.single.map((song) => song.id), ['a1', 'a2']);
+    expect(other.asked, isEmpty);
+  });
+
+  test('a library without station capability answers null', () async {
+    final aggregator = LibraryAggregator([_SimilarSource('a', const [])]);
+
+    expect(await aggregator.createStation([_song('seed')]), isNull);
   });
 }

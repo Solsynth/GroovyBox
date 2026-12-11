@@ -332,6 +332,32 @@ class LibraryAggregator {
     ];
   }
 
+  /// Builds an endless station from [seeds], when their library can.
+  ///
+  /// A station belongs to the library that ran it: Apple's seeds are Apple
+  /// ids, and a second source cannot continue a run it does not serve. The
+  /// first seed picks that library, rows from any other source are dropped,
+  /// and a source without [StationSource] answers null rather than an error —
+  /// "this library cannot make a station" is a capability answer, not a
+  /// failure. A service that has the capability but refuses the request
+  /// throws, and the caller decides whether to fall back.
+  Future<LibrarySong?> createStation(List<LibrarySong> seeds) async {
+    final playable = [
+      for (final song in seeds)
+        if (!song.isRadio) song,
+    ];
+    if (playable.isEmpty) return null;
+    final sourceId = playable.first.sourceId;
+    final source = sources.where((source) => source.id == sourceId).firstOrNull;
+    if (source is! StationSource) return null;
+    final fromSource = [
+      for (final song in playable)
+        if (song.sourceId == sourceId) song,
+    ];
+    if (fromSource.isEmpty) return null;
+    return source.createStation(fromSource);
+  }
+
   List<LibrarySong> _deduplicateSongs(List<LibrarySong> songs) {
     final seen = <String>{};
     final result = <LibrarySong>[];
