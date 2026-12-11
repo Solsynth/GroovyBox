@@ -67,89 +67,93 @@ class _FakePathProvider extends PathProviderPlatform
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('an imported file is copied in, adopted, and playable from the copy',
-      () async {
-    final db = LibraryDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
-    final store = LyricsStore(db);
+  test(
+    'an imported file is copied in, adopted, and playable from the copy',
+    () async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = LyricsStore(db);
 
-    final picked = _tempMusic();
-    final support = _tempMusic();
-    PathProviderPlatform.instance = _FakePathProvider(support);
+      final picked = _tempMusic();
+      final support = _tempMusic();
+      PathProviderPlatform.instance = _FakePathProvider(support);
 
-    final source = _wav(picked, 'Sunset Overdrive.wav');
-    final directory = await localMusicDirectory();
+      final source = _wav(picked, 'Sunset Overdrive.wav');
+      final directory = await localMusicDirectory();
 
-    var refreshed = 0;
-    final service = LocalImportService(
-      database: db,
-      directory: directory,
-      lyrics: store,
-      onImported: () => refreshed++,
-    );
+      var refreshed = 0;
+      final service = LocalImportService(
+        database: db,
+        directory: directory,
+        lyrics: store,
+        onImported: () => refreshed++,
+      );
 
-    final result = await service.importFiles([source]);
+      final result = await service.importFiles([source]);
 
-    expect(result.imported, 1);
-    expect(result.failures, isEmpty);
-    expect(refreshed, 1, reason: 'cached reads rebuild after an import');
+      expect(result.imported, 1);
+      expect(result.failures, isEmpty);
+      expect(refreshed, 1, reason: 'cached reads rebuild after an import');
 
-    // The copy lives in the library, not next to the file the user picked.
-    final copy = File(p.join(directory, 'Sunset Overdrive.wav'));
-    expect(copy.existsSync(), isTrue);
-    expect(copy.path, isNot(source.path));
+      // The copy lives in the library, not next to the file the user picked.
+      final copy = File(p.join(directory, 'Sunset Overdrive.wav'));
+      expect(copy.existsSync(), isTrue);
+      expect(copy.path, isNot(source.path));
 
-    // The original is untouched, so deleting it cannot break playback.
-    source.deleteSync();
-    expect(copy.existsSync(), isTrue);
+      // The original is untouched, so deleting it cannot break playback.
+      source.deleteSync();
+      expect(copy.existsSync(), isTrue);
 
-    final local = LocalLibrarySource(database: db, directory: directory);
-    final songs = await local.randomSongs();
-    expect(songs, hasLength(1));
-    expect(songs.single.title, 'Sunset Overdrive');
-    expect(songs.single.sourceId, kLocalSourceId);
-    expect(local.fileOf(songs.single).existsSync(), isTrue);
-    expect(local.streamUri(songs.single).isScheme('file'), isTrue);
+      final local = LocalLibrarySource(database: db, directory: directory);
+      final songs = await local.randomSongs();
+      expect(songs, hasLength(1));
+      expect(songs.single.title, 'Sunset Overdrive');
+      expect(songs.single.sourceId, kLocalSourceId);
+      expect(local.fileOf(songs.single).existsSync(), isTrue);
+      expect(local.streamUri(songs.single).isScheme('file'), isTrue);
 
-    // The song joins the canonical library, so its play history is kept like
-    // a streamed song's.
-    expect(await db.trackCount(), 1);
+      // The song joins the canonical library, so its play history is kept like
+      // a streamed song's.
+      expect(await db.trackCount(), 1);
 
-    // Importing the same file again is recognised instead of duplicating it.
-    final again = await service.importFiles([copy]);
-    expect(again.imported, 0);
-    expect(again.skipped, 1);
-    expect(await db.trackCount(), 1);
-    expect(await local.randomSongs(), hasLength(1));
-  });
+      // Importing the same file again is recognised instead of duplicating it.
+      final again = await service.importFiles([copy]);
+      expect(again.imported, 0);
+      expect(again.skipped, 1);
+      expect(await db.trackCount(), 1);
+      expect(await local.randomSongs(), hasLength(1));
+    },
+  );
 
-  test('a second file with the same name is kept alongside the first',
-      () async {
-    final db = LibraryDatabase(NativeDatabase.memory());
-    addTearDown(db.close);
+  test(
+    'a second file with the same name is kept alongside the first',
+    () async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
 
-    final picked = _tempMusic();
-    final support = _tempMusic();
-    PathProviderPlatform.instance = _FakePathProvider(support);
+      final picked = _tempMusic();
+      final support = _tempMusic();
+      PathProviderPlatform.instance = _FakePathProvider(support);
 
-    final service = LocalImportService(
-      database: db,
-      directory: await localMusicDirectory(),
-      lyrics: null,
-      onImported: () {},
-    );
+      final service = LocalImportService(
+        database: db,
+        directory: await localMusicDirectory(),
+        lyrics: null,
+        onImported: () {},
+      );
 
-    final first = _wav(picked, 'track.wav');
-    await service.importFiles([first]);
-    // Different bytes, same name.
-    first.writeAsBytesSync([...first.readAsBytesSync(), 0], flush: true);
-    final second = await service.importFiles([first]);
+      final first = _wav(picked, 'track.wav');
+      await service.importFiles([first]);
+      // Different bytes, same name.
+      first.writeAsBytesSync([...first.readAsBytesSync(), 0], flush: true);
+      final second = await service.importFiles([first]);
 
-    expect(second.imported, 1);
-    final rows = await db.localFileRows();
-    expect(rows, hasLength(2), reason: 'neither song is overwritten');
-    expect(rows.map((row) => row.path).toSet(), hasLength(2));
-  });
+      expect(second.imported, 1);
+      final rows = await db.localFileRows();
+      expect(rows, hasLength(2), reason: 'neither song is overwritten');
+      expect(rows.map((row) => row.path).toSet(), hasLength(2));
+    },
+  );
 
   test('tags from the file name the album, artist and cover', () async {
     final db = LibraryDatabase(NativeDatabase.memory());
@@ -263,7 +267,87 @@ void main() {
     final key = localAlbumKey(album: 'Parachutes', albumArtist: 'Coldplay');
     expect(key, localAlbumKey(album: 'Parachutes', albumArtist: 'Coldplay'));
     expect(key, isNot(localAlbumKey(album: 'Parachutes', albumArtist: 'U2')));
-    expect(RegExp(r'^[a-z0-9-]+$').hasMatch(key), isTrue,
-        reason: 'the album id is a URL path segment');
+    expect(
+      RegExp(r'^[a-z0-9-]+$').hasMatch(key),
+      isTrue,
+      reason: 'the album id is a URL path segment',
+    );
   });
+
+  test('two local libraries keep the same file name separate', () async {
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final support = _tempMusic();
+    PathProviderPlatform.instance = _FakePathProvider(support);
+
+    final firstConfig = await createLocalLibraryConfig(
+      sourceId: 'local-one',
+      root: support.path,
+    );
+    final secondConfig = await createLocalLibraryConfig(
+      sourceId: 'local-two',
+      root: support.path,
+    );
+    expect(firstConfig.baseUrl, isNot(secondConfig.baseUrl));
+
+    final picked = _wav(_tempMusic(), 'Same Name.wav');
+    for (final config in [firstConfig, secondConfig]) {
+      final service = LocalImportService(
+        database: db,
+        directory: config.baseUrl,
+        sourceId: config.id,
+        lyrics: null,
+        onImported: () {},
+      );
+      final result = await service.importFiles([picked]);
+      expect(result.imported, 1);
+    }
+
+    // Both copies exist under the same relative name; the library id is what
+    // keeps their rows apart.
+    final first = LocalLibrarySource(database: db, config: firstConfig);
+    final second = LocalLibrarySource(database: db, config: secondConfig);
+    expect((await first.randomSongs()).single.sourceId, 'local-one');
+    expect((await second.randomSongs()).single.sourceId, 'local-two');
+    expect(await db.localFileRows('local-one'), hasLength(1));
+    expect(await db.localFileRows('local-two'), hasLength(1));
+    expect(await db.localFileRows(), hasLength(2));
+
+    // Each library points at its own folder.
+    expect(
+      first.fileOf((await first.randomSongs()).single).existsSync(),
+      isTrue,
+    );
+    expect(
+      second.fileOf((await second.randomSongs()).single).existsSync(),
+      isTrue,
+    );
+    expect(
+      first.fileOf((await first.randomSongs()).single).path,
+      isNot(second.fileOf((await second.randomSongs()).single).path),
+    );
+  });
+
+  test(
+    'a chosen folder becomes the library and app storage gets subfolders',
+    () async {
+      final support = _tempMusic();
+      PathProviderPlatform.instance = _FakePathProvider(support);
+      final chosen = _tempMusic();
+
+      final external = await createLocalLibraryConfig(
+        sourceId: 'local-external',
+        directory: chosen.path,
+      );
+      expect(external.baseUrl, chosen.path);
+
+      final internal = await createLocalLibraryConfig(
+        sourceId: 'local-internal',
+        root: support.path,
+      );
+      expect(internal.baseUrl, p.join(support.path, 'local-internal'));
+      expect(Directory(internal.baseUrl).existsSync(), isTrue);
+    },
+  );
 }

@@ -28,6 +28,7 @@ import 'netease_adapter.dart';
 import 'netease_lyrics.dart';
 import 'smart_shuffle.dart';
 import 'source.dart';
+import 'sync_identity.dart';
 import 'plugins/plugin_host.dart';
 import 'plugins/plugin_schema.dart';
 import '../library_sync/queue.dart';
@@ -127,31 +128,44 @@ Future<List<T>> snapshotThenRefresh<T>(
   return cached;
 }
 
-/// Where imported files live, injected by `main` once the platform has told
-/// the app its support directory. Null in tests and on a platform that cannot
-/// provide one, which simply means no local library.
+/// The app-storage root for Local Files libraries, injected by `main` once the
+/// platform has told the app its support directory. Null in tests and on a
+/// platform that cannot provide one, which simply means a library created
+/// without a chosen folder cannot be made.
 @Riverpod(keepAlive: true)
 String? localLibraryPath(Ref ref) => null;
 
-/// The library this device owns, or null when it cannot exist (no database,
-/// or no storage directory).
+/// Every Local Files library this device owns, in the order the user created
+/// them.
+///
+/// A local library is a stored [SourceConfig] like a server, so it has a name
+/// and a folder the user chose (or one in app storage). It is always readable,
+/// even offline, which is why it is not filtered by connectivity.
 @Riverpod(keepAlive: true)
-LocalLibrarySource? localLibrary(Ref ref) {
+List<LocalLibrarySource> localLibraries(Ref ref) {
+  // Web has no filesystem to copy a library into.
+  if (kIsWeb) return const [];
   final database = ref.watch(libraryDatabaseProvider);
-  final path = ref.watch(localLibraryPathProvider);
-  if (database == null || path == null) return null;
-  return LocalLibrarySource(database: database, directory: path);
+  if (database == null) return const [];
+  return [
+    for (final config in ref.watch(sourceStoreProvider))
+      if (config.kind == LibraryKind.local)
+        LocalLibrarySource(database: database, config: config),
+  ];
 }
 
-/// Every connected library, in the order the user added them.
+/// Every connected server or account, in the order the user added them.
 ///
-/// Servers only: [librarySourcesWithLocalProvider] is what reads from when the
+/// Local Files libraries are excluded: [localLibrariesProvider] owns them, and
+/// [librarySourcesWithLocalProvider] is what reads from when both should be
+/// present.
 @Riverpod(keepAlive: true)
 List<LibrarySource> librarySources(Ref ref) {
   final cache = ref.watch(responseCacheProvider);
   return [
     for (final config in ref.watch(sourceStoreProvider))
-      librarySourceFromConfig(config, cache: cache),
+      if (config.kind != LibraryKind.local)
+        librarySourceFromConfig(config, cache: cache),
   ];
 }
 
@@ -187,14 +201,14 @@ List<LibrarySource> reachableLibrarySources(Ref ref) {
   return ref.watch(librarySourcesProvider);
 }
 
-/// Everything that can serve music right now: the local library first, then
-/// the reachable servers.
+/// Everything that can serve music right now: Local Files libraries first,
+/// then the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
 @Riverpod(keepAlive: true)
 List<LibrarySource> librarySourcesWithLocal(Ref ref) => [
-  ?ref.watch(localLibraryProvider),
+  ...ref.watch(localLibrariesProvider),
   ...ref.watch(reachableLibrarySourcesProvider),
 ];
 
@@ -207,7 +221,7 @@ List<LibrarySource> librarySourcesWithLocal(Ref ref) => [
 @Riverpod(keepAlive: true)
 Map<String, LibrarySource> librarySourceById(Ref ref) => {
   for (final source in [
-    ?ref.watch(localLibraryProvider),
+    ...ref.watch(localLibrariesProvider),
     ...ref.watch(librarySourcesProvider),
   ])
     source.id: source,
@@ -676,7 +690,8 @@ Future<LibraryAlbum?> albumInfo(Ref ref, LibraryRef album) async {
   final effective = hasOverride
       ? (sourceId: matched.sourceId, id: matched.id)
       : album;
-  if (!ref.watch(networkStatusProvider) || effective.id.startsWith('offline:')) {
+  if (!ref.watch(networkStatusProvider) ||
+      effective.id.startsWith('offline:')) {
     return await _offlineAlbumInfo(ref, effective) ??
         (hasOverride ? matched : null);
   }
@@ -688,7 +703,9 @@ Future<LibraryAlbum?> albumInfo(Ref ref, LibraryRef album) async {
     // A store album the account never added, a bridge that answers 301, a
     // server that does not know the id: every one of those is "no record",
     // not a reason to fail the page that already knows the name.
-    debugPrint('[Library] album ${effective.id} on ${effective.sourceId}: $error');
+    debugPrint(
+      '[Library] album ${effective.id} on ${effective.sourceId}: $error',
+    );
     return hasOverride ? matched : null;
   }
 }
@@ -715,11 +732,8 @@ Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
   final matches = ref.watch(manualMatchesProvider);
   final sources = ref.watch(librarySourceByIdProvider);
   final connectedIds = sources.keys.toSet();
-  final matchedAlbum =
-      matches.albums[ManualMatches.albumKey(
-        target.album.sourceId,
-        target.album.id,
-      )];
+  final matchedAlbum = matches
+      .albums[ManualMatches.albumKey(target.album.sourceId, target.album.id)];
   final album =
       matchedAlbum != null && connectedIds.contains(matchedAlbum.sourceId)
       ? (sourceId: matchedAlbum.sourceId, id: matchedAlbum.id)
@@ -728,7 +742,11 @@ Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
   final own = await ref.watch(albumSongsProvider(album).future);
   List<LibrarySong> resolveOverrides(List<LibrarySong> songs) => [
     for (final song in songs)
-      applyManualSongMatch(song, matches.songs, connectedSourceIds: connectedIds),
+      applyManualSongMatch(
+        song,
+        matches.songs,
+        connectedSourceIds: connectedIds,
+      ),
   ];
   if (own.isNotEmpty) return resolveOverrides(own);
   if (!ref.mounted) return const [];
@@ -893,8 +911,7 @@ Future<List<LibraryAlbum>> artistAlbums(Ref ref, LibraryRef artist) async {
   final sources = ref.watch(librarySourceByIdProvider);
   final matched =
       artistOverrides[ManualMatches.artistKey(artist.sourceId, artist.id)];
-  final effective =
-      matched != null && sources.containsKey(matched.sourceId)
+  final effective = matched != null && sources.containsKey(matched.sourceId)
       ? (sourceId: matched.sourceId, id: matched.id)
       : artist;
   final cache = ref.watch(snapshotCacheProvider);
@@ -915,8 +932,7 @@ Future<List<LibraryAlbum>> artistAlbums(Ref ref, LibraryRef artist) async {
       key,
       fresh,
       (raw) => [
-        for (final album in raw! as List<LibraryAlbum>)
-          album.toSnapshotJson(),
+        for (final album in raw! as List<LibraryAlbum>) album.toSnapshotJson(),
       ],
     );
   }
@@ -1072,7 +1088,10 @@ Future<List<LibraryAlbum>> _offlineArtistAlbums(
     if (!matchesById && !matchesByName) continue;
     final firstTrack = entry.tracks.first;
     final resolvedAlbumId = entry.tracks
-        .map((track) => links[(track.song.sourceId, track.song.id)]?.albumExternalId)
+        .map(
+          (track) =>
+              links[(track.song.sourceId, track.song.id)]?.albumExternalId,
+        )
         .whereType<String>()
         .firstOrNull;
     final albumId = resolvedAlbumId ?? 'offline:${entry.key}';
@@ -1118,9 +1137,8 @@ bool _matchesArtistCredit(String? credit, String targetName) {
   if (credit == null || credit.trim().isEmpty) return false;
   final needle = targetName.trim().toLowerCase();
   if (credit.trim().toLowerCase() == needle) return true;
-  return splitArtistNames(
-    credit,
-  ).any((name) => name.trim().toLowerCase() == needle);
+  return splitArtistNames(credit)
+      .any((name) => name.trim().toLowerCase() == needle);
 }
 
 /// A record the fleet names, as this device could actually open it.
@@ -1280,8 +1298,19 @@ LibraryCatalog? libraryCatalog(Ref ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
   return LibraryCatalog(
     database,
-    onLinksForgotten: (sourceId, externalIds) =>
-        queueLinkDeletes(prefs, sourceId, externalIds),
+    onLinksForgotten: (sourceId, externalIds, syncId) {
+      // Local files never sync; removing one is a device-local fact.
+      if (isLocalSourceId(sourceId)) return;
+      final sources = ref.read(sourceStoreProvider);
+      final resolved = syncId ?? syncIdOfSource(sourceId, sources);
+      // Another account of the same service still reaches this catalog, so
+      // the links are not gone from the service.
+      final stillConnected = sources.any(
+        (config) => config.id != sourceId && syncIdOfConfig(config) == resolved,
+      );
+      if (stillConnected) return;
+      queueLinkDeletes(prefs, resolved, externalIds);
+    },
   );
 }
 
@@ -1605,12 +1634,26 @@ class LyricsMaintenance extends Notifier<void> {
   /// Drops the links and downloads of a library that is no longer connected.
   /// The tracks themselves stay: re-adding the same server, or adding another
   /// one with the same songs, adopts them again by fingerprint.
-  Future<void> forgetSource(String sourceId) async {
+  Future<void> forgetSource(String sourceId, {String? syncId}) async {
     // forgetSource itself queues the link tombstones; a sync picks them up on
     // the next push.
-    await ref.read(libraryCatalogProvider)?.forgetSource(sourceId);
+    await ref
+        .read(libraryCatalogProvider)
+        ?.forgetSource(sourceId, syncId: syncId);
     ref.invalidate(storedLyricsProvider);
     ref.invalidate(libraryStatsProvider);
+  }
+
+  /// Drops a Local Files library's file rows and links, and refreshes every
+  /// read that was showing its songs.
+  Future<void> forgetLocalLibrary(String sourceId) async {
+    await ref.read(libraryCatalogProvider)?.forgetLocalLibrary(sourceId);
+    ref.invalidate(storedLyricsProvider);
+    ref.invalidate(libraryStatsProvider);
+    ref.invalidate(recentAlbumsProvider);
+    ref.invalidate(randomSongsProvider);
+    ref.invalidate(playlistsProvider);
+    ref.invalidate(libraryArtistsProvider);
   }
 
   /// Empties every stored lyric; the next play downloads again.

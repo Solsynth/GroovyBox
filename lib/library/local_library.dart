@@ -1,11 +1,11 @@
-/// The library this device owns: audio files imported into GroovyBox's own
-/// storage.
+/// The library this device owns: audio files imported into one of its Local
+/// Files folders.
 ///
 /// It is a [LibrarySource] like any server, so browsing, search, albums and the
 /// play history see local files through the same paths they see a Subsonic or
-/// Jellyfin response — no screen knows the difference. It is implicit rather
-/// than a stored connection: there is nothing to sign in to, and the library
-/// exists (empty) from the first launch.
+/// Jellyfin response — no screen knows the difference. Unlike a server it is a
+/// stored connection the user creates, so its folder and its name are theirs;
+/// a device can have several, one per folder.
 library;
 
 import 'dart:convert';
@@ -23,27 +23,39 @@ import 'track_identity.dart';
 /// The directory the source joins: relative ids from the database resolve
 /// against it.
 class LocalLibrarySource extends LibrarySource implements SimilarSource {
-  LocalLibrarySource({required this.database, required this.directory});
+  LocalLibrarySource({
+    required this.database,
+    String? directory,
+    SourceConfig? config,
+  }) : directory = config?.baseUrl ?? directory ?? '',
+       _config =
+           config ??
+           SourceConfig(
+             id: kLocalSourceId,
+             kind: LibraryKind.local,
+             baseUrl: directory ?? '',
+             displayName: LibraryKind.local.label,
+           );
 
   final LibraryDatabase database;
 
   /// Where imported files live. Absolute, so a `file:` URI can be built
   /// without an await; the ids stored in the database are relative to it, so
-  /// the app's container moving does not invalidate them.
+  /// the folder moving does not invalidate them.
   final String directory;
 
-  static const _config = SourceConfig(
-    id: kLocalSourceId,
-    kind: LibraryKind.local,
-    baseUrl: '',
-    displayName: 'Local',
-  );
+  final SourceConfig _config;
 
   @override
   SourceConfig get config => _config;
 
+  /// A library the user never renamed follows the app's language; a chosen
+  /// folder's name is its own.
   @override
-  String get displayName => LibraryKind.local.label;
+  String get displayName {
+    final name = config.displayName.trim();
+    return name.isEmpty ? LibraryKind.local.label : name;
+  }
 
   /// The absolute path of an imported file.
   File fileOf(LibrarySong song) => File(p.join(directory, song.id));
@@ -66,7 +78,7 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
     genre: row.genre,
   );
 
-  Future<List<LocalFileRow>> _rows() => database.localFileRows();
+  Future<List<LocalFileRow>> _rows() => database.localFileRows(id);
 
   @override
   Future<LibraryAlbum?> album(String albumId) async {
@@ -141,9 +153,8 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
   Future<List<LibraryAlbum>> artistAlbums(String artistId) async {
     final rows = [
       for (final row in await _rows())
-        if (splitArtistNames(
-          row.artist,
-        ).any((name) => name.toLowerCase() == artistId))
+        if (splitArtistNames(row.artist)
+            .any((name) => name.toLowerCase() == artistId))
           row,
     ];
     return _albumsOf(rows);

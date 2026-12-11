@@ -14,6 +14,7 @@ import '../solarpass/models.dart';
 import 'client.dart';
 import 'marshal.dart';
 import 'models.dart';
+import 'sources.dart';
 import 'store.dart';
 
 /// How many changes one push carries, and how many rows one pull page holds.
@@ -59,7 +60,8 @@ class LibrarySyncEngine {
     required this.db,
     required this.client,
     required this.state,
-    required this.connectedSourceIds,
+    required this.connectedSources,
+    required this.syncIdOf,
     required this.readSettings,
     required this.applySettings,
     required this.invalidate,
@@ -69,9 +71,17 @@ class LibrarySyncEngine {
   final LibrarySyncClient client;
   final LibrarySyncStateStore state;
 
-  /// The sources this device has connected. A link naming any other source is
-  /// not adopted: its credentials live with the source, not with the link.
-  final List<String> Function() connectedSourceIds;
+  /// The sources this device has connected. A link naming a sync id none of
+  /// them carries is not adopted: its credentials live with the source, not
+  /// with the link. Streaming services share a sync id across accounts.
+  final List<SyncSource> Function() connectedSources;
+
+  /// Resolves a device-local connection id to the id its links travel under.
+  ///
+  /// A streaming service maps every account to the service key; everything
+  /// else keeps its id. A plugin may declare a global catalog, so this is not
+  /// always derivable from the id alone.
+  final String Function(String sourceId) syncIdOf;
 
   /// The settings values this device currently holds.
   final Map<String, dynamic> Function() readSettings;
@@ -159,16 +169,45 @@ class LibrarySyncEngine {
     // which is why this is chunked like any other batch: the server rejects a
     // push larger than its maxBatch.
     if (syncState.pendingDeletes.isNotEmpty) {
-      final deletes = [
-        for (final entry in syncState.pendingDeletes)
+      final connectedSyncIds = {
+        for (final source in connectedSources()) source.syncId,
+      };
+      final deletes = <SyncChange>[];
+      final seen = <String>{};
+      for (final entry in syncState.pendingDeletes) {
+        final entity = SyncEntity.fromWire(entry.entity) ?? SyncEntity.link;
+        var sourceId = entry.fields['source_id'];
+        final fingerprint = entry.fields['track_fingerprint'];
+        final externalId = entry.fields['external_id'];
+
+        // A link tombstone names the service, not the account that happened to
+        // queue it. A service still connected here owns its links, so a
+        // tombstone queued by one account of it must not delete what another
+        // account still reaches.
+        if (entity == SyncEntity.link) {
+          if (sourceId == null || externalId == null) continue;
+          sourceId = syncIdOf(sourceId);
+          if (connectedSyncIds.contains(sourceId)) continue;
+        } else if (entity == SyncEntity.track && fingerprint == null) {
+          continue;
+        } else if (entity == SyncEntity.lyrics && fingerprint == null) {
+          continue;
+        }
+
+        final key =
+            '${entity.wire}\u0000${sourceId ?? ''}\u0000'
+            '${externalId ?? fingerprint ?? ''}';
+        if (!seen.add(key)) continue;
+        deletes.add(
           deleteChange(
-            entity: SyncEntity.fromWire(entry.entity) ?? SyncEntity.link,
-            fingerprint: entry.fields['track_fingerprint'],
-            sourceId: entry.fields['source_id'],
-            externalId: entry.fields['external_id'],
+            entity: entity,
+            fingerprint: fingerprint,
+            sourceId: sourceId,
+            externalId: externalId,
             deletedAt: DateTime.tryParse(entry.deletedAt) ?? DateTime.now(),
           ),
-      ];
+        );
+      }
       for (var start = 0; start < deletes.length; start += librarySyncBatch) {
         final end = start + librarySyncBatch;
         await client.push(
@@ -210,7 +249,9 @@ class LibrarySyncEngine {
   }) async {
     final sinceTime = DateTime.tryParse(since ?? '')?.toLocal();
     final fingerprintOf = await _fingerprintMap(database);
-    final connected = connectedSourceIds().toSet();
+    final connected = {
+      for (final source in connectedSources()) source.id: source,
+    };
 
     final entries = <({DateTime clock, SyncChange change})>[];
 
@@ -230,23 +271,34 @@ class LibrarySyncEngine {
     final linkRows =
         await (database.select(database.trackLinks)
               ..where(
-                (row) =>
-                    row.sourceId.equals(kLocalSourceId).not() &
-                    (sinceTime == null
-                        ? const Constant(true)
-                        : row.lastSeenAt.isBiggerThanValue(sinceTime)),
+                (row) => sinceTime == null
+                    ? const Constant(true)
+                    : row.lastSeenAt.isBiggerThanValue(sinceTime),
               )
               ..orderBy([(row) => OrderingTerm.asc(row.lastSeenAt)]))
             .get();
+    // Two accounts of one streaming service share a catalog, so the same song
+    // arrives as two local links. It travels once, under the service id, with
+    // the newest clock winning.
+    final linkChanges = <String, ({DateTime clock, SyncChange change})>{};
     for (final row in linkRows) {
-      if (!connected.contains(row.sourceId)) continue;
+      // Local links name files on this device and never travel.
+      if (isLocalSourceId(row.sourceId)) continue;
+      final source = connected[row.sourceId];
+      if (source == null) continue;
       final fingerprint = fingerprintOf[row.trackId];
       if (fingerprint == null) continue;
-      entries.add((
+      final key = '${source.syncId}\u0000${row.externalId}';
+      final candidate = (
         clock: row.lastSeenAt,
-        change: linkChange(row, fingerprint),
-      ));
+        change: linkChange(row, fingerprint, syncSourceId: source.syncId),
+      );
+      final existing = linkChanges[key];
+      if (existing == null || row.lastSeenAt.isAfter(existing.clock)) {
+        linkChanges[key] = candidate;
+      }
     }
+    entries.addAll(linkChanges.values);
 
     final lyricsRows =
         await (database.select(database.lyricsEntries)
@@ -369,7 +421,13 @@ class LibrarySyncEngine {
 
   Future<int> _applyPage(LibraryDatabase database, PullPage page) async {
     var applied = 0;
-    final connected = connectedSourceIds().toSet();
+    // A pulled link names its sync id: a service for a streaming account, the
+    // connection id for a server or local folder. One connected source per
+    // sync id is enough to adopt the link locally.
+    final connectedBySyncId = <String, SyncSource>{};
+    for (final source in connectedSources()) {
+      connectedBySyncId.putIfAbsent(source.syncId, () => source);
+    }
 
     for (final track in page.tracks) {
       if (await _applyTrack(database, track)) applied++;
@@ -378,8 +436,9 @@ class LibrarySyncEngine {
     if (page.links.isNotEmpty) {
       final fingerprintOf = await _trackIdMap(database);
       for (final link in page.links) {
-        if (link.sourceId == kLocalSourceId) continue;
-        if (!connected.contains(link.sourceId)) {
+        if (isLocalSourceId(link.sourceId)) continue;
+        final source = connectedBySyncId[syncIdOf(link.sourceId)];
+        if (source == null) {
           debugPrint(
             '[LibrarySync] skipping link for unconnected source ${link.sourceId}',
           );
@@ -387,7 +446,9 @@ class LibrarySyncEngine {
         }
         final trackId = fingerprintOf[link.trackFingerprint];
         if (trackId == null) continue;
-        if (await _applyLink(database, link, trackId)) applied++;
+        if (await _applyLink(database, link, trackId, sourceId: source.id)) {
+          applied++;
+        }
       }
     }
 
@@ -483,7 +544,8 @@ class LibrarySyncEngine {
     final createdAt = DateTime.tryParse(track.createdAt) ?? DateTime.now();
     final updatedAt = DateTime.tryParse(track.updatedAt) ?? createdAt;
 
-    final matched = await database.findMatchingTrack(identity) ??
+    final matched =
+        await database.findMatchingTrack(identity) ??
         // The server's fingerprint can be staler than its own metadata: it is
         // cut when the track is created and credit updates never rewrite it.
         // Match on it too, or the insert below collides with the very row
@@ -491,8 +553,8 @@ class LibrarySyncEngine {
         (track.fingerprint.isEmpty
             ? null
             : await (database.select(database.tracks)
-                  ..where((row) => row.fingerprint.equals(track.fingerprint)))
-                .getSingleOrNull());
+                    ..where((row) => row.fingerprint.equals(track.fingerprint)))
+                  .getSingleOrNull());
     if (matched == null) {
       await database
           .into(database.tracks)
@@ -585,14 +647,16 @@ class LibrarySyncEngine {
   Future<bool> _applyLink(
     LibraryDatabase database,
     SyncLink link,
-    int trackId,
-  ) async {
+    int trackId, {
+    String? sourceId,
+  }) async {
+    final localSourceId = sourceId ?? link.sourceId;
     final linkedAt = DateTime.tryParse(link.linkedAt) ?? DateTime.now();
     final lastSeenAt = DateTime.tryParse(link.lastSeenAt) ?? linkedAt;
     final existing =
         await (database.select(database.trackLinks)..where(
               (row) =>
-                  row.sourceId.equals(link.sourceId) &
+                  row.sourceId.equals(localSourceId) &
                   row.externalId.equals(link.externalId),
             ))
             .getSingleOrNull();
@@ -605,7 +669,7 @@ class LibrarySyncEngine {
         .insert(
           TrackLinksCompanion.insert(
             trackId: trackId,
-            sourceId: link.sourceId,
+            sourceId: localSourceId,
             externalId: link.externalId,
             albumExternalId: Value.absentIfNull(link.albumExternalId),
             artistExternalId: Value.absentIfNull(link.artistExternalId),
@@ -656,9 +720,7 @@ class LibrarySyncEngine {
               translationLanguage: Value.absentIfNull(
                 lyrics.translationLanguage,
               ),
-              translationEngine: Value.absentIfNull(
-                lyrics.translationEngine,
-              ),
+              translationEngine: Value.absentIfNull(lyrics.translationEngine),
             ),
           );
       return true;
@@ -762,21 +824,26 @@ class LibrarySyncEngine {
             )..where((track) => track.id.equals(row.id))).go();
             removed++;
           case SyncEntity.link:
-            final sourceId = decoded.fields['source_id'];
+            final rawSourceId = decoded.fields['source_id'];
             final externalId = decoded.fields['external_id'];
-            if (sourceId is! String || externalId is! String) break;
-            final row =
-                await (database.select(database.trackLinks)..where(
-                      (link) =>
-                          link.sourceId.equals(sourceId) &
-                          link.externalId.equals(externalId),
-                    ))
-                    .getSingleOrNull();
-            if (row == null || row.lastSeenAt.isAfter(decoded.deletedAt)) break;
-            await (database.delete(
+            if (rawSourceId is! String || externalId is! String) break;
+            // A tombstone may name the service (new rows) or one account that
+            // wrote it before links shared a service key (old rows). Compare
+            // both sides by sync identity so either form removes the link.
+            final syncId = syncIdOf(rawSourceId);
+            final rows = await (database.select(
               database.trackLinks,
-            )..where((link) => link.id.equals(row.id))).go();
-            removed++;
+            )..where((link) => link.externalId.equals(externalId))).get();
+            var deleted = false;
+            for (final row in rows) {
+              if (syncIdOf(row.sourceId) != syncId) continue;
+              if (row.lastSeenAt.isAfter(decoded.deletedAt)) continue;
+              await (database.delete(
+                database.trackLinks,
+              )..where((link) => link.id.equals(row.id))).go();
+              deleted = true;
+            }
+            if (deleted) removed++;
           case SyncEntity.lyrics:
             final fingerprint = decoded.fields['track_fingerprint'];
             if (fingerprint is! String) break;

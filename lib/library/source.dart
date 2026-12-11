@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'apple_adapter.dart';
 import 'http_cache.dart';
 import 'jellyfin_adapter.dart';
+import 'local_adapter.dart';
 import 'lyrics.dart';
 import 'models.dart';
 import 'provider_options.dart';
@@ -30,8 +31,10 @@ enum LibraryKind {
   /// so there is no server address to ask for.
   youtubeMusic('libraryKindYoutubeMusic', ''),
 
-  /// Files this device owns. There is nothing to sign in to, so this kind has
-  /// no adapter: [LocalLibrarySource] is constructed directly.
+  /// Files this device owns. A local library is a stored connection like any
+  /// other, but it has a folder instead of a server; [LocalAdapter] is its
+  /// setup form and `localLibrariesProvider` builds the source with the
+  /// database.
   local('libraryKindLocal', ''),
 
   /// A source implemented by an installed JS plugin. [SourceConfig.baseUrl] is
@@ -122,6 +125,14 @@ class SourceConfig {
   /// the database, a backup and a plugin boundary unchanged.
   final Map<String, String> options;
 
+  /// Whether this connection reaches one catalog whose item ids are global.
+  ///
+  /// A plugin provider declares it in its manifest; the host persists it so
+  /// Library Sync can name the library even when the plugin is not installed
+  /// or has not finished loading. Built-in kinds that are streaming services
+  /// are recognised by [LibraryKind] instead.
+  final bool streaming;
+
   const SourceConfig({
     required this.id,
     required this.kind,
@@ -129,6 +140,7 @@ class SourceConfig {
     required this.displayName,
     this.auth = const {},
     this.options = const {},
+    this.streaming = false,
   });
 
   SourceConfig copyWith({
@@ -136,6 +148,7 @@ class SourceConfig {
     String? baseUrl,
     Map<String, String>? auth,
     Map<String, String>? options,
+    bool? streaming,
   }) => SourceConfig(
     id: id,
     kind: kind,
@@ -143,6 +156,7 @@ class SourceConfig {
     displayName: displayName ?? this.displayName,
     auth: auth ?? this.auth,
     options: options ?? this.options,
+    streaming: streaming ?? this.streaming,
   );
 
   Map<String, dynamic> toJson() => {
@@ -152,6 +166,7 @@ class SourceConfig {
     'displayName': displayName,
     'auth': auth,
     if (options.isNotEmpty) 'options': options,
+    if (streaming) 'streaming': true,
   };
 
   /// Returns null for a record that is not a map or names a kind this build
@@ -182,6 +197,7 @@ class SourceConfig {
                 '${entry.key}': '${entry.value}',
             }
           : const {},
+      streaming: raw['streaming'] == true,
     );
   }
 }
@@ -766,6 +782,7 @@ final Map<LibraryKind, LibraryAdapter> libraryAdapters = {
   LibraryKind.netease: NeteaseAdapter(),
   LibraryKind.youtubeMusic: YoutubeMusicAdapter(),
   LibraryKind.appleMusic: AppleMusicAdapter(),
+  LibraryKind.local: const LocalAdapter(),
 };
 
 /// Kinds that are now offered through the plugin picker instead of the
@@ -776,6 +793,17 @@ final Map<LibraryKind, LibraryAdapter> libraryAdapters = {
 /// same code. The picker enumerates the declarations, so a new connection is
 /// stored as [LibraryKind.plugin] with the same auth inside.
 const pluginProvidedKinds = {LibraryKind.netease, LibraryKind.youtubeMusic};
+
+/// The built-in streaming providers the plugin picker offers, keyed by
+/// `pluginId/providerId`, and the built-in service key each stands for.
+///
+/// Their connections are stored as [LibraryKind.plugin] but must share the
+/// built-in kind's Library Sync mirror, or an old typed connection and a new
+/// plugin-shaped one would look like two services.
+const builtinStreamingProviderKeys = {
+  'dev.groovybox.netease/netease': 'netease',
+  'dev.groovybox.youtube-music/youtube-music': 'youtubeMusic',
+};
 
 /// The app's own plugin-shaped declarations for [pluginProvidedKinds].
 ///
@@ -789,6 +817,7 @@ List<PluginProvider> builtinPluginProviders() => [
     version: 'built-in',
     builtinKind: LibraryKind.netease.name,
     functions: const {},
+    streaming: true,
     auth: PluginAuth(
       type: ProviderAuthType.qr,
       addressKey: 'bridge',
@@ -804,6 +833,7 @@ List<PluginProvider> builtinPluginProviders() => [
     version: 'built-in',
     builtinKind: LibraryKind.youtubeMusic.name,
     functions: const {},
+    streaming: true,
     auth: const PluginAuth(
       type: ProviderAuthType.webView,
       webUrl: 'https://music.youtube.com',
@@ -899,9 +929,10 @@ class PluginOption extends SetupOption {
 
 /// Everything the setup picker can offer, built-ins first.
 ///
-/// [libraryAdapters] is enumerated rather than [LibraryKind.values]: the local
-/// library has no adapter (there is nothing to connect to) and `plugin` has
-/// none either (the plugin is a per-config fact).
+/// [libraryAdapters] is enumerated rather than [LibraryKind.values]: every kind
+/// with an entry has a form the setup screen knows how to draw, including
+/// [LibraryKind.local], which asks for a folder instead of credentials.
+/// `plugin` has no entry because the plugin is a per-config fact.
 List<SetupOption> setupOptions(List<PluginProvider> plugins) => [
   for (final entry in libraryAdapters.entries)
     if (entry.value.isAvailable && !pluginProvidedKinds.contains(entry.key))
@@ -921,6 +952,13 @@ LibrarySource librarySourceFromConfig(
   SourceConfig config, {
   ResponseCache? cache,
 }) {
+  if (config.kind == LibraryKind.local) {
+    // A local library needs the database to read its rows, which this pure
+    // factory does not have. `localLibrariesProvider` builds these.
+    throw UnsupportedError(
+      'Local libraries are built by localLibrariesProvider, not from a config.',
+    );
+  }
   if (config.kind == LibraryKind.plugin) {
     final host = PluginHost.instance;
     final provider = pluginProviderForConfig(config);

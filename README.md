@@ -20,7 +20,7 @@
 
 GroovyBox is a Flutter music player that brings together your **OpenSubsonic** servers (Navidrome, Jellyfin, Gonic, Airsonic), **Jellyfin**, **Apple Music**, **NetEase Cloud Music**, and **local audio files** in one calm, responsive app. Everything is unified in an on-device library—songs, lyrics, cached metadata, and play history live in a local SQLite database, so your collection stays yours even offline or when switching sources.
 
-There is no setup gate: GroovyBox opens straight into your library and lets you browse, import files, or connect servers whenever you are ready.
+There is no setup gate: GroovyBox opens straight into your library and lets you browse, create a Local Files library, or connect servers whenever you are ready.
 
 <p align="center">
   <img src="docs/images/now-playing.png" width="760" alt="GroovyBox Now Playing">
@@ -48,7 +48,7 @@ There is no setup gate: GroovyBox opens straight into your library and lets you 
 | **Jellyfin** | Native Jellyfin sign-in, browsing, and similar-track recommendations |
 | **Apple Music** | Browse personal mixes, recently played, and radio stations, played natively through `ApplicationMusicPlayer` on macOS 14+ and iOS 15+. Requires an active Apple Music subscription; on Android the Apple Music app must be installed and signed in |
 | **NetEase Cloud Music** | Connect your own self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) bridge with QR sign-in, daily mixes, red-heart favorites, and catalog search |
-| **Local Audio** | Import audio files directly from your device; embedded tags, covers, and lyrics are extracted automatically into your library |
+| **Local Audio** | Create a Local Files library in a folder you choose (or in app storage where the platform cannot share one), then add songs to it; embedded tags, covers, and lyrics are extracted automatically into your library |
 
 Two servers carrying the same song are linked to a single canonical track—keeping your lyrics and play history intact even if a source is removed or replaced.
 
@@ -83,8 +83,9 @@ Two servers carrying the same song are linked to a single canonical track—keep
 
 ### First Run
 
-Launch GroovyBox and either import local audio files or connect a source:
+Launch GroovyBox and either create a Local Files library or connect a source:
 
+- **Local Files**: Create a library from a folder the platform lets you pick, or let GroovyBox keep it in app storage, then add songs from the library's own page.
 - **OpenSubsonic / Jellyfin**: Enter your server address, username, and password, then tap **Test connection** or **Connect**.
 - **Apple Music**: Tap **Connect** to authorize MusicKit on your device (requires macOS 14+ or iOS 15+ for playback). An active Apple Music subscription is required; on Android, install the Apple Music app and sign in first. Android, Web, Windows and Linux get the MusicKit developer token from Solar Network, so sign in with SolarPass when prompted.
 - **NetEase Cloud Music**: Point to your self-hosted [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) root URL (e.g. `http://host:3000`) and scan the QR code.

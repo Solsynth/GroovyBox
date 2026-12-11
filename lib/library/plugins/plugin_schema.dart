@@ -10,6 +10,7 @@
 ///     "id": "kugou",
 ///     "name": "Kugou Music",
 ///     "requiresAuth": false,
+///     "streaming": true,
 ///     "functions": ["search", "streamUri", "lyrics"],
 ///     "icon": "kugou.svg",
 ///     "options": [
@@ -33,6 +34,12 @@
 /// plugin that only streams stays a two-function file and the app answers its
 /// other reads with emptiness instead of calling a function that does not
 /// exist.
+///
+/// `streaming: true` says the provider reaches one catalog whose item ids are
+/// global. Every signed-in account of that provider then shares one Library
+/// Sync mirror, so reconnecting with another account does not look like a
+/// different library. A provider backed by a user-hosted server leaves it
+/// false: its item ids only mean something on that server.
 ///
 /// [PluginProvider.iconPath] and [PluginProvider.iconSvg] are the two ways a
 /// provider supplies a mark: a path relative to the plugin folder, or an
@@ -296,6 +303,14 @@ class PluginProvider {
   /// The contract functions this provider implements; empty means all.
   final Set<String> functions;
 
+  /// Whether this provider reaches one catalog whose item ids are global.
+  ///
+  /// A streaming provider's links sync under the provider identity rather than
+  /// one connection id, so two signed-in accounts share one library mirror.
+  /// A server-backed plugin leaves this false: two installations number their
+  /// items independently.
+  final bool streaming;
+
   /// The plugin's own version, for the settings row.
   final String version;
 
@@ -337,6 +352,7 @@ class PluginProvider {
     required this.version,
     this.requiresAuth = false,
     this.functions = const {},
+    this.streaming = false,
     this.iconPath,
     this.iconSvg,
     this.options = const [],
@@ -355,6 +371,7 @@ class PluginProvider {
     version: version,
     requiresAuth: requiresAuth,
     functions: functions,
+    streaming: streaming,
     iconPath: iconPath,
     iconSvg: svg,
     options: options,
@@ -428,6 +445,7 @@ List<PluginProvider> providersFromManifest({
                   if (fn is String && fn.isNotEmpty) fn,
               }
             : const {},
+        streaming: entry['streaming'] == true,
         iconPath: _nonEmptyString(entry['icon']),
         iconSvg: _nonEmptyString(entry['iconSvg']),
         options: ProviderOption.listFromManifest(entry['options']),

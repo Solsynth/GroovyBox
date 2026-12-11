@@ -66,8 +66,7 @@ void main() {
   testWidgets('the picker offers a kind only where it can run', (tester) async {
     await _pump(tester);
 
-    // Every adapter in the map, minus the ones this platform cannot run. The
-    // local library is not a connection, so it is never in the picker at all.
+    // Every adapter in the map, minus the ones this platform cannot run.
     final expected = [
       for (final entry in libraryAdapters.entries)
         if (entry.value.isAvailable && !pluginProvidedKinds.contains(entry.key))
@@ -77,8 +76,8 @@ void main() {
     await tester.tap(find.byType(DropdownButtonFormField<SetupOption>));
     await tester.pumpAndSettle();
 
-    // The menu is open: every runnable adapter is offered, and the local
-    // library — not a connection — is not.
+    // The menu is open: every runnable adapter is offered, including Local
+    // Files, which creates a folder-backed library rather than a connection.
     for (final kind in expected) {
       expect(
         find.text(kind.label),
@@ -86,7 +85,7 @@ void main() {
         reason: '${kind.name} should be offered on this platform',
       );
     }
-    expect(find.text(LibraryKind.local.label), findsNothing);
+    expect(find.text(LibraryKind.local.label), findsWidgets);
     // Apple Music is in the picker on macOS 14+, which is what CI runs on.
     expect(find.text(LibraryKind.appleMusic.label), findsWidgets);
   });

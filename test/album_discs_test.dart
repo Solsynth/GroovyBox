@@ -87,7 +87,7 @@ Future<void> _pumpAlbum(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        localLibraryProvider.overrideWithValue(null),
+        localLibrariesProvider.overrideWithValue(const []),
         librarySourcesProvider.overrideWithValue([_Source()]),
         librarySourceByIdProvider.overrideWithValue({'apple': _Source()}),
         playbackProvider.overrideWith(_Idle.new),

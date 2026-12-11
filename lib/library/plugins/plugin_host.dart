@@ -68,6 +68,13 @@ class PluginHost extends ChangeNotifier {
   static String cacheScopeFor(String pluginId, String providerId) =>
       'plugin:$pluginId/$providerId';
 
+  /// The Library Sync identity of a streaming plugin provider.
+  ///
+  /// One key per provider, not per connection: every account of a streaming
+  /// provider writes the same mirror.
+  static String syncSourceIdFor(String pluginId, String providerId) =>
+      'plugin:$pluginId/$providerId';
+
   /// Providers discovered so far, in manifest order.
   List<PluginProvider> _providers = const [];
 
@@ -241,6 +248,7 @@ class PluginHost extends ChangeNotifier {
       baseUrl: provider.pluginId,
       displayName: provider.name,
       auth: {...auth, 'providerId': provider.providerId},
+      streaming: provider.streaming,
     );
   }
 

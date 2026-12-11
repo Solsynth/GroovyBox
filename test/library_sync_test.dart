@@ -11,6 +11,7 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/library_sync/client.dart';
 import 'package:groovy_box/library_sync/engine.dart';
+import 'package:groovy_box/library_sync/sources.dart';
 import 'package:groovy_box/library_sync/store.dart';
 import 'package:groovy_box/solarpass/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -236,17 +237,28 @@ class _Device {
     baseUrl: 'http://sync.test',
   );
 
-  LibrarySyncEngine engine() => LibrarySyncEngine(
+  LibrarySyncEngine engine({
+    List<SyncSource>? sources,
+    String Function(String sourceId)? syncIdOf,
+  }) => LibrarySyncEngine(
     db: db,
     client: client,
     state: state,
-    connectedSourceIds: () => const ['subsonic-1'],
+    connectedSources: () =>
+        sources ?? const [SyncSource(id: 'subsonic-1', syncId: 'subsonic-1')],
+    syncIdOf: syncIdOf ?? syncSourceIdOf,
     readSettings: () => const {'themeMode': 'system'},
     applySettings: (_) async {},
     invalidate: () => invalidateCount++,
   );
 
-  Future<SyncRunResult> run() => engine().run(session: const _Session());
+  Future<SyncRunResult> run({
+    List<SyncSource>? sources,
+    String Function(String sourceId)? syncIdOf,
+  }) => engine(
+    sources: sources,
+    syncIdOf: syncIdOf,
+  ).run(session: const _Session());
 }
 
 /// A session that is never refreshed: the fake server never answers 401.
@@ -301,6 +313,129 @@ void main() {
     ];
     expect(deletePushes.map((push) => push.length), [500, 260]);
     expect(deviceA.state.load().pendingDeletes, isEmpty);
+  });
+
+  test(
+    'two accounts of a streaming service push one link under the service',
+    () async {
+      for (final sourceId in const ['appleMusic-a', 'appleMusic-b']) {
+        await deviceA.catalog.adopt(
+          LibrarySong(
+            sourceId: sourceId,
+            id: 'song-1',
+            title: 'Yellow',
+            artist: 'Coldplay',
+            duration: const Duration(seconds: 266),
+          ),
+        );
+      }
+
+      final result = await deviceA.run(
+        sources: const [
+          SyncSource(id: 'appleMusic-a', syncId: 'appleMusic'),
+          SyncSource(id: 'appleMusic-b', syncId: 'appleMusic'),
+        ],
+      );
+      expect(result.error, isNull, reason: result.error);
+
+      final links = [
+        for (final push in server.pushes)
+          for (final change in push)
+            if (change['kind'] == 'upsert' && change['entity'] == 'link')
+              (change['link'] as Map).cast<String, dynamic>(),
+      ];
+      expect(links, hasLength(1));
+      expect(links.single['source_id'], 'appleMusic');
+      expect(links.single['external_id'], 'song-1');
+    },
+  );
+
+  test(
+    'a pulled service link adopts under an account of that service',
+    () async {
+      await deviceA.catalog.adopt(
+        const LibrarySong(
+          sourceId: 'appleMusic-a',
+          id: 'song-1',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: Duration(seconds: 266),
+        ),
+      );
+      final pushed = await deviceA.run(
+        sources: const [SyncSource(id: 'appleMusic-a', syncId: 'appleMusic')],
+      );
+      expect(pushed.error, isNull, reason: pushed.error);
+
+      final pulled = await deviceB.run(
+        sources: const [SyncSource(id: 'appleMusic-c', syncId: 'appleMusic')],
+      );
+      expect(pulled.error, isNull, reason: pulled.error);
+
+      final rows = await deviceB.db.select(deviceB.db.trackLinks).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.sourceId, 'appleMusic-c');
+      expect(rows.single.externalId, 'song-1');
+    },
+  );
+
+  test(
+    'a service tombstone waits while another account still connects',
+    () async {
+      await deviceA.state.save(
+        deviceA.state.load().copyWith(
+          pendingDeletes: const [
+            PendingDelete(
+              entity: 'link',
+              fields: {'source_id': 'appleMusic-old', 'external_id': 'song-1'},
+              deletedAt: '2026-12-11T16:25:45Z',
+            ),
+          ],
+        ),
+      );
+
+      final result = await deviceA.run(
+        sources: const [SyncSource(id: 'appleMusic-new', syncId: 'appleMusic')],
+      );
+      expect(result.error, isNull, reason: result.error);
+      expect(deviceA.state.load().pendingDeletes, isEmpty);
+
+      final deletes = [
+        for (final push in server.pushes)
+          for (final change in push)
+            if (change['kind'] == 'delete') change,
+      ];
+      expect(deletes, isEmpty);
+    },
+  );
+
+  test('a service tombstone keeps its key when no account remains', () async {
+    await deviceA.state.save(
+      deviceA.state.load().copyWith(
+        pendingDeletes: const [
+          PendingDelete(
+            entity: 'link',
+            fields: {'source_id': 'appleMusic-old', 'external_id': 'song-1'},
+            deletedAt: '2026-12-11T16:25:45Z',
+          ),
+        ],
+      ),
+    );
+
+    final result = await deviceA.run(
+      sources: const [SyncSource(id: 'jellyfin-1', syncId: 'jellyfin-1')],
+    );
+    expect(result.error, isNull, reason: result.error);
+
+    final deletes = [
+      for (final push in server.pushes)
+        for (final change in push)
+          if (change['kind'] == 'delete') change,
+    ];
+    expect(deletes, hasLength(1));
+    final link = (deletes.single['link'] as Map).cast<String, dynamic>();
+    expect(link['source_id'], 'appleMusic');
+    expect(link['external_id'], 'song-1');
   });
 
   test('device B adopts the track, lyrics and play device A pushed', () async {
@@ -432,11 +567,16 @@ void main() {
     final fingerprint =
         (await deviceB.db.select(deviceB.db.tracks).get()).single.fingerprint;
     final record = server.tracks[fingerprint]!;
-    expect(record['fingerprint'], isNot(trackFingerprint(
-      title: 'Show The Time',
-      artist: 'Yousay333',
-      duration: const Duration(seconds: 159),
-    )));
+    expect(
+      record['fingerprint'],
+      isNot(
+        trackFingerprint(
+          title: 'Show The Time',
+          artist: 'Yousay333',
+          duration: const Duration(seconds: 159),
+        ),
+      ),
+    );
     record['artist'] = 'Yousay333';
     record['updated_at'] = DateTime.utc(2030, 1, 1).toIso8601String();
 
@@ -485,41 +625,44 @@ void main() {
     expect(await deviceB.db.select(deviceB.db.playEvents).get(), isEmpty);
   });
 
-  test('pushing own playback does not invalidate when nothing new is pulled', () async {
-    final trackId = await deviceA.catalog.adopt(
-      const LibrarySong(
+  test(
+    'pushing own playback does not invalidate when nothing new is pulled',
+    () async {
+      final trackId = await deviceA.catalog.adopt(
+        const LibrarySong(
+          sourceId: 'subsonic-1',
+          id: 'song-1',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: Duration(seconds: 266),
+        ),
+      );
+      await deviceA.catalog.recordPlay(
+        trackId: trackId,
         sourceId: 'subsonic-1',
-        id: 'song-1',
-        title: 'Yellow',
-        artist: 'Coldplay',
-        duration: Duration(seconds: 266),
-      ),
-    );
-    await deviceA.catalog.recordPlay(
-      trackId: trackId,
-      sourceId: 'subsonic-1',
-      startedAt: DateTime.utc(2026, 1, 1, 10, 0, 0),
-      listened: const Duration(seconds: 120),
-      position: const Duration(seconds: 120),
-      completed: true,
-    );
+        startedAt: DateTime.utc(2026, 1, 1, 10, 0, 0),
+        listened: const Duration(seconds: 120),
+        position: const Duration(seconds: 120),
+        completed: true,
+      );
 
-    final pushResult = await deviceA.run();
-    expect(pushResult.error, isNull, reason: pushResult.error);
-    expect(pushResult.pushed, greaterThan(0));
-    expect(pushResult.pulled, 0);
-    expect(deviceA.invalidateCount, 0);
+      final pushResult = await deviceA.run();
+      expect(pushResult.error, isNull, reason: pushResult.error);
+      expect(pushResult.pushed, greaterThan(0));
+      expect(pushResult.pulled, 0);
+      expect(deviceA.invalidateCount, 0);
 
-    // Another device pulling those remote changes must invalidate once.
-    final pullResult = await deviceB.run();
-    expect(pullResult.error, isNull, reason: pullResult.error);
-    expect(pullResult.pulled, greaterThan(0));
-    expect(deviceB.invalidateCount, 1);
+      // Another device pulling those remote changes must invalidate once.
+      final pullResult = await deviceB.run();
+      expect(pullResult.error, isNull, reason: pullResult.error);
+      expect(pullResult.pulled, greaterThan(0));
+      expect(deviceB.invalidateCount, 1);
 
-    // A subsequent no-op sync on device B must not invalidate again.
-    final noopResult = await deviceB.run();
-    expect(noopResult.error, isNull, reason: noopResult.error);
-    expect(noopResult.pulled, 0);
-    expect(deviceB.invalidateCount, 1);
-  });
+      // A subsequent no-op sync on device B must not invalidate again.
+      final noopResult = await deviceB.run();
+      expect(noopResult.error, isNull, reason: noopResult.error);
+      expect(noopResult.pulled, 0);
+      expect(deviceB.invalidateCount, 1);
+    },
+  );
 }

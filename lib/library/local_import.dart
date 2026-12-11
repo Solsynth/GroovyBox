@@ -13,26 +13,32 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:groovy_box/data/local/library_database.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/router.gr.dart';
 import 'catalog.dart';
 import 'local_library.dart';
 import 'lyrics.dart';
 import 'lyrics_store.dart';
 import 'models.dart';
 import 'providers.dart';
+import 'source.dart';
+import 'store.dart';
 
 part 'local_import.g.dart';
 
-/// Where imports and their covers live, under the app's support directory.
+/// The default root for local libraries kept in app storage, under the app's
+/// support directory. A library created here gets its own subfolder.
 const kLocalMusicDirectory = 'local_music';
 const kLocalArtDirectory = 'art';
 
@@ -60,13 +66,15 @@ class LocalImportResult {
   });
 }
 
-/// Copies picked audio files into the app, reads their tags and adopts them.
+/// Copies picked audio files into one Local Files library, reads their tags and
+/// adopts them.
 class LocalImportService {
   LocalImportService({
     required this.database,
     required this.directory,
     required this.lyrics,
     required this.onImported,
+    this.sourceId = kLocalSourceId,
   });
 
   /// Null when the local database could not be opened: importing would copy
@@ -78,8 +86,11 @@ class LocalImportService {
       ? null
       : LibraryCatalog(database!);
 
-  /// Absolute path of the import directory; song ids are relative to it.
+  /// Absolute path of the library's folder; song ids are relative to it.
   final String directory;
+
+  /// The Local Files library these files belong to.
+  final String sourceId;
 
   final LyricsStore? lyrics;
 
@@ -99,9 +110,8 @@ class LocalImportService {
     );
     if (picked.isEmpty) return const LocalImportResult();
 
-    final staging = await Directory(
-      p.join(directory, kLocalStagingDirectory),
-    ).create(recursive: true);
+    final staging = await Directory(p.join(directory, kLocalStagingDirectory))
+        .create(recursive: true);
     final sources = <File>[];
     try {
       for (final file in picked) {
@@ -143,9 +153,7 @@ class LocalImportService {
       } catch (error) {
         debugPrint('[Import] ${source.path}: $error');
         failures.add(
-          'localImportFailedFile'.tr(
-            args: [p.basename(source.path), '$error'],
-          ),
+          'localImportFailedFile'.tr(args: [p.basename(source.path), '$error']),
         );
       }
     }
@@ -173,12 +181,13 @@ class LocalImportService {
     );
     final songId = p.relative(target.path, from: directory);
 
-    final trackId = await catalog!.adopt(tags.song(songId));
+    final trackId = await catalog!.adopt(tags.song(songId, sourceId));
 
     // The source answers from this row, not from the canonical track: a file
     // is playable exactly as long as its own copy exists.
     await database!.upsertLocalFile(
       tags.fileRow(
+        sourceId: sourceId,
         path: songId,
         sizeBytes: await target.length(),
         addedAt: DateTime.now(),
@@ -270,13 +279,89 @@ class LocalImportService {
   }
 }
 
-/// One service for the session, so concurrent imports share one directory.
+/// Whether this platform lets a Local Files library live in a folder the user
+/// chooses.
+///
+/// iOS and macOS keep the library in the app's sandbox, where a picked folder's
+/// access does not survive a relaunch without security-scoped bookmarks; web
+/// has no filesystem. Android, Linux and Windows expose a real path the app can
+/// copy into.
+bool get supportsCustomLocalLibraryDirectory =>
+    !kIsWeb && (Platform.isAndroid || Platform.isLinux || Platform.isWindows);
+
+/// Opens the folder picker, or returns null when this platform keeps local
+/// libraries in app storage.
+Future<String?> chooseLocalLibraryDirectory() async {
+  if (!supportsCustomLocalLibraryDirectory) return null;
+  try {
+    // `getDirectoryPath` rather than `pickDirectory`: a library copies with
+    // dart:io, and Android's SAF tree URI is not a path `File` can write
+    // through, while this returns the real folder when the picker exposes one.
+    // ignore: deprecated_member_use
+    final path = await FilePicker.getDirectoryPath(
+      dialogTitle: 'localLibraryChooseFolder'.tr(),
+    );
+    final trimmed = path?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  } catch (error) {
+    debugPrint('[Library] Could not choose a local folder: $error');
+    return null;
+  }
+}
+
+/// Creates the folder for a local library kept in app storage.
+///
+/// Each library gets its own subfolder under [kLocalMusicDirectory], so several
+/// app-storage libraries can coexist without mixing their files.
+Future<String> internalLocalLibraryDirectory(
+  String sourceId, {
+  String? root,
+}) async {
+  final base = root ?? await localMusicDirectory();
+  final directory = Directory(p.join(base, sourceId));
+  await directory.create(recursive: true);
+  return directory.path;
+}
+
+/// Builds the stored connection for a new Local Files library.
+///
+/// [directory] is the folder the user chose; null means app storage. [root] is
+/// the app-storage root injected by `main`, used when there is no chosen
+/// folder.
+Future<SourceConfig> createLocalLibraryConfig({
+  required String sourceId,
+  String? directory,
+  String? root,
+}) async {
+  final chosen = directory?.trim();
+  final path = chosen == null || chosen.isEmpty
+      ? await internalLocalLibraryDirectory(sourceId, root: root)
+      : chosen;
+  await Directory(path).create(recursive: true);
+  final name = chosen == null || chosen.isEmpty ? '' : p.basename(path).trim();
+  return SourceConfig(
+    id: sourceId,
+    kind: LibraryKind.local,
+    baseUrl: path,
+    displayName: name,
+  );
+}
+
+/// One service per Local Files library, so concurrent imports into the same
+/// library share one folder. Null when that library no longer exists.
 @Riverpod(keepAlive: true)
-Future<LocalImportService> localImportService(Ref ref) async {
-  final directory = await localMusicDirectory();
+Future<LocalImportService?> localImportService(Ref ref, String sourceId) async {
+  final config = ref
+      .watch(sourceStoreProvider)
+      .where(
+        (config) => config.id == sourceId && config.kind == LibraryKind.local,
+      )
+      .firstOrNull;
+  if (config == null) return null;
   return LocalImportService(
     database: ref.watch(libraryDatabaseProvider),
-    directory: directory,
+    directory: config.baseUrl,
+    sourceId: config.id,
     lyrics: ref.watch(lyricsStoreProvider),
     onImported: () {
       ref.invalidate(recentAlbumsProvider);
@@ -287,12 +372,44 @@ Future<LocalImportService> localImportService(Ref ref) async {
   );
 }
 
-/// Runs an import and reports the outcome in a snack bar.
+/// Adds songs to a Local Files library, asking which one when there are
+/// several, and pointing at setup when there is none yet.
 ///
 /// One entry point for both places that offer it — the browse page's nudge and
 /// the settings row — so the copy the user reads and the busy state they see
 /// cannot drift between them.
 Future<void> importMusicFiles(BuildContext context, WidgetRef ref) async {
+  final locals = [
+    for (final config in ref.read(sourceStoreProvider))
+      if (config.kind == LibraryKind.local) config,
+  ];
+  if (locals.isEmpty) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('localImportNoLibrary'.tr()),
+          action: SnackBarAction(
+            label: 'settingsAddLibrary'.tr(),
+            onPressed: () => context.router.push(const SetupRoute()),
+          ),
+        ),
+      );
+    return;
+  }
+  final target = locals.length == 1
+      ? locals.single
+      : await _chooseLocalLibrary(context, locals);
+  if (target == null || !context.mounted) return;
+  await importMusicFilesInto(context, ref, target.id);
+}
+
+/// Adds songs to one specific Local Files library, from its own page.
+Future<void> importMusicFilesInto(
+  BuildContext context,
+  WidgetRef ref,
+  String sourceId,
+) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger
     ?..hideCurrentSnackBar()
@@ -315,7 +432,15 @@ Future<void> importMusicFiles(BuildContext context, WidgetRef ref) async {
 
   LocalImportResult result;
   try {
-    final service = await ref.read(localImportServiceProvider.future);
+    final service = await ref.read(localImportServiceProvider(sourceId).future);
+    if (service == null) {
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('localImportLibraryMissing'.tr())),
+        );
+      return;
+    }
     result = await service.pickAndImport();
   } catch (error) {
     messenger
@@ -333,20 +458,17 @@ Future<void> importMusicFiles(BuildContext context, WidgetRef ref) async {
       'localImportNothingNew'.plural(skipped),
     LocalImportResult(imported: final imported, skipped: final skipped)
         when imported > 0 && skipped > 0 =>
-      'localImportPartial'.plural(imported, args: [
-        '$imported',
-        '$skipped',
-        ...result.failures,
-      ]),
+      'localImportPartial'.plural(
+        imported,
+        args: ['$imported', '$skipped', ...result.failures],
+      ),
     LocalImportResult(imported: final imported) when imported > 0 =>
       'localImportDone'.plural(imported),
     _ => null,
   };
 
   if (result.failures.isNotEmpty && message == null) {
-    messenger?.showSnackBar(
-      SnackBar(content: Text(result.failures.first)),
-    );
+    messenger?.showSnackBar(SnackBar(content: Text(result.failures.first)));
     return;
   }
   if (message == null) return;
@@ -359,6 +481,45 @@ Future<void> importMusicFiles(BuildContext context, WidgetRef ref) async {
               label: 'localImportShowErrors'.tr(),
               onPressed: () => _showFailures(context, result.failures),
             ),
+    ),
+  );
+}
+
+/// Asks which Local Files library a picked batch belongs to.
+Future<SourceConfig?> _chooseLocalLibrary(
+  BuildContext context,
+  List<SourceConfig> locals,
+) {
+  return showModalBottomSheet<SourceConfig>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              'localImportChooseLibrary'.tr(),
+              style: Theme.of(sheetContext).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          for (final config in locals)
+            ListTile(
+              leading: const Icon(Icons.library_music_rounded),
+              title: Text(config.displayName),
+              subtitle: Text(
+                config.baseUrl,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => Navigator.of(sheetContext).pop(config),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
     ),
   );
 }
@@ -450,13 +611,15 @@ class _TaggedFile {
     );
   }
 
-  /// The source's own row for this file. [path] is relative to the import
-  /// directory, which is what the route and the stream URI both use.
+  /// The source's own row for this file. [path] is relative to the library's
+  /// folder, which is what the route and the stream URI both use.
   LocalFilesCompanion fileRow({
+    required String sourceId,
     required String path,
     required int sizeBytes,
     required DateTime addedAt,
   }) => LocalFilesCompanion.insert(
+    sourceId: Value(sourceId),
     path: path,
     fileName: p.basename(path),
     sizeBytes: sizeBytes,
@@ -474,8 +637,8 @@ class _TaggedFile {
     artPath: Value.absentIfNull(artPath),
   );
 
-  LibrarySong song(String id) => LibrarySong(
-    sourceId: kLocalSourceId,
+  LibrarySong song(String id, String sourceId) => LibrarySong(
+    sourceId: sourceId,
     id: id,
     title: title,
     artist: artist,
@@ -523,7 +686,9 @@ String _safeFileName(String name) {
   return cleaned.trim().isEmpty ? 'track' : cleaned;
 }
 
-/// The import directory, created on first use.
+/// The root app-storage directory for Local Files libraries, created on first
+/// use. Each library kept in app storage lives in a subfolder of it; the
+/// original implicit library used this directory directly.
 Future<String> localMusicDirectory() async {
   final support = await getApplicationSupportDirectory();
   final dir = Directory(p.join(support.path, kLocalMusicDirectory));

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
@@ -7,6 +9,7 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -165,7 +168,16 @@ void main() {
   ) async {
     final db = LibraryDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'app_sources': jsonEncode([
+        const SourceConfig(
+          id: kLocalSourceId,
+          kind: LibraryKind.local,
+          baseUrl: '/tmp/groovy-box-test',
+          displayName: 'Local files',
+        ).toJson(),
+      ]),
+    });
     final prefs = await SharedPreferences.getInstance();
 
     tester.view.physicalSize = const Size(900, 900);

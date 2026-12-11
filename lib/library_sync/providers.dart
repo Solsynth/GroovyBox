@@ -13,6 +13,7 @@ import '../core/app.dart';
 import '../core/connectivity.dart';
 import '../library/providers.dart';
 import '../library/store.dart';
+import '../library/sync_identity.dart';
 import '../player/audio_tuning.dart';
 import '../player/player.dart';
 import '../pulsar/favourites.dart';
@@ -20,6 +21,7 @@ import '../solarpass/providers.dart';
 import 'client.dart';
 import 'engine.dart';
 import 'models.dart';
+import 'sources.dart';
 import 'store.dart';
 
 part 'providers.g.dart';
@@ -82,9 +84,12 @@ LibrarySyncEngine librarySyncEngine(Ref ref) => LibrarySyncEngine(
   db: ref.watch(libraryDatabaseProvider),
   client: ref.watch(librarySyncClientProvider),
   state: ref.watch(librarySyncStateStoreProvider),
-  connectedSourceIds: () => [
-    for (final config in ref.read(sourceStoreProvider)) config.id,
+  connectedSources: () => [
+    for (final config in ref.read(sourceStoreProvider))
+      SyncSource(id: config.id, syncId: syncIdOfConfig(config)),
   ],
+  syncIdOf: (sourceId) =>
+      syncIdOfSource(sourceId, ref.read(sourceStoreProvider)),
   readSettings: () => _readSettings(ref),
   applySettings: (values) => _applySettings(ref, values),
   invalidate: () => _invalidateLibraries(ref),

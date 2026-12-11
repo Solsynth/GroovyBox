@@ -68,7 +68,13 @@ class BackupService {
   /// - Settings (theme, dynamic color, glass, lyrics, infinite playback)
   /// - Local database (tracks metadata, links, cached lyrics, and play events)
   Future<Map<String, dynamic>> createBackupData() async {
-    final sources = _ref.read(sourceStoreProvider);
+    // A Local Files library points at a folder on *this* device; the folder
+    // and its files are not in the backup, so exporting the connection would
+    // create a library another device cannot read.
+    final sources = [
+      for (final source in _ref.read(sourceStoreProvider))
+        if (source.kind != LibraryKind.local) source,
+    ];
     final prefs = _ref.read(sharedPreferencesProvider);
 
     final settings = <String, dynamic>{
@@ -250,7 +256,10 @@ class BackupService {
       final sources = <SourceConfig>[];
       for (final raw in rawSources) {
         final parsed = SourceConfig.fromJson(raw);
-        if (parsed != null) sources.add(parsed);
+        // Local libraries belong to the device they were created on.
+        if (parsed != null && parsed.kind != LibraryKind.local) {
+          sources.add(parsed);
+        }
       }
       if (sources.isNotEmpty) {
         sourcesImported = await _ref

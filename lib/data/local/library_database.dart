@@ -244,17 +244,29 @@ class PlaybackSessions extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-/// One audio file this device owns: copied into the app's own storage on
-/// import, so the library keeps playing after the picker's source folder is
+/// One audio file a Local Files library owns: copied into that library's
+/// folder on import, so it keeps playing after the picker's source folder is
 /// moved, unplugged or deleted.
 ///
-/// [path] is both the row's identity and the song's id on the local source,
-/// which is what lets the transport build a `file:` URI without a lookup.
+/// [sourceId] is the Local Files library the file belongs to. A device can
+/// have more than one such library (one per chosen folder, plus an app-storage
+/// one), so [path] is only unique inside its library.
+///
+/// [path] is both the row's identity within its library and the song's id on
+/// that local source, which is what lets the transport build a `file:` URI
+/// without a lookup.
 @DataClassName('LocalFileRow')
 @TableIndex(name: 'local_files_album', columns: {#album})
 class LocalFiles extends Table {
   IntColumn get id => integer().autoIncrement()();
-  TextColumn get path => text().unique()();
+
+  /// The [SourceConfig.id] of the Local Files library this row belongs to.
+  /// Older rows were written before local libraries were stored and belong to
+  /// the single implicit `local` library.
+  TextColumn get sourceId =>
+      text().withDefault(const Constant(kLocalSourceId))();
+
+  TextColumn get path => text()();
   TextColumn get fileName => text()();
   IntColumn get sizeBytes => integer()();
   TextColumn get title => text()();
@@ -275,6 +287,13 @@ class LocalFiles extends Table {
   /// Cover extracted from the file's own tags, or null when it had none.
   TextColumn get artPath => text().nullable()();
   DateTimeColumn get addedAt => dateTime()();
+
+  /// Two libraries may import files with the same relative name; the pair is
+  /// the identity, and re-importing into the same library updates its row.
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {sourceId, path},
+  ];
 }
 
 /// One track kept on this device for offline play: a stream copied out of a
@@ -421,7 +440,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -466,6 +485,22 @@ class LibraryDatabase extends _$LibraryDatabase {
         await m.addColumn(downloads, downloads.albumArtist);
         await m.addColumn(downloads, downloads.trackNumber);
         await m.addColumn(downloads, downloads.discNumber);
+      }
+      if (from < 13) {
+        // The path used to be globally unique because there was one implicit
+        // local library. Files now belong to a stored Local Files library, so
+        // the pair is the identity and two libraries can import the same
+        // relative name. `alterTable` rebuilds the table, which is the only
+        // way SQLite can replace an inline UNIQUE constraint.
+        await m.alterTable(
+          TableMigration(
+            localFiles,
+            newColumns: [localFiles.sourceId],
+            columnTransformer: {
+              localFiles.sourceId: const Constant(kLocalSourceId),
+            },
+          ),
+        );
       }
     },
     beforeOpen: (details) async {
@@ -1039,32 +1074,53 @@ class LibraryDatabase extends _$LibraryDatabase {
     return null;
   }
 
-  /// Writes or refreshes the row for one imported file, keyed by its copied
-  /// path, and reports whether the row is new. Re-importing therefore updates
-  /// the row instead of adding a second copy of the same song.
+  /// Writes or refreshes the row for one imported file, keyed by its library
+  /// and copied path, and reports whether the row is new. Re-importing into
+  /// the same library therefore updates the row instead of adding a second
+  /// copy of the same song.
   Future<bool> upsertLocalFile(LocalFilesCompanion row) async {
-    final existing = await localFileRow(row.path.value);
+    final existing = await localFileRow(row.sourceId.value, row.path.value);
     await into(localFiles).insert(
       row,
-      // Identity is the copied path, not the auto-increment row id: a conflict
-      // here means "the same file is already imported", which must update it.
-      onConflict: DoUpdate((old) => row, target: [localFiles.path]),
+      // Identity is the library plus the copied path, not the auto-increment
+      // row id: a conflict here means "the same file is already imported into
+      // this library", which must update it.
+      onConflict: DoUpdate(
+        (old) => row,
+        target: [localFiles.sourceId, localFiles.path],
+      ),
     );
     return existing == null;
   }
 
-  Future<List<LocalFileRow>> localFileRows() =>
-      (select(localFiles)..orderBy([
-            (file) => OrderingTerm(expression: file.album),
-            (file) => OrderingTerm(expression: file.discNumber),
-            (file) => OrderingTerm(expression: file.trackNumber),
-            (file) => OrderingTerm(expression: file.title),
-          ]))
-          .get();
+  /// Every file one local library holds, or every local file when [sourceId]
+  /// is omitted (the backup and migration reads).
+  Future<List<LocalFileRow>> localFileRows([String? sourceId]) {
+    final query = select(localFiles);
+    if (sourceId != null) {
+      query.where((file) => file.sourceId.equals(sourceId));
+    }
+    return (query..orderBy([
+          (file) => OrderingTerm(expression: file.album),
+          (file) => OrderingTerm(expression: file.discNumber),
+          (file) => OrderingTerm(expression: file.trackNumber),
+          (file) => OrderingTerm(expression: file.title),
+        ]))
+        .get();
+  }
 
-  Future<LocalFileRow?> localFileRow(String path) => (select(
+  Future<LocalFileRow?> localFileRow(String sourceId, String path) =>
+      (select(localFiles)..where(
+            (file) => file.sourceId.equals(sourceId) & file.path.equals(path),
+          ))
+          .getSingleOrNull();
+
+  /// Forgets every file row one local library owns, e.g. when that library is
+  /// removed. The files themselves are left on disk: a chosen folder may hold
+  /// music the user put there, and removing a library must not delete it.
+  Future<void> deleteLocalFiles(String sourceId) => (delete(
     localFiles,
-  )..where((file) => file.path.equals(path))).getSingleOrNull();
+  )..where((file) => file.sourceId.equals(sourceId))).go();
 
   /// Exports all tracks, links, cached lyrics, and play events as a JSON-encodable map.
   ///
@@ -1074,9 +1130,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   /// their lyrics and play history.
   Future<Map<String, dynamic>> exportData() async {
     final allTracks = await select(tracks).get();
-    final allLinks = await (select(
-      trackLinks,
-    )..where((link) => link.sourceId.equals(kLocalSourceId).not())).get();
+    final allLinks = await select(trackLinks).get();
     final allLyrics = await select(lyricsEntries).get();
     final allPlays = await select(playEvents).get();
 
@@ -1101,17 +1155,20 @@ class LibraryDatabase extends _$LibraryDatabase {
           },
       ],
       'links': [
+        // A local link names a file on the exporting device; the file is not
+        // in the backup, so the link would dangle on another device.
         for (final l in allLinks)
-          {
-            'trackId': l.trackId,
-            'sourceId': l.sourceId,
-            'externalId': l.externalId,
-            'albumExternalId': l.albumExternalId,
-            'artistExternalId': l.artistExternalId,
-            'artId': l.artId,
-            'linkedAt': l.linkedAt.toIso8601String(),
-            'lastSeenAt': l.lastSeenAt.toIso8601String(),
-          },
+          if (!isLocalSourceId(l.sourceId))
+            {
+              'trackId': l.trackId,
+              'sourceId': l.sourceId,
+              'externalId': l.externalId,
+              'albumExternalId': l.albumExternalId,
+              'artistExternalId': l.artistExternalId,
+              'artId': l.artId,
+              'linkedAt': l.linkedAt.toIso8601String(),
+              'lastSeenAt': l.lastSeenAt.toIso8601String(),
+            },
       ],
       'lyrics': [
         for (final e in allLyrics)
@@ -1265,7 +1322,7 @@ class LibraryDatabase extends _$LibraryDatabase {
           if (sourceId == null || externalId == null) continue;
           // A local link names a file in the exporting device's storage; the
           // file is not in the backup, so the link would dangle here.
-          if (sourceId == kLocalSourceId) continue;
+          if (isLocalSourceId(sourceId)) continue;
 
           final albumExternalId = raw['albumExternalId'] as String?;
           final artistExternalId = raw['artistExternalId'] as String?;

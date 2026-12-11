@@ -4,6 +4,7 @@ import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_schema.dart';
 import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/library/sync_identity.dart';
 import 'package:groovy_box/library/ytmusic_adapter.dart';
 
 PluginProvider _parse(Map<String, Object?> provider) => providersFromManifest(
@@ -15,6 +16,52 @@ PluginProvider _parse(Map<String, Object?> provider) => providersFromManifest(
 ).single;
 
 void main() {
+  test('a provider can declare a streaming catalog', () {
+    final streaming = _parse({'id': 'kugou', 'streaming': true});
+    final server = _parse({'id': 'server'});
+    expect(streaming.streaming, isTrue);
+    expect(server.streaming, isFalse);
+  });
+
+  test('the built-in streaming providers declare a streaming catalog', () {
+    final providers = builtinPluginProviders();
+    expect([
+      for (final provider in providers)
+        if (provider.streaming) provider.providerId,
+    ], containsAll(['netease', 'youtube-music']));
+  });
+
+  test(
+    'a plugin-shaped built-in connection keeps the built-in service key',
+    () {
+      const config = SourceConfig(
+        id: 'plugin-1',
+        kind: LibraryKind.plugin,
+        baseUrl: 'dev.groovybox.netease',
+        displayName: 'Netease',
+        auth: {'providerId': 'netease'},
+        streaming: true,
+      );
+      expect(syncIdOfConfig(config), 'netease');
+    },
+  );
+
+  test('a streaming plugin keeps its provider key across restarts', () {
+    const config = SourceConfig(
+      id: 'plugin-2',
+      kind: LibraryKind.plugin,
+      baseUrl: 'dev.example.music',
+      displayName: 'Music',
+      auth: {'providerId': 'music'},
+      streaming: true,
+    );
+    expect(syncIdOfConfig(config), 'plugin:dev.example.music/music');
+
+    final restored = SourceConfig.fromJson(config.toJson())!;
+    expect(restored.streaming, isTrue);
+    expect(syncIdOfConfig(restored), 'plugin:dev.example.music/music');
+  });
+
   test('a provider without an auth block keeps the old requiresAuth rule', () {
     final closed = _parse({'id': 'closed', 'requiresAuth': true});
     expect(closed.auth.type, ProviderAuthType.credentials);

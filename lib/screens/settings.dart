@@ -671,7 +671,10 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final sources = ref.watch(librarySourcesProvider);
+    // Every source, reachable or not: Settings manages connections, so a
+    // server that is offline still has a row. Local Files libraries are
+    // included beside them.
+    final sources = ref.watch(librarySourceByIdProvider).values.toList();
     final failures = ref.watch(sourceFailuresProvider);
     // The accounts' own sizes, beside the rows that name them: an account's
     // track count is a property of the connection, which is what this page
@@ -743,6 +746,13 @@ class _LibrariesSectionState extends ConsumerState<_LibrariesSection> {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (source.kind == LibraryKind.local)
+                      IconButton(
+                        tooltip: 'localLibraryAddSongs'.tr(),
+                        onPressed: () =>
+                            importMusicFilesInto(context, ref, source.id),
+                        icon: const Icon(Symbols.library_add_rounded),
+                      ),
                     if (source is WholeLibrarySource)
                       IconButton(
                         tooltip: _busySourceId == source.id

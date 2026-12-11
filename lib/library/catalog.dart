@@ -152,8 +152,14 @@ class LibraryCatalog {
   final LibraryDatabase _db;
 
   /// Called with the external ids of every link a forgotten source dropped,
-  /// so a sync can queue their tombstones. Null when nothing listens.
-  final void Function(String sourceId, List<String> externalIds)?
+  /// so a sync can queue their tombstones. [syncId] is the identity the links
+  /// travelled under, when the caller still knows it after the connection was
+  /// removed. Null when nothing listens.
+  final void Function(
+    String sourceId,
+    List<String> externalIds,
+    String? syncId,
+  )?
   onLinksForgotten;
 
   /// Adopts [song] as seen on its own source and returns its track id.
@@ -300,9 +306,9 @@ class LibraryCatalog {
       );
 
   /// Removes a play row that never actually started (e.g. playback failed).
-  Future<void> deletePlay(int playId) =>
-      (_db.delete(_db.playEvents)..where((event) => event.id.equals(playId)))
-          .go();
+  Future<void> deletePlay(int playId) => (_db.delete(
+    _db.playEvents,
+  )..where((event) => event.id.equals(playId))).go();
 
   Future<PlayStats> statsOf(int trackId) async => PlayStats(
     count: await _db.playCountOf(trackId),
@@ -391,12 +397,25 @@ class LibraryCatalog {
   /// Drops the links of a source that is no longer connected. Its tracks,
   /// lyrics and play history stay, so re-adding the same server — or adding a
   /// different one with the same songs — picks them up again by fingerprint.
-  Future<void> forgetSource(String sourceId) async {
+  Future<void> forgetSource(String sourceId, {String? syncId}) async {
     // The pairs are read before the delete: a tombstone needs the source id
     // and the external id, and the rows that held them are about to go.
     final externalIds = await _db.externalIdsOfSource(sourceId);
     await _db.unlinkSource(sourceId);
-    if (externalIds.isNotEmpty) onLinksForgotten?.call(sourceId, externalIds);
+    if (externalIds.isNotEmpty) {
+      onLinksForgotten?.call(sourceId, externalIds, syncId);
+    }
+  }
+
+  /// Forgets a Local Files library: its file rows and its track links.
+  ///
+  /// The files stay on disk — a chosen folder may hold music the user put
+  /// there — and the canonical tracks, lyrics and play history stay, so
+  /// re-adding the same folder adopts the songs again by fingerprint. No
+  /// tombstones are queued: a local link names a file that never synced.
+  Future<void> forgetLocalLibrary(String sourceId) async {
+    await _db.deleteLocalFiles(sourceId);
+    await _db.unlinkSource(sourceId);
   }
 
   /// Songs the app knows about, whether or not a source still serves them.

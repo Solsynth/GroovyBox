@@ -13,7 +13,39 @@ typedef LibraryRef = ({String sourceId, String id});
 ///
 /// Lives here rather than with the local source so the database can recognise
 /// a device-local link without importing the source implementation.
+///
+/// Newer Local Files libraries get a generated id (`local-<time>`), so this is
+/// the id of the legacy implicit library and the prefix every local id shares.
 const kLocalSourceId = 'local';
+
+/// Whether [sourceId] names a Local Files library rather than a server or
+/// account. Local libraries are identified by the generated `local-…` prefix,
+/// with the original implicit library's plain `local` id kept for old rows.
+bool isLocalSourceId(String sourceId) =>
+    sourceId == kLocalSourceId || sourceId.startsWith('$kLocalSourceId-');
+
+/// The account-backed services whose catalog ids are global: two connections
+/// of the same service name the same song the same way.
+///
+/// A server numbers its items per connection, and a local folder names files
+/// per device, so neither belongs here.
+const kStreamingSourceKinds = {'appleMusic', 'netease', 'youtubeMusic'};
+
+/// The source id a synced link travels under.
+///
+/// Every connection of a streaming service reaches the same catalog, so its
+/// links sync under the service name (`appleMusic`, `netease`, `youtubeMusic`)
+/// rather than under one account's connection id. Other sources keep their
+/// connection id: two Jellyfin servers number their items independently.
+String syncSourceIdOf(String sourceId) {
+  final kind = sourceId.split('-').first;
+  return kStreamingSourceKinds.contains(kind) ? kind : sourceId;
+}
+
+/// Whether [sourceId] belongs to a streaming service whose accounts share one
+/// catalog.
+bool isStreamingSourceId(String sourceId) =>
+    kStreamingSourceKinds.contains(sourceId.split('-').first);
 
 /// The source id a Solink (Pulsar) collection lives under. A cloud playlist
 /// has no library behind it, and a heart on one still has to say where the

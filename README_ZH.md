@@ -20,7 +20,7 @@
 
 GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSubsonic** 服务器（Navidrome、Jellyfin、Gonic、Airsonic）、**Jellyfin**、**Apple Music**、**网易云音乐** 以及 **本地音频文件** 汇聚在同一个简洁流畅的界面中。所有曲目信息、歌词、缓存数据与播放历史都保存在本地 SQLite 数据库中，即使离线或更换音源，你的曲库与记录也始终属于你。
 
-没有强制的初始化门槛：打开 GroovyBox 即可直接进入曲库，随时按需导入本地文件或连接音乐服务器。
+没有强制的初始化门槛：打开 GroovyBox 即可直接进入曲库，随时按需创建本地文件曲库或连接音乐服务器。
 
 <p align="center">
   <img src="docs/images/now-playing.png" width="760" alt="GroovyBox 正在播放界面">
@@ -48,7 +48,7 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 | **Jellyfin** | 原生 Jellyfin 登录、曲库浏览与相似歌曲推荐 |
 | **Apple Music** | 浏览个人精选、最近播放与电台，在 macOS 14+ 和 iOS 15+ 上通过系统 `ApplicationMusicPlayer` 原生播放。需要有效的 Apple Music 订阅；Android 上还需安装 Apple Music 应用并登录 |
 | **网易云音乐** | 连接自托管的 [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) 服务，支持扫码登录、每日推荐、红心歌单与曲库搜索 |
-| **本地音频** | 直接从设备导入音频文件，自动解析内嵌标签、封面与歌词并纳入统一曲库 |
+| **本地音频** | 在平台允许时选择文件夹（否则保存在应用内部存储）创建本地文件曲库，再向其中添加歌曲；自动解析内嵌标签、封面与歌词并纳入统一曲库 |
 
 不同服务器中的同一首歌曲会自动关联到同一个曲目记录，即使移除或更换音源，你的歌词与播放历史依然完整保留。
 
@@ -83,7 +83,9 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 
 ### 首次使用
 
-打开 GroovyBox 后，你可以直接导入本地音乐，或连接任意音源：
+打开 GroovyBox 后，你可以创建本地文件曲库，或连接任意音源：
+
+- **本地文件**：在平台允许时选择文件夹创建曲库，或让 GroovyBox 保存在应用内部存储，然后在曲库页面添加歌曲。
 
 - **OpenSubsonic / Jellyfin**：填写服务器地址、用户名和密码，点击 **测试连接** 或 **连接**。
 - **Apple Music**：点击 **连接** 并授权 MusicKit（播放功能需要 macOS 14+ 或 iOS 15+）。需要有效的 Apple Music 订阅；Android 上请先安装 Apple Music 应用并登录。Android、Web、Windows 与 Linux 通过 Solar Network 获取 MusicKit 开发者令牌，请在提示时使用 SolarPass 登录。

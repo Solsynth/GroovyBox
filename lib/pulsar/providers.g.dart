@@ -419,7 +419,7 @@ final class PulsarPlaylistSongsProvider
 }
 
 String _$pulsarPlaylistSongsHash() =>
-    r'f55ad6e0bdea4aca7412f3e5598e8882b3a6525a';
+    r'bcdf504acf1f23e4d0ba66e8d351f8e731a66efe';
 
 /// The songs of one Pulsar playlist, resolved against the connected library
 /// sources. A catalog entry is a record of a track, not a playable stream:

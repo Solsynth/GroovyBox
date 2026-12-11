@@ -104,15 +104,15 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Import music files'),
+      find.text('Add songs to a Local Files library'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Import music files'), findsOneWidget);
+    expect(find.text('Add songs to a Local Files library'), findsOneWidget);
     expect(
-      find.textContaining('Copy audio files from this device'),
+      find.textContaining('Copy audio files into a library'),
       findsOneWidget,
     );
     expect(find.byType(SettingsScreen), findsOneWidget);

@@ -327,6 +327,7 @@ class PluginAdapter
         'providerId': provider.providerId,
       },
       options: fresh.options,
+      streaming: provider.streaming,
     );
   }
 

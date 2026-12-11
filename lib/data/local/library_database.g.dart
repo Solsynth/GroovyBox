@@ -3009,6 +3009,18 @@ class $LocalFilesTable extends LocalFiles
       'PRIMARY KEY AUTOINCREMENT',
     ),
   );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  @override
+  late final GeneratedColumn<String> sourceId = GeneratedColumn<String>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('local'),
+  );
   static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
   late final GeneratedColumn<String> path = GeneratedColumn<String>(
@@ -3017,7 +3029,6 @@ class $LocalFilesTable extends LocalFiles
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
   );
   static const VerificationMeta _fileNameMeta = const VerificationMeta(
     'fileName',
@@ -3167,6 +3178,7 @@ class $LocalFilesTable extends LocalFiles
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    sourceId,
     path,
     fileName,
     sizeBytes,
@@ -3197,6 +3209,12 @@ class $LocalFilesTable extends LocalFiles
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
     }
     if (data.containsKey('path')) {
       context.handle(
@@ -3310,12 +3328,20 @@ class $LocalFilesTable extends LocalFiles
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {sourceId, path},
+  ];
+  @override
   LocalFileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return LocalFileRow(
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}id'],
+      )!,
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_id'],
       )!,
       path: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -3388,6 +3414,11 @@ class $LocalFilesTable extends LocalFiles
 
 class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   final int id;
+
+  /// The [SourceConfig.id] of the Local Files library this row belongs to.
+  /// Older rows were written before local libraries were stored and belong to
+  /// the single implicit `local` library.
+  final String sourceId;
   final String path;
   final String fileName;
   final int sizeBytes;
@@ -3411,6 +3442,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   final DateTime addedAt;
   const LocalFileRow({
     required this.id,
+    required this.sourceId,
     required this.path,
     required this.fileName,
     required this.sizeBytes,
@@ -3431,6 +3463,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
+    map['source_id'] = Variable<String>(sourceId);
     map['path'] = Variable<String>(path);
     map['file_name'] = Variable<String>(fileName);
     map['size_bytes'] = Variable<int>(sizeBytes);
@@ -3470,6 +3503,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   LocalFilesCompanion toCompanion(bool nullToAbsent) {
     return LocalFilesCompanion(
       id: Value(id),
+      sourceId: Value(sourceId),
       path: Value(path),
       fileName: Value(fileName),
       sizeBytes: Value(sizeBytes),
@@ -3511,6 +3545,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return LocalFileRow(
       id: serializer.fromJson<int>(json['id']),
+      sourceId: serializer.fromJson<String>(json['sourceId']),
       path: serializer.fromJson<String>(json['path']),
       fileName: serializer.fromJson<String>(json['fileName']),
       sizeBytes: serializer.fromJson<int>(json['sizeBytes']),
@@ -3533,6 +3568,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
+      'sourceId': serializer.toJson<String>(sourceId),
       'path': serializer.toJson<String>(path),
       'fileName': serializer.toJson<String>(fileName),
       'sizeBytes': serializer.toJson<int>(sizeBytes),
@@ -3553,6 +3589,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
 
   LocalFileRow copyWith({
     int? id,
+    String? sourceId,
     String? path,
     String? fileName,
     int? sizeBytes,
@@ -3570,6 +3607,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
     DateTime? addedAt,
   }) => LocalFileRow(
     id: id ?? this.id,
+    sourceId: sourceId ?? this.sourceId,
     path: path ?? this.path,
     fileName: fileName ?? this.fileName,
     sizeBytes: sizeBytes ?? this.sizeBytes,
@@ -3589,6 +3627,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   LocalFileRow copyWithCompanion(LocalFilesCompanion data) {
     return LocalFileRow(
       id: data.id.present ? data.id.value : this.id,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
       path: data.path.present ? data.path.value : this.path,
       fileName: data.fileName.present ? data.fileName.value : this.fileName,
       sizeBytes: data.sizeBytes.present ? data.sizeBytes.value : this.sizeBytes,
@@ -3619,6 +3658,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   String toString() {
     return (StringBuffer('LocalFileRow(')
           ..write('id: $id, ')
+          ..write('sourceId: $sourceId, ')
           ..write('path: $path, ')
           ..write('fileName: $fileName, ')
           ..write('sizeBytes: $sizeBytes, ')
@@ -3641,6 +3681,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
   @override
   int get hashCode => Object.hash(
     id,
+    sourceId,
     path,
     fileName,
     sizeBytes,
@@ -3662,6 +3703,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
       identical(this, other) ||
       (other is LocalFileRow &&
           other.id == this.id &&
+          other.sourceId == this.sourceId &&
           other.path == this.path &&
           other.fileName == this.fileName &&
           other.sizeBytes == this.sizeBytes &&
@@ -3681,6 +3723,7 @@ class LocalFileRow extends DataClass implements Insertable<LocalFileRow> {
 
 class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   final Value<int> id;
+  final Value<String> sourceId;
   final Value<String> path;
   final Value<String> fileName;
   final Value<int> sizeBytes;
@@ -3698,6 +3741,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   final Value<DateTime> addedAt;
   const LocalFilesCompanion({
     this.id = const Value.absent(),
+    this.sourceId = const Value.absent(),
     this.path = const Value.absent(),
     this.fileName = const Value.absent(),
     this.sizeBytes = const Value.absent(),
@@ -3716,6 +3760,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   });
   LocalFilesCompanion.insert({
     this.id = const Value.absent(),
+    this.sourceId = const Value.absent(),
     required String path,
     required String fileName,
     required int sizeBytes,
@@ -3738,6 +3783,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
        addedAt = Value(addedAt);
   static Insertable<LocalFileRow> custom({
     Expression<int>? id,
+    Expression<String>? sourceId,
     Expression<String>? path,
     Expression<String>? fileName,
     Expression<int>? sizeBytes,
@@ -3756,6 +3802,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (sourceId != null) 'source_id': sourceId,
       if (path != null) 'path': path,
       if (fileName != null) 'file_name': fileName,
       if (sizeBytes != null) 'size_bytes': sizeBytes,
@@ -3776,6 +3823,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
 
   LocalFilesCompanion copyWith({
     Value<int>? id,
+    Value<String>? sourceId,
     Value<String>? path,
     Value<String>? fileName,
     Value<int>? sizeBytes,
@@ -3794,6 +3842,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   }) {
     return LocalFilesCompanion(
       id: id ?? this.id,
+      sourceId: sourceId ?? this.sourceId,
       path: path ?? this.path,
       fileName: fileName ?? this.fileName,
       sizeBytes: sizeBytes ?? this.sizeBytes,
@@ -3817,6 +3866,9 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<int>(id.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<String>(sourceId.value);
     }
     if (path.present) {
       map['path'] = Variable<String>(path.value);
@@ -3870,6 +3922,7 @@ class LocalFilesCompanion extends UpdateCompanion<LocalFileRow> {
   String toString() {
     return (StringBuffer('LocalFilesCompanion(')
           ..write('id: $id, ')
+          ..write('sourceId: $sourceId, ')
           ..write('path: $path, ')
           ..write('fileName: $fileName, ')
           ..write('sizeBytes: $sizeBytes, ')
@@ -9216,6 +9269,7 @@ typedef $$PlaybackSessionsTableProcessedTableManager =
     >;
 typedef $$LocalFilesTableCreateCompanionBuilder = LocalFilesCompanion Function({
   Value<int> id,
+  Value<String> sourceId,
   required String path,
   required String fileName,
   required int sizeBytes,
@@ -9234,6 +9288,7 @@ typedef $$LocalFilesTableCreateCompanionBuilder = LocalFilesCompanion Function({
 });
 typedef $$LocalFilesTableUpdateCompanionBuilder = LocalFilesCompanion Function({
   Value<int> id,
+  Value<String> sourceId,
   Value<String> path,
   Value<String> fileName,
   Value<int> sizeBytes,
@@ -9262,6 +9317,11 @@ class $$LocalFilesTableFilterComposer
   });
   ColumnFilters<int> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceId => $composableBuilder(
+    column: $table.sourceId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -9355,6 +9415,11 @@ class $$LocalFilesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sourceId => $composableBuilder(
+    column: $table.sourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get path => $composableBuilder(
     column: $table.path,
     builder: (column) => ColumnOrderings(column),
@@ -9443,6 +9508,9 @@ class $$LocalFilesTableAnnotationComposer
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
+  GeneratedColumn<String> get sourceId =>
+      $composableBuilder(column: $table.sourceId, builder: (column) => column);
+
   GeneratedColumn<String> get path =>
       $composableBuilder(column: $table.path, builder: (column) => column);
 
@@ -9529,6 +9597,7 @@ class $$LocalFilesTableTableManager
           updateCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
+                Value<String> sourceId = const Value.absent(),
                 Value<String> path = const Value.absent(),
                 Value<String> fileName = const Value.absent(),
                 Value<int> sizeBytes = const Value.absent(),
@@ -9546,6 +9615,7 @@ class $$LocalFilesTableTableManager
                 Value<DateTime> addedAt = const Value.absent(),
               }) => LocalFilesCompanion(
                 id: id,
+                sourceId: sourceId,
                 path: path,
                 fileName: fileName,
                 sizeBytes: sizeBytes,
@@ -9565,6 +9635,7 @@ class $$LocalFilesTableTableManager
           createCompanionCallback:
               ({
                 Value<int> id = const Value.absent(),
+                Value<String> sourceId = const Value.absent(),
                 required String path,
                 required String fileName,
                 required int sizeBytes,
@@ -9582,6 +9653,7 @@ class $$LocalFilesTableTableManager
                 required DateTime addedAt,
               }) => LocalFilesCompanion.insert(
                 id: id,
+                sourceId: sourceId,
                 path: path,
                 fileName: fileName,
                 sizeBytes: sizeBytes,

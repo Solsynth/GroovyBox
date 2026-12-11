@@ -57,7 +57,7 @@ Future<void> _pump(WidgetTester tester, LibraryCatalog catalog, int id) async {
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        localLibraryProvider.overrideWithValue(null),
+        localLibrariesProvider.overrideWithValue(const []),
         libraryCatalogProvider.overrideWithValue(catalog),
         playbackProvider.overrideWith(_IdlePlayback.new),
       ],

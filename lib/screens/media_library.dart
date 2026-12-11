@@ -4,6 +4,7 @@ import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/plugins/plugin_adapter.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
@@ -11,6 +12,7 @@ import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
+import 'package:groovy_box/library/sync_identity.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:groovy_box/widgets/library_sign_in_dialog.dart';
@@ -178,8 +180,12 @@ class _MediaLibraryScreenState extends ConsumerState<MediaLibraryScreen> {
                   ),
                   if (source.addressLabel.isNotEmpty)
                     _InfoRow(
-                      icon: Symbols.link_rounded,
-                      label: 'mediaLibraryAddress'.tr(),
+                      icon: source.kind == LibraryKind.local
+                          ? Symbols.folder_rounded
+                          : Symbols.link_rounded,
+                      label: source.kind == LibraryKind.local
+                          ? 'mediaLibraryFolder'.tr()
+                          : 'mediaLibraryAddress'.tr(),
                       value: source.addressLabel,
                     ),
                   _InfoRow(
@@ -203,6 +209,23 @@ class _MediaLibraryScreenState extends ConsumerState<MediaLibraryScreen> {
                 ],
               ),
               ..._signInSection(source, adapter),
+              if (source.kind == LibraryKind.local) ...[
+                SectionLabel('mediaLibraryLocal'.tr()),
+                _card(
+                  children: [
+                    ListTile(
+                      contentPadding: _rowPadding,
+                      leading: const Icon(Symbols.library_add_rounded),
+                      title: Text('localLibraryAddSongs'.tr()),
+                      subtitle: Text('localLibraryAddSongsSubtitle'.tr()),
+                      trailing: const Icon(Symbols.chevron_right_rounded),
+                      onTap: _busy
+                          ? null
+                          : () => importMusicFilesInto(context, ref, source.id),
+                    ),
+                  ],
+                ),
+              ],
               if (source.optionDefinitions.isNotEmpty) ...[
                 SectionLabel('mediaLibrarySettings'.tr()),
                 _card(
@@ -825,14 +848,27 @@ class _MediaLibraryScreenState extends ConsumerState<MediaLibraryScreen> {
   }
 
   Future<void> _remove(LibrarySource source) async {
+    final isLocal = source.kind == LibraryKind.local;
     final confirmed = await _confirm(
-      title: 'settingsRemoveLibraryTitle'.tr(),
-      message: 'settingsRemoveLibraryMessage'.tr(),
+      title: isLocal
+          ? 'localLibraryRemoveTitle'.tr()
+          : 'settingsRemoveLibraryTitle'.tr(),
+      message: isLocal
+          ? 'localLibraryRemoveMessage'.tr(args: [source.displayName])
+          : 'settingsRemoveLibraryMessage'.tr(),
       confirmLabel: 'commonRemove'.tr(),
     );
     if (!confirmed) return;
+    // Resolve the link identity before the config is gone: a plugin provider's
+    // streaming key is declared by its manifest, not encoded in the id.
+    final syncId = syncIdOfConfig(source.config);
     await ref.read(sourceStoreProvider.notifier).remove(source.id);
-    await ref.read(lyricsMaintenanceProvider.notifier).forgetSource(source.id);
+    final maintenance = ref.read(lyricsMaintenanceProvider.notifier);
+    if (isLocal) {
+      await maintenance.forgetLocalLibrary(source.id);
+    } else {
+      await maintenance.forgetSource(source.id, syncId: syncId);
+    }
     if (!mounted) return;
     context.router.maybePop();
   }

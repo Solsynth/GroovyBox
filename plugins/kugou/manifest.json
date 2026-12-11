@@ -11,6 +11,7 @@
       "id": "kugou",
       "name": "Kugou Music",
       "requiresAuth": false,
+      "streaming": true,
       "functions": ["search", "albumSongs", "streamUri", "lyrics"],
       "icon": "icon.svg"
     }

@@ -40,6 +40,7 @@ the plugin's own failure and every other library keeps working.
       "id": "myprovider",
       "name": "My provider",
       "requiresAuth": false,
+      "streaming": true,
       "functions": ["search", "streamUri", "lyrics"],
       "icon": "myprovider.svg"
     }
@@ -53,6 +54,13 @@ functions you implement — omit it to mean "all of them", or list a subset so
 the app answers the rest with emptiness instead of calling a function you never
 wrote. The ids under `dev.groovybox.*` belong to the plugins above; pick your
 own reverse-domain id.
+
+`streaming: true` says the provider reaches one catalog whose item ids are
+global across accounts. Library Sync then stores the provider's links under the
+plugin/provider identity, so signing in with a second account of the same
+service extends the same library instead of creating a second one. Leave it
+false (or omit it) for a provider backed by a user-hosted server: its item ids
+only mean something on that server, so each connection must sync separately.
 
 ### Sign-in
 

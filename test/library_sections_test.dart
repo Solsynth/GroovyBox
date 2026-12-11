@@ -61,7 +61,7 @@ Future<void> _pump(WidgetTester tester, LibraryCatalog catalog) async {
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        localLibraryProvider.overrideWithValue(null),
+        localLibrariesProvider.overrideWithValue(const []),
         libraryCatalogProvider.overrideWithValue(catalog),
         librarySourcesProvider.overrideWithValue([_FakeSource()]),
         recentAlbumsProvider.overrideWith(() => _FakeAlbums()),
@@ -155,7 +155,7 @@ void main() {
       ProviderScope(
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
-          localLibraryProvider.overrideWithValue(null),
+          localLibrariesProvider.overrideWithValue(const []),
           libraryDatabaseProvider.overrideWithValue(db),
           libraryCatalogProvider.overrideWithValue(catalog),
           librarySourcesProvider.overrideWithValue([_FakeSource()]),

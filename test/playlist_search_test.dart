@@ -58,7 +58,7 @@ Future<void> _pumpPlaylist(WidgetTester tester) async {
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        localLibraryProvider.overrideWithValue(null),
+        localLibrariesProvider.overrideWithValue(const []),
         playbackProvider.overrideWith(_IdlePlayback.new),
         playlistSongsProvider((
           sourceId: 'srv',

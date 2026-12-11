@@ -25,16 +25,19 @@ Future<void> queueDeletes(
 }
 
 /// Queues one tombstone per link a forgotten source had.
+///
+/// [syncSourceId] is the identity the links travelled under: a streaming
+/// service's key, or the connection id for a server.
 Future<void> queueLinkDeletes(
   SharedPreferences prefs,
-  String sourceId,
+  String syncSourceId,
   Iterable<String> externalIds, {
   DateTime? at,
 }) => queueDeletes(prefs, [
   for (final externalId in externalIds)
     PendingDelete(
       entity: SyncEntity.link.wire,
-      fields: {'source_id': sourceId, 'external_id': externalId},
+      fields: {'source_id': syncSourceId, 'external_id': externalId},
       deletedAt: wireTime(at ?? DateTime.now()),
     ),
 ]);

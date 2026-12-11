@@ -131,9 +131,9 @@ IconData? playingSourceMark(WidgetRef ref, LibrarySong song) {
 /// file is always labelled, because "on this device" is the one distinction a
 /// merged list cannot make on its own.
 String? sourceSuffix(WidgetRef ref, String sourceId) {
-  final servers = ref.watch(librarySourcesProvider);
-  if (servers.length < 2 && sourceId != kLocalSourceId) return null;
-  final source = ref.watch(librarySourceByIdProvider)[sourceId];
+  final sources = ref.watch(librarySourceByIdProvider);
+  if (sources.length < 2 && !isLocalSourceId(sourceId)) return null;
+  final source = sources[sourceId];
   if (source == null) return null;
   return 'formatSourceSuffix'.tr(args: [source.displayName]);
 }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
+import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/provider_options.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/ytmusic_adapter.dart';
@@ -24,6 +25,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:music_kit/music_kit.dart' show kAppleMusicDeveloperToken;
+import 'package:path/path.dart' as p;
 
 /// Adding a library.
 ///
@@ -67,6 +69,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   /// The provider settings chosen for the connection being made.
   final Map<String, String> _optionValues = {};
 
+  /// The folder chosen for a Local Files library, or null for app storage.
+  String? _localDirectory;
+
   /// One field per input a plugin's manifest declared. Kept here rather than
   /// in the plugin so the page owns its controllers and can dispose them with
   /// the rest of the form.
@@ -107,11 +112,25 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     ),
   };
 
-  /// The options this platform can actually run, in display order. The local
-  /// library is not a connection and never appears; a plugin contributes one
-  /// row per provider it declares.
-  List<SetupOption> get _options =>
-      setupOptions(ref.watch(pluginProvidersProvider));
+  /// The options this platform can actually run, in display order.
+  ///
+  /// A plugin contributes one row per provider it declares. Local Files is
+  /// offered where it can work: a platform that cannot pick a folder keeps a
+  /// single app-storage library, so the option disappears once one exists.
+  List<SetupOption> get _options {
+    final all = setupOptions(ref.watch(pluginProvidersProvider));
+    final hasLocal = ref
+        .watch(sourceStoreProvider)
+        .any((config) => config.kind == LibraryKind.local);
+    final allowLocal = supportsCustomLocalLibraryDirectory || !hasLocal;
+    return [
+      for (final option in all)
+        if (!(option is BuiltInOption &&
+            option.kind == LibraryKind.local &&
+            !allowLocal))
+          option,
+    ];
+  }
 
   @override
   void initState() {
@@ -158,6 +177,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _option = option;
       _error = null;
       _success = null;
+      if (option is! BuiltInOption || option.kind != LibraryKind.local) {
+        _localDirectory = null;
+      }
       // A half-finished interactive login belongs to the option that started
       // it.
       _qrPoll?.cancel();
@@ -353,6 +375,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   /// login (address plus its steps), a system account (a note, no fields), or
   /// address + username + password.
   List<Widget> _formFields() {
+    if (_option case BuiltInOption(kind: LibraryKind.local)) {
+      return _localFields();
+    }
     final addressField = TextFormField(
       controller: _serverController,
       autofocus: true,
@@ -516,6 +541,147 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     ];
   }
 
+  /// The folder choice a Local Files library asks for.
+  ///
+  /// There is nothing to sign in to. A platform that can pick a folder offers
+  /// that, with app storage as the default; a platform that cannot (iOS and
+  /// macOS in their sandbox) says where the library will live instead.
+  List<Widget> _localFields() {
+    final theme = Theme.of(context);
+    final supported = supportsCustomLocalLibraryDirectory;
+    final chosen = _localDirectory;
+    return [
+      Text(
+        'setupLocalNote'.tr(),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+          height: 1.5,
+        ),
+      ),
+      if (supported) ...[
+        const SizedBox(height: SolSpace.lg),
+        Container(
+          padding: const EdgeInsets.all(SolSpace.md),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(SolRadius.md),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                chosen == null
+                    ? Symbols.smartphone_rounded
+                    : Symbols.folder_rounded,
+                size: 20,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: SolSpace.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      chosen == null
+                          ? 'setupLocalAppStorage'.tr()
+                          : 'setupLocalFolder'.tr(),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      chosen ?? 'setupLocalAppStorageHint'.tr(),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: SolSpace.md),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _pickLocalDirectory,
+          icon: const Icon(Symbols.folder_open_rounded, size: 18),
+          label: Text(
+            chosen == null
+                ? 'setupLocalChooseFolder'.tr()
+                : 'setupLocalChangeFolder'.tr(),
+          ),
+        ),
+        if (chosen != null)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => setState(() => _localDirectory = null),
+            child: Text('setupLocalUseAppStorage'.tr()),
+          ),
+      ] else
+        Text(
+          'setupLocalAppStorageNote'.tr(),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            height: 1.5,
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _pickLocalDirectory() async {
+    final path = await chooseLocalLibraryDirectory();
+    if (path == null || !mounted) return;
+    setState(() {
+      _localDirectory = path;
+      _error = null;
+      _success = null;
+    });
+  }
+
+  /// Creates the Local Files library the form describes and stores it.
+  Future<void> _createLocalLibrary() async {
+    final chosen = _localDirectory?.trim();
+    if (chosen != null && chosen.isNotEmpty) {
+      final normalized = p.normalize(chosen);
+      final alreadyUsed = ref
+          .read(sourceStoreProvider)
+          .any(
+            (config) =>
+                config.kind == LibraryKind.local &&
+                p.normalize(config.baseUrl) == normalized,
+          );
+      if (alreadyUsed) {
+        setState(() {
+          _error = 'setupLocalFolderInUse'.tr();
+          _success = null;
+        });
+        return;
+      }
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      final config = await createLocalLibraryConfig(
+        sourceId: newSourceId(LibraryKind.local),
+        directory: _localDirectory,
+        root: ref.read(localLibraryPathProvider),
+      );
+      await _finish(config);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = describeServerError(error);
+        _busy = false;
+      });
+    }
+  }
+
   /// Connect, and the two ways not to: try the address first, or leave.
   ///
   /// Cancel is here as well as Back in the header: the header is the window's
@@ -550,6 +716,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                 : Text(
                     _isInteractive
                         ? 'setupStartLogin'.tr()
+                        : _option is BuiltInOption &&
+                              (_option as BuiltInOption).kind ==
+                                  LibraryKind.local
+                        ? 'setupLocalCreate'.tr()
                         : 'setupConnect'.tr(),
                   ),
           ),
@@ -766,7 +936,19 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     // drawn on a page that had already been asked to leave, so a connect that
     // worked looked exactly like one that did nothing.
     messenger?.showSnackBar(
-      SnackBar(content: Text('setupConnected'.tr(args: [config.displayName]))),
+      SnackBar(
+        content: Text(
+          config.kind == LibraryKind.local
+              ? 'setupLocalCreated'.tr(
+                  args: [
+                    config.displayName.trim().isEmpty
+                        ? LibraryKind.local.label
+                        : config.displayName,
+                  ],
+                )
+              : 'setupConnected'.tr(args: [config.displayName]),
+        ),
+      ),
     );
   }
 
@@ -965,6 +1147,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   }
 
   Future<void> _connect() async {
+    if (_option case BuiltInOption(kind: LibraryKind.local)) {
+      await _createLocalLibrary();
+      return;
+    }
     if (!_validateForm()) return;
     setState(() {
       _busy = true;

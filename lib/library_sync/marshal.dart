@@ -43,11 +43,17 @@ SyncChange trackChange(TrackRow row) => SyncChange(
 );
 
 /// One source link's upsert. [fingerprint] is the link's track's fingerprint.
-SyncChange linkChange(TrackLinkRow row, String fingerprint) => SyncChange(
+/// [syncSourceId] is the id the link travels under when it differs from the
+/// local connection id (a streaming service's account).
+SyncChange linkChange(
+  TrackLinkRow row,
+  String fingerprint, {
+  String? syncSourceId,
+}) => SyncChange(
   kind: ChangeKind.upsert,
   entity: SyncEntity.link,
   link: SyncLink(
-    sourceId: row.sourceId,
+    sourceId: syncSourceId ?? row.sourceId,
     externalId: row.externalId,
     trackFingerprint: fingerprint,
     albumExternalId: row.albumExternalId,

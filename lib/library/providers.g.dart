@@ -66,23 +66,26 @@ final class SnapshotCacheProvider
 
 String _$snapshotCacheHash() => r'7957004b81300570c009e47e75b1dc0970604a03';
 
-/// Where imported files live, injected by `main` once the platform has told
-/// the app its support directory. Null in tests and on a platform that cannot
-/// provide one, which simply means no local library.
+/// The app-storage root for Local Files libraries, injected by `main` once the
+/// platform has told the app its support directory. Null in tests and on a
+/// platform that cannot provide one, which simply means a library created
+/// without a chosen folder cannot be made.
 
 @ProviderFor(localLibraryPath)
 final localLibraryPathProvider = LocalLibraryPathProvider._();
 
-/// Where imported files live, injected by `main` once the platform has told
-/// the app its support directory. Null in tests and on a platform that cannot
-/// provide one, which simply means no local library.
+/// The app-storage root for Local Files libraries, injected by `main` once the
+/// platform has told the app its support directory. Null in tests and on a
+/// platform that cannot provide one, which simply means a library created
+/// without a chosen folder cannot be made.
 
 final class LocalLibraryPathProvider
     extends $FunctionalProvider<String?, String?, String?>
     with $Provider<String?> {
-  /// Where imported files live, injected by `main` once the platform has told
-  /// the app its support directory. Null in tests and on a platform that cannot
-  /// provide one, which simply means no local library.
+  /// The app-storage root for Local Files libraries, injected by `main` once the
+  /// platform has told the app its support directory. Null in tests and on a
+  /// platform that cannot provide one, which simply means a library created
+  /// without a chosen folder cannot be made.
   LocalLibraryPathProvider._()
     : super(
         from: null,
@@ -118,71 +121,87 @@ final class LocalLibraryPathProvider
 
 String _$localLibraryPathHash() => r'feb22e537a027a5fee048fe0a0b61b1bec4e0cd9';
 
-/// The library this device owns, or null when it cannot exist (no database,
-/// or no storage directory).
+/// Every Local Files library this device owns, in the order the user created
+/// them.
+///
+/// A local library is a stored [SourceConfig] like a server, so it has a name
+/// and a folder the user chose (or one in app storage). It is always readable,
+/// even offline, which is why it is not filtered by connectivity.
 
-@ProviderFor(localLibrary)
-final localLibraryProvider = LocalLibraryProvider._();
+@ProviderFor(localLibraries)
+final localLibrariesProvider = LocalLibrariesProvider._();
 
-/// The library this device owns, or null when it cannot exist (no database,
-/// or no storage directory).
+/// Every Local Files library this device owns, in the order the user created
+/// them.
+///
+/// A local library is a stored [SourceConfig] like a server, so it has a name
+/// and a folder the user chose (or one in app storage). It is always readable,
+/// even offline, which is why it is not filtered by connectivity.
 
-final class LocalLibraryProvider
+final class LocalLibrariesProvider
     extends
         $FunctionalProvider<
-          LocalLibrarySource?,
-          LocalLibrarySource?,
-          LocalLibrarySource?
+          List<LocalLibrarySource>,
+          List<LocalLibrarySource>,
+          List<LocalLibrarySource>
         >
-    with $Provider<LocalLibrarySource?> {
-  /// The library this device owns, or null when it cannot exist (no database,
-  /// or no storage directory).
-  LocalLibraryProvider._()
+    with $Provider<List<LocalLibrarySource>> {
+  /// Every Local Files library this device owns, in the order the user created
+  /// them.
+  ///
+  /// A local library is a stored [SourceConfig] like a server, so it has a name
+  /// and a folder the user chose (or one in app storage). It is always readable,
+  /// even offline, which is why it is not filtered by connectivity.
+  LocalLibrariesProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'localLibraryProvider',
+        name: r'localLibrariesProvider',
         isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$localLibraryHash();
+  String debugGetCreateSourceHash() => _$localLibrariesHash();
 
   @$internal
   @override
-  $ProviderElement<LocalLibrarySource?> $createElement(
+  $ProviderElement<List<LocalLibrarySource>> $createElement(
     $ProviderPointer pointer,
   ) => $ProviderElement(pointer);
 
   @override
-  LocalLibrarySource? create(Ref ref) {
-    return localLibrary(ref);
+  List<LocalLibrarySource> create(Ref ref) {
+    return localLibraries(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(LocalLibrarySource? value) {
+  Override overrideWithValue(List<LocalLibrarySource> value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<LocalLibrarySource?>(value),
+      providerOverride: $SyncValueProvider<List<LocalLibrarySource>>(value),
     );
   }
 }
 
-String _$localLibraryHash() => r'2b88d4a4b494380fe6ce81b09b3ad43ed994f7ed';
+String _$localLibrariesHash() => r'c82b5164f2096a26288cc4d2662476ddbdb38f4b';
 
-/// Every connected library, in the order the user added them.
+/// Every connected server or account, in the order the user added them.
 ///
-/// Servers only: [librarySourcesWithLocalProvider] is what reads from when the
+/// Local Files libraries are excluded: [localLibrariesProvider] owns them, and
+/// [librarySourcesWithLocalProvider] is what reads from when both should be
+/// present.
 
 @ProviderFor(librarySources)
 final librarySourcesProvider = LibrarySourcesProvider._();
 
-/// Every connected library, in the order the user added them.
+/// Every connected server or account, in the order the user added them.
 ///
-/// Servers only: [librarySourcesWithLocalProvider] is what reads from when the
+/// Local Files libraries are excluded: [localLibrariesProvider] owns them, and
+/// [librarySourcesWithLocalProvider] is what reads from when both should be
+/// present.
 
 final class LibrarySourcesProvider
     extends
@@ -192,9 +211,11 @@ final class LibrarySourcesProvider
           List<LibrarySource>
         >
     with $Provider<List<LibrarySource>> {
-  /// Every connected library, in the order the user added them.
+  /// Every connected server or account, in the order the user added them.
   ///
-  /// Servers only: [librarySourcesWithLocalProvider] is what reads from when the
+  /// Local Files libraries are excluded: [localLibrariesProvider] owns them, and
+  /// [librarySourcesWithLocalProvider] is what reads from when both should be
+  /// present.
   LibrarySourcesProvider._()
     : super(
         from: null,
@@ -229,7 +250,7 @@ final class LibrarySourcesProvider
   }
 }
 
-String _$librarySourcesHash() => r'acef46af4d87f4835ba409d27188aadada35a445';
+String _$librarySourcesHash() => r'e76576661c5bac84a8bea66beb4e07decba1de52';
 
 /// Providers contributed by installed plugins, empty when none is installed.
 ///
@@ -296,7 +317,7 @@ final class PluginProvidersProvider
   }
 }
 
-String _$pluginProvidersHash() => r'ae79a02386c22effcf9ea9efa5fa2dd52da2dd92';
+String _$pluginProvidersHash() => r'67375307024616de5d9eb3e2d4a10bfab71ccd81';
 
 /// The servers that can be reached right now.
 ///
@@ -366,8 +387,8 @@ final class ReachableLibrarySourcesProvider
 String _$reachableLibrarySourcesHash() =>
     r'9282a3d39caf0d0c0993bb2036263dbd330f2632';
 
-/// Everything that can serve music right now: the local library first, then
-/// the reachable servers.
+/// Everything that can serve music right now: Local Files libraries first,
+/// then the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
@@ -375,8 +396,8 @@ String _$reachableLibrarySourcesHash() =>
 @ProviderFor(librarySourcesWithLocal)
 final librarySourcesWithLocalProvider = LibrarySourcesWithLocalProvider._();
 
-/// Everything that can serve music right now: the local library first, then
-/// the reachable servers.
+/// Everything that can serve music right now: Local Files libraries first,
+/// then the reachable servers.
 ///
 /// Local files come first because they are the ones guaranteed to answer; a
 /// dead server must not push a device's own music down a merged list.
@@ -389,8 +410,8 @@ final class LibrarySourcesWithLocalProvider
           List<LibrarySource>
         >
     with $Provider<List<LibrarySource>> {
-  /// Everything that can serve music right now: the local library first, then
-  /// the reachable servers.
+  /// Everything that can serve music right now: Local Files libraries first,
+  /// then the reachable servers.
   ///
   /// Local files come first because they are the ones guaranteed to answer; a
   /// dead server must not push a device's own music down a merged list.
@@ -429,7 +450,7 @@ final class LibrarySourcesWithLocalProvider
 }
 
 String _$librarySourcesWithLocalHash() =>
-    r'f98b73e42688120e7a2144f30ce19319f6e03efa';
+    r'aa5cee3d33b962f92c1f7d1c68965f5772d0a33a';
 
 /// Every connected source keyed by id, reachable or not.
 ///
@@ -496,7 +517,7 @@ final class LibrarySourceByIdProvider
   }
 }
 
-String _$librarySourceByIdHash() => r'5f943021e1e378b6a6c34e8118558c63ce47cf59';
+String _$librarySourceByIdHash() => r'571e00a7a6093158a613499a407bf06fabde9a69';
 
 /// The device's copy of every library's answers: what makes a screen show
 /// what it last showed when the network is gone.
@@ -1597,7 +1618,7 @@ final class AlbumInfoProvider
   }
 }
 
-String _$albumInfoHash() => r'3bf4c98385caf6f16c3fd8cef9620cdab1cf8336';
+String _$albumInfoHash() => r'46b912f077d6f4b4c90f833d746fa839488171ff';
 
 /// One album as its own source describes it, independent of its tracks.
 ///
@@ -1690,7 +1711,7 @@ final class AlbumTracksProvider
   }
 }
 
-String _$albumTracksHash() => r'be6e23cce7f54b362306d761b5f51f39d0713c85';
+String _$albumTracksHash() => r'a654a21f6cca7fc37e390e5383fe5757260ff8d8';
 
 final class AlbumTracksFamily extends $Family
     with
@@ -1768,7 +1789,7 @@ final class PlaylistSongsProvider
   }
 }
 
-String _$playlistSongsHash() => r'ac59d3aafe4c901dbfef7a1addf15d5d363e0a8b';
+String _$playlistSongsHash() => r'714d967f617d232ca5a807189d5771cad91aece2';
 
 /// Songs of one playlist, read straight from its own source.
 ///
@@ -2017,7 +2038,7 @@ final class ArtistAlbumsProvider
   }
 }
 
-String _$artistAlbumsHash() => r'26a62599c36f889062da26bfc45923335c113c60';
+String _$artistAlbumsHash() => r'45189a1be18296cff5d551a429426e8f20019a43';
 
 /// The albums one source says an artist recorded.
 ///
@@ -3369,7 +3390,7 @@ final class LyricsMaintenanceProvider
   }
 }
 
-String _$lyricsMaintenanceHash() => r'9cb37d9a134c147bce0965793ca9e8648897a553';
+String _$lyricsMaintenanceHash() => r'458e52ad264485d3566acb73f70c96f6edbea418';
 
 /// Actions the library UI needs beyond reading: re-ask the network, forget a
 /// removed source, empty the stored lyrics.
@@ -3632,7 +3653,7 @@ final class OwnedPlaylistEntriesProvider
 }
 
 String _$ownedPlaylistEntriesHash() =>
-    r'6cc9674560f4ce9328a9a0da5b1234ef381a777a';
+    r'b789620ecd913dd8f1ef1a3df401008f6f320d98';
 
 /// The entries of one owned playlist, in the order the user put them.
 

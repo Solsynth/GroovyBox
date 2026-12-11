@@ -25,7 +25,10 @@ import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/local_import.dart';
+import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/player/session.dart';
@@ -245,6 +248,11 @@ Future<void> main() async {
     ],
   );
 
+  // Existing imports were written before a Local Files library was a stored
+  // connection. Adopt them into one now, once, so an upgrade keeps the songs
+  // the user already imported.
+  await _migrateLegacyLocalLibrary(container, library, localLibraryPath);
+
   runApp(
     UncontrolledProviderScope(
       container: container,
@@ -275,6 +283,44 @@ Future<void> main() async {
         resolveContext: () => appNavigatorContext(container),
       ),
     );
+  }
+}
+
+/// Turns the old implicit local library into a stored one.
+///
+/// Before local libraries were connections there was one fixed folder and no
+/// config. If that folder has imports, a `local` config pointing at it is
+/// added so the songs stay browsable. A preference marks the check done, so a
+/// library the user later removes is not recreated on the next launch.
+Future<void> _migrateLegacyLocalLibrary(
+  ProviderContainer container,
+  LibraryDatabase? database,
+  String? directory,
+) async {
+  const key = 'app_local_library_migrated';
+  final prefs = container.read(sharedPreferencesProvider);
+  if (prefs.getBool(key) == true) return;
+  if (database == null || directory == null) return;
+  try {
+    final hasLocal = container
+        .read(sourceStoreProvider)
+        .any((config) => config.kind == LibraryKind.local);
+    if (!hasLocal && (await database.localFileRows()).isNotEmpty) {
+      await container
+          .read(sourceStoreProvider.notifier)
+          .add(
+            SourceConfig(
+              id: kLocalSourceId,
+              kind: LibraryKind.local,
+              baseUrl: directory,
+              displayName: '',
+            ),
+          );
+    }
+    await prefs.setBool(key, true);
+  } catch (error) {
+    // Not fatal: the app still runs, and the next launch tries again.
+    debugPrint('[Library] Could not migrate the legacy local library: $error');
   }
 }
 

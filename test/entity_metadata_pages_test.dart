@@ -107,7 +107,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        localLibraryProvider.overrideWithValue(null),
+        localLibrariesProvider.overrideWithValue(const []),
         librarySourcesProvider.overrideWithValue([_Source()]),
         librarySourceByIdProvider.overrideWithValue({'a': _Source()}),
         playbackProvider.overrideWith(_Idle.new),
