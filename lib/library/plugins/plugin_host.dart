@@ -139,9 +139,20 @@ class PluginHost extends ChangeNotifier {
   /// the caller renders that as a failure, not as an exception.
   Future<bool> installFromFolder(String path) async {
     if (!supported) return false;
+    // A folder picker hands back a `file:` URI, but the foundation copies with
+    // dart:io and needs the path behind it.
+    final folder = _installPathFrom(path);
+    if (!Directory(folder).existsSync()) {
+      debugPrint('[Plugin] Install failed: folder does not exist: $folder');
+      return false;
+    }
+    if (!File(p.join(folder, 'manifest.json')).existsSync()) {
+      debugPrint('[Plugin] Install failed: no manifest.json in $folder');
+      return false;
+    }
     bool installed = false;
     try {
-      installed = await controller.installFromFolder(path);
+      installed = await controller.installFromFolder(folder);
       if (installed) await controller.loadAll();
     } catch (error) {
       debugPrint('[Plugin] Install failed: $error');
@@ -152,28 +163,23 @@ class PluginHost extends ChangeNotifier {
     return installed;
   }
 
+  /// The filesystem path behind a picker's `file:` URI, or [path] unchanged.
+  static String _installPathFrom(String path) {
+    final uri = Uri.tryParse(path);
+    if (uri == null || !uri.isScheme('file')) return path;
+    try {
+      return uri.toFilePath();
+    } on UnsupportedError {
+      return path;
+    }
+  }
+
   Future<void> uninstall(String pluginId) async {
     if (!supported) return;
     try {
       await controller.uninstallPlugin(pluginId);
     } catch (error) {
       debugPrint('[Plugin] Uninstall failed: $error');
-    }
-    await _refresh();
-    notifyListeners();
-  }
-
-  Future<void> setEnabled(String pluginId, bool enabled) async {
-    if (!supported) return;
-    try {
-      if (enabled) {
-        await controller.enablePlugin(pluginId);
-        await controller.loadPlugin(pluginId);
-      } else {
-        controller.disablePlugin(pluginId);
-      }
-    } catch (error) {
-      debugPrint('[Plugin] Could not toggle $pluginId: $error');
     }
     await _refresh();
     notifyListeners();

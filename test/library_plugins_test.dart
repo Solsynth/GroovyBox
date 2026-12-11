@@ -225,6 +225,29 @@ function streamUri(args) {
     },
   );
 
+  test('install accepts the file URI a folder picker returns', () async {
+    final host = await boot();
+    final folder = _pluginFolder(
+      id: 'dev.groovybox.uri',
+      name: 'URI',
+      providers: [
+        {'id': 'uri', 'name': 'URI Music'},
+      ],
+      source: 'function search(args) { return {ok: true, songs: []}; }',
+    );
+
+    // FilePicker.pickDirectory hands the UI a `file:` URI, while the installer
+    // copies with dart:io and needs the path behind it.
+    expect(
+      await host.installFromFolder(Uri.file(folder.path).toString()),
+      isTrue,
+    );
+    expect(host.installed.single.manifest.id, 'dev.groovybox.uri');
+
+    await host.uninstall('dev.groovybox.uri');
+    expect(host.installed, isEmpty);
+  });
+
   test(
     'a video provider resolves a muxed stream with its frame ratio',
     () async {

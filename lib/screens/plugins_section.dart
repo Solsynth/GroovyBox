@@ -10,7 +10,7 @@ import '../library/plugins/plugin_host.dart';
 import '../widgets/common.dart';
 import 'plugin_marketplace_sheet.dart';
 
-/// Settings → Plugins: what is installed, and the three things that change it.
+/// Settings → Plugins: what is installed, and the actions that change it.
 ///
 /// A plugin is a folder with a `manifest.json` and a `main.js`, installed by
 /// copying it into the app's own plugins directory. The app ships none: the
@@ -26,8 +26,8 @@ class PluginsSection extends ConsumerStatefulWidget {
 }
 
 class _PluginsSectionState extends ConsumerState<PluginsSection> {
-  /// Held while an install, reload or toggle runs: two of them at once would
-  /// race over the same plugins directory.
+  /// Held while an install, reload or uninstall runs: two of them at once
+  /// would race over the same plugins directory.
   bool _busy = false;
 
   @override
@@ -83,15 +83,11 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                   isThreeLine: true,
                 ),
               for (final plugin in plugins)
-                SwitchListTile(
+                ListTile(
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: SolSpace.lg,
                   ),
-                  value: plugin.state != PluginState.disabled,
-                  onChanged: _busy || host == null
-                      ? null
-                      : (value) => _toggle(host, plugin, value),
-                  secondary: const Icon(Symbols.extension_rounded),
+                  leading: const Icon(Symbols.extension_rounded),
                   title: Text(plugin.manifest.name),
                   subtitle: Text(
                     [
@@ -103,6 +99,13 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   isThreeLine: plugin.directoryPath.isNotEmpty,
+                  trailing: IconButton(
+                    tooltip: 'settingsPluginsUninstall'.tr(),
+                    onPressed: _busy || host == null
+                        ? null
+                        : () => _uninstall(host, plugin),
+                    icon: const Icon(Symbols.delete_rounded),
+                  ),
                 ),
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(
@@ -155,24 +158,45 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
     PluginState.error => 'settingsPluginsStateError'.tr(),
   };
 
-  Future<void> _toggle(
-    PluginHost host,
-    PluginInstance plugin,
-    bool enabled,
-  ) async {
+  Future<void> _uninstall(PluginHost host, PluginInstance plugin) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('settingsPluginsUninstallTitle'.tr()),
+        content: Text(
+          'settingsPluginsUninstallMessage'.tr(args: [plugin.manifest.name]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text('commonCancel'.tr()),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('settingsPluginsUninstall'.tr()),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await host.setEnabled(plugin.manifest.id, enabled);
+      await host.uninstall(plugin.manifest.id);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _install(PluginHost host) async {
-    final path = (await FilePicker.pickDirectory(
+    final picked = await FilePicker.pickDirectory(
       dialogTitle: 'settingsPluginsInstall'.tr(),
-    ))?.toString();
-    if (path == null || !mounted) return;
+    );
+    if (picked == null || !mounted) return;
+    // The picker returns a URI; the installer copies with dart:io and needs
+    // the path behind a `file:` URI.
+    final path = picked.isScheme('file')
+        ? picked.toFilePath()
+        : picked.toString();
     setState(() => _busy = true);
     final installed = await host.installFromFolder(path);
     if (!mounted) return;
