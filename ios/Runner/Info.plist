@@ -26,6 +26,11 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>FLTEnableFlutterGPU</key>
 	<true/>
+	<!-- GroovyBox only uses OS-provided encryption (HTTPS/TLS via system
+	     frameworks and MusicKit), so it is exempt from export compliance
+	     reporting and App Store Connect no longer asks per build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<!-- MusicKir requests the user's consent before reading the Apple Music
