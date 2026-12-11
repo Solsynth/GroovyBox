@@ -247,4 +247,51 @@ void main() {
 
     expect(find.text('Sunset Overdrive'), findsWidgets);
   });
+
+  testWidgets('interlude dots match alignment and update progress', (
+    tester,
+  ) async {
+    final playback = await _pump(
+      tester,
+      state: const PlaybackState(
+        queue: [_song],
+        currentIndex: 0,
+        position: Duration(seconds: 2),
+        duration: Duration(seconds: 240),
+      ),
+    );
+
+    final dotsAt2s = tester.widget<InterludeDotsItem>(
+      find.byType(InterludeDotsItem),
+    );
+    expect(dotsAt2s.alignment, Alignment.center);
+    expect(dotsAt2s.progress, closeTo(0.2, 0.01));
+
+    playback.state = playback.state.copyWith(position: const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+
+    final dotsAt7s = tester.widget<InterludeDotsItem>(
+      find.byType(InterludeDotsItem),
+    );
+    expect(dotsAt7s.progress, closeTo(0.7, 0.01));
+  });
+
+  testWidgets('long wrapped lyric with translation does not overflow', (
+    tester,
+  ) async {
+    const longLyrics = Lyrics(
+      synced: true,
+      lines: [
+        LyricLine(
+          Duration(seconds: 10),
+          'Tik-Tak-Tok巻いて Bring&Bang&Born Tik-Tak-Tok 待って',
+          translation: '滴答滴答卷起来 等等我',
+        ),
+        LyricLine(Duration(seconds: 18), 'Next line'),
+      ],
+    );
+
+    await _pump(tester, lyrics: longLyrics);
+    expect(tester.takeException(), isNull);
+  });
 }

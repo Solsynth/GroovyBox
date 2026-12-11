@@ -285,6 +285,8 @@ class _TickProgressState extends State<_TickProgress> {
     if (oldWidget.tick != widget.tick) {
       oldWidget.tick?.listenable.removeListener(_onTick);
       _listen();
+    } else if (widget.tick == null && oldWidget.fallback != widget.fallback) {
+      _progress = widget.fallback.clamp(0.0, 1.0);
     }
   }
 
@@ -331,6 +333,8 @@ class InterludeDotsItem extends StatelessWidget {
     this.tick,
     this.onTap,
     this.dotColor,
+    this.alignment = Alignment.centerLeft,
+    this.padding = const EdgeInsets.symmetric(vertical: 16.0),
   });
 
   final bool isActive;
@@ -342,6 +346,8 @@ class InterludeDotsItem extends StatelessWidget {
   final LyricTick? tick;
   final VoidCallback? onTap;
   final Color? dotColor;
+  final AlignmentGeometry alignment;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -360,12 +366,12 @@ class InterludeDotsItem extends StatelessWidget {
           onTap: onTap,
           child: ClipRect(
             child: Align(
-              alignment: Alignment.centerLeft,
+              alignment: alignment,
               heightFactor: visibility,
               child: Opacity(
                 opacity: visibility,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16.0),
+                  padding: padding,
                   child: _TickProgress(
                     tick: tick,
                     fallback: progress,
@@ -381,7 +387,7 @@ class InterludeDotsItem extends StatelessWidget {
                                     )
                           : 1.0;
                       return Transform.scale(
-                        alignment: Alignment.centerLeft,
+                        alignment: alignment,
                         scale:
                             ui.lerpDouble(0.85, 1.0, visibility)! *
                             anticipation,

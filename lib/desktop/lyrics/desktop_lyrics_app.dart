@@ -272,19 +272,14 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
         ),
         child: DragToMoveArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              SolSpace.sm,
-              SolSpace.xxs,
-              SolSpace.sm,
-              SolSpace.xs,
-            ),
+            padding: const EdgeInsets.fromLTRB(SolSpace.sm, 3, SolSpace.sm, 4),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 // Keep the hover bar's height reserved so hovering never
                 // shifts the lyric line underneath the cursor.
                 SizedBox(
-                  height: 28,
+                  height: 26,
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 160),
                     curve: Curves.easeOutCubic,
@@ -307,7 +302,6 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
                     ),
                   ),
                 ),
-                const SizedBox(height: 2),
                 Expanded(
                   child: Align(
                     alignment: switch (style.align) {
@@ -514,22 +508,31 @@ class _CurrentLyricDisplay extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final child = _buildContent(scheme);
+    final alignment = switch (style.align) {
+      DesktopLyricsAlign.left => Alignment.centerLeft,
+      DesktopLyricsAlign.center => Alignment.center,
+      DesktopLyricsAlign.right => Alignment.centerRight,
+    };
 
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.12),
-            end: Offset.zero,
-          ).animate(animation),
-          child: child,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 200),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.12),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
         ),
+        child: child,
       ),
-      child: child,
     );
   }
 
@@ -555,13 +558,18 @@ class _CurrentLyricDisplay extends StatelessWidget {
         final progress = item.progressAt(position);
         switch (item) {
           case LyricInterludeEntry():
-            return Center(
+            final dotAlignment = switch (style.align) {
+              DesktopLyricsAlign.left => Alignment.centerLeft,
+              DesktopLyricsAlign.center => Alignment.center,
+              DesktopLyricsAlign.right => Alignment.centerRight,
+            };
+            return InterludeDotsItem(
               key: ValueKey('interlude:${current.id}:$index'),
-              child: InterludeDotsItem(
-                isActive: true,
-                progress: progress,
-                dotColor: dotColor,
-              ),
+              isActive: true,
+              progress: progress,
+              dotColor: dotColor,
+              alignment: dotAlignment,
+              padding: const EdgeInsets.symmetric(vertical: 4),
             );
           case LyricLineEntry(:final line):
             String? secondary;
@@ -587,8 +595,7 @@ class _CurrentLyricDisplay extends StatelessWidget {
                   unsungAlpha: 0.48,
                   sungAlpha: 1.0,
                   textAlign: style.align.textAlign,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
                 ),
                 if (secondary != null && secondary.isNotEmpty) ...[
                   const SizedBox(height: 3),
@@ -625,8 +632,7 @@ class _CurrentLyricDisplay extends StatelessWidget {
       children: [
         Text(
           primary,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+          maxLines: 1,
           textAlign: style.align.textAlign,
           style: primaryStyle,
         ),

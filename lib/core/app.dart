@@ -68,12 +68,12 @@ const kMiniPlayerMinWidth = 300.0;
 const kMiniPlayerMaxWidth = 480.0;
 
 /// Default geometry and resize bounds for the floating desktop lyrics window.
-const kDesktopLyricsWidth = 680.0;
-const kDesktopLyricsHeight = 124.0;
-const kDesktopLyricsMinWidth = 420.0;
-const kDesktopLyricsMaxWidth = 1200.0;
-const kDesktopLyricsMinHeight = 96.0;
-const kDesktopLyricsMaxHeight = 220.0;
+const kDesktopLyricsWidth = 540.0;
+const kDesktopLyricsHeight = 92.0;
+const kDesktopLyricsMinWidth = 340.0;
+const kDesktopLyricsMaxWidth = 1100.0;
+const kDesktopLyricsMinHeight = 76.0;
+const kDesktopLyricsMaxHeight = 200.0;
 
 /// The platform prefs store, opened in `main` and injected into the container.
 ///
