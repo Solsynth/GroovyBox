@@ -66,22 +66,42 @@ class ArtistDetailScreen extends ConsumerWidget {
         name: artistName,
         albums: list,
       ),
-      loading: () =>
-          const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (error, _) => Scaffold(
-        body: ContentFrame(
-          child: EmptyState(
-            icon: Symbols.error_rounded,
-            title: 'artistsDetailLoadError'.tr(),
-            message: describeServerError(error),
-            iconColor: Theme.of(context).colorScheme.error,
-            action: FilledButton(
-              onPressed: () => ref.invalidate(
-                artistAlbumsProvider((sourceId: sourceId, id: artistId)),
-              ),
-              child: Text('commonTryAgain'.tr()),
+      // Loading and failure are still this page: the way back must not
+      // disappear just because the source did not answer.
+      loading: () => _statusPage(
+        context,
+        const Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, _) => _statusPage(
+        context,
+        EmptyState(
+          icon: Symbols.error_rounded,
+          title: 'artistsDetailLoadError'.tr(),
+          message: describeServerError(error),
+          iconColor: Theme.of(context).colorScheme.error,
+          action: FilledButton(
+            onPressed: () => ref.invalidate(
+              artistAlbumsProvider((sourceId: sourceId, id: artistId)),
             ),
+            child: Text('commonTryAgain'.tr()),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// A page with no content yet keeps its top bar, so a failed or slow artist
+  /// load is never a dead end.
+  Widget _statusPage(BuildContext context, Widget child) {
+    return Scaffold(
+      body: ContentFrame(
+        child: PageScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: _ArtistTopBar(onBack: () => context.router.maybePop()),
+            ),
+            SliverFillRemaining(hasScrollBody: false, child: child),
+          ],
         ),
       ),
     );

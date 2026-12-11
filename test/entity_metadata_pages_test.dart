@@ -10,6 +10,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/screens/artists.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -160,6 +161,20 @@ void main() {
     expect(find.text('alternative rock'), findsOneWidget);
     // The fleet knows the record the library does not hold.
     expect(find.text('The Bends'), findsOneWidget);
+  });
+
+  testWidgets('a failed artist page still offers the way back', (tester) async {
+    await _pump(
+      tester,
+      const ArtistDetailScreen(sourceId: 'a', artistId: 'artist-1'),
+      [
+        artistAlbumsProvider((sourceId: 'a', id: 'artist-1'))
+            .overrideWith((ref) async => throw StateError('source is down')),
+      ],
+    );
+
+    // Failure replaces the body, not the page: the back control stays.
+    expect(find.byIcon(Symbols.chevron_left_rounded), findsOneWidget);
   });
 
   testWidgets('an album page shows the record description', (tester) async {
