@@ -370,6 +370,27 @@ void main() {
     expect(find.textContaining('Home'), findsWidgets);
   });
 
+  testWidgets('an Explore track row offers the song menu', (tester) async {
+    await _pump(tester);
+
+    await tester.enterText(find.byType(SearchBar), 'sunset');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explore'));
+    await tester.pumpAndSettle();
+
+    // Store tracks are not library rows, but they stream, so the same menu
+    // must offer the queue moves a held track does.
+    expect(find.text('Sunset Overdrive (Live)'), findsOneWidget);
+    await tester.tap(find.byTooltip('More').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Play now'), findsOneWidget);
+    expect(find.text('Play next'), findsOneWidget);
+    expect(find.text('Add to queue'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('adding a store result says so instead of offering again', (
     tester,
   ) async {

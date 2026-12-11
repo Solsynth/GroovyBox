@@ -1361,6 +1361,7 @@ class _ExploreResultsState extends ConsumerState<_ExploreResults> {
                             offsetY: 14,
                             child: _MultiColumnStoreSongsShelf(
                               songs: visibleSongs,
+                              fullQueue: songs,
                               storeNameOf: _storeName,
                             ),
                           ),
@@ -1385,6 +1386,8 @@ class _ExploreResultsState extends ConsumerState<_ExploreResults> {
                                 kind: CatalogKind.songs,
                                 id: song.id,
                                 playable: song,
+                                queue: songs,
+                                queueIndex: index,
                               ),
                             );
                           },
@@ -1621,10 +1624,12 @@ class _StoreCollectionCardState extends ConsumerState<_StoreCollectionCard> {
 /// Multi-column horizontal scrolling shelf for Explore tracks on wide screens.
 class _MultiColumnStoreSongsShelf extends StatelessWidget {
   final List<LibrarySong> songs;
+  final List<LibrarySong> fullQueue;
   final String? Function(String sourceId) storeNameOf;
 
   const _MultiColumnStoreSongsShelf({
     required this.songs,
+    required this.fullQueue,
     required this.storeNameOf,
   });
 
@@ -1662,6 +1667,8 @@ class _MultiColumnStoreSongsShelf extends StatelessWidget {
                     kind: CatalogKind.songs,
                     id: songs[i].id,
                     playable: songs[i],
+                    queue: fullQueue,
+                    queueIndex: i,
                     compact: true,
                   ),
               ],
@@ -1684,6 +1691,11 @@ class _StoreRow extends ConsumerStatefulWidget {
   final CatalogKind kind;
   final String id;
   final LibrarySong? playable;
+
+  /// The result list the row belongs to, so the menu can continue the store
+  /// run the row was drawn in instead of replacing the queue with one track.
+  final List<LibrarySong>? queue;
+  final int? queueIndex;
   final bool compact;
 
   const _StoreRow({
@@ -1696,6 +1708,8 @@ class _StoreRow extends ConsumerStatefulWidget {
     required this.id,
     this.store,
     this.playable,
+    this.queue,
+    this.queueIndex,
     this.compact = false,
   });
 
@@ -1735,8 +1749,13 @@ class _StoreRowState extends ConsumerState<_StoreRow> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final onTap = widget.playable == null ? null : _preview;
-    return Padding(
+    final song = widget.playable;
+    final config = SongMenuConfig(
+      queue: widget.queue,
+      queueIndex: widget.queueIndex,
+    );
+    final onTap = song == null ? null : _preview;
+    final row = Padding(
       padding: widget.compact
           ? EdgeInsets.zero
           : const EdgeInsets.symmetric(horizontal: SolSpace.md, vertical: 2),
@@ -1811,13 +1830,15 @@ class _StoreRowState extends ConsumerState<_StoreRow> {
                     ),
                   ),
                   const SizedBox(width: SolSpace.xs),
-                  if (widget.playable != null)
+                  if (song != null) ...[
                     IconButton(
                       tooltip: 'searchPlay'.tr(),
                       visualDensity: VisualDensity.compact,
                       onPressed: _preview,
                       icon: const Icon(Symbols.play_arrow_rounded, size: 20),
                     ),
+                    SongMoreMenuButton(song: song, config: config),
+                  ],
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 180),
                     transitionBuilder: (child, anim) =>
@@ -1852,6 +1873,8 @@ class _StoreRowState extends ConsumerState<_StoreRow> {
         ),
       ),
     );
+    if (song == null) return row;
+    return SongContextMenu(song: song, config: config, child: row);
   }
 
   void _preview() {
