@@ -133,6 +133,27 @@
   "settingsOnThisDeviceSubtitleEmpty": "Songs, lyrics and plays are kept locally.",
   "settingsRefreshEverything": "Refresh everything",
   "settingsRefreshEverythingSubtitle": "Reload albums, playlists and the random shelf from every library.",
+  "settingsReindexLibraries": "Reindex libraries",
+  "settingsReindexLibrariesSubtitle": "Rebuild this device's index from every connected library and local folder. Use it when albums, covers or tracks look out of date.",
+  "settingsReindexTitle": "Reindex every library?",
+  "settingsReindexMessage": "This device re-reads every connected library and local folder, repairs broken links and drops cached pages. A large library can take a while. Your music, accounts and playlists are not changed.",
+  "settingsReindexStart": "Reindex",
+  "settingsReindexRunning": "Reindexing…",
+  "settingsReindexReading": "Reindexing {}…",
+  "settingsReindexDone": {
+    "one": "Reindexed {} library: {} tracks.",
+    "other": "Reindexed {} libraries: {} tracks."
+  },
+  "settingsReindexPartial": {
+    "one": "Reindexed {} library with {} problems.",
+    "other": "Reindexed {} libraries with {} problems."
+  },
+  "settingsReindexFailuresTitle": "Reindex problems",
+  "settingsReindexUnavailable": "Reindexing needs the local library, which this device could not open.",
+  "settingsReindexOffline": "Connect to the internet to reindex this library.",
+  "settingsReindexCacheFailed": "Could not refresh the saved pages",
+  "settingsReindexFavourites": "favourites",
+  "localReindexFolderMissing": "The folder for {} is not available, so it was not reindexed.",
   "settingsSectionLyrics": "Lyrics",
   "settingsPronunciation": "Pronunciation",
   "settingsPronunciationSubtitle": "Show Romaji, Pinyin or Hangul readings under CJK lyrics.",

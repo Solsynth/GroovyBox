@@ -418,6 +418,14 @@ class LibraryCatalog {
     await _db.unlinkSource(sourceId);
   }
 
+  /// Drops links whose item a complete reindex of [sourceId] no longer saw,
+  /// returning how many were forgotten.
+  ///
+  /// The caller owns the "complete" claim: a whole-library enumeration makes
+  /// it safe, while an album walk does not.
+  Future<int> pruneLinks(String sourceId, Set<String> keep) =>
+      _db.pruneLinks(sourceId, keep);
+
   /// Songs the app knows about, whether or not a source still serves them.
   Future<int> trackCount() => _db.trackCount();
 

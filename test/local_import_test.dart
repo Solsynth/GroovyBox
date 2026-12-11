@@ -350,4 +350,85 @@ void main() {
       expect(Directory(internal.baseUrl).existsSync(), isTrue);
     },
   );
+
+  test(
+    'a rescan adopts files that appeared and drops those that left',
+    () async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final support = _tempMusic();
+      PathProviderPlatform.instance = _FakePathProvider(support);
+      final directory = await localMusicDirectory();
+      final folder = Directory(directory);
+
+      // Files put into the folder outside the importer: a chosen folder can be
+      // filled by the user, a restore, or another device.
+      _wav(folder, 'First.wav');
+      _wav(folder, 'Second.wav');
+
+      final service = LocalImportService(
+        database: db,
+        directory: directory,
+        lyrics: null,
+        onImported: () {},
+      );
+
+      final first = await service.rescan();
+      expect(first.scanned, 2);
+      expect(first.added, 2);
+      expect(first.removed, 0);
+      expect(first.failures, isEmpty);
+      expect(await db.localFileRows(), hasLength(2));
+      expect(await db.trackCount(), 2);
+      expect(await db.trackIdForLink(kLocalSourceId, 'First.wav'), isNotNull);
+
+      // Deleting a file behind the app's back must remove its row and its link,
+      // while the canonical track (and thus its history) stays.
+      File(p.join(directory, 'Second.wav')).deleteSync();
+      final second = await service.rescan();
+      expect(second.scanned, 1);
+      expect(second.added, 0);
+      expect(second.updated, 1);
+      expect(second.removed, 1);
+      expect(await db.localFileRows(), hasLength(1));
+      expect(await db.trackIdForLink(kLocalSourceId, 'Second.wav'), isNull);
+      expect(await db.trackCount(), 2);
+    },
+  );
+
+  test('a rescan leaves an unreadable file in the library', () async {
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+
+    final support = _tempMusic();
+    PathProviderPlatform.instance = _FakePathProvider(support);
+    final directory = await localMusicDirectory();
+
+    final service = LocalImportService(
+      database: db,
+      directory: directory,
+      lyrics: null,
+      onImported: () {},
+    );
+
+    _wav(Directory(directory), 'Corrupted Later.wav');
+    await service.rescan();
+    expect(
+      await db.trackIdForLink(kLocalSourceId, 'Corrupted Later.wav'),
+      isNotNull,
+    );
+
+    // The file is still on disk but its tags are gone. A tag read failure is
+    // not evidence that the song left the library, so its row must survive.
+    File(p.join(directory, 'Corrupted Later.wav')).writeAsBytesSync([0, 1, 2]);
+    final result = await service.rescan();
+    expect(result.scanned, 1);
+    expect(result.removed, 0);
+    expect(await db.localFileRows(), hasLength(1));
+    expect(
+      await db.trackIdForLink(kLocalSourceId, 'Corrupted Later.wav'),
+      isNotNull,
+    );
+  });
 }

@@ -132,6 +132,27 @@
   "settingsOnThisDeviceSubtitleEmpty": "歌曲、歌词与播放记录都保存在本地。",
   "settingsRefreshEverything": "全部刷新",
   "settingsRefreshEverythingSubtitle": "从每个曲库重新加载专辑、歌单与随机推荐。",
+  "settingsReindexLibraries": "重建曲库索引",
+  "settingsReindexLibrariesSubtitle": "从每个已连接的曲库和本地文件夹重建本设备的索引。在专辑、封面或歌曲显示异常时使用。",
+  "settingsReindexTitle": "重建所有曲库的索引？",
+  "settingsReindexMessage": "本设备将重新读取每个已连接的曲库和本地文件夹，修复损坏的链接并清除缓存的页面。大型曲库可能需要一些时间。你的音乐、账户和歌单不会改变。",
+  "settingsReindexStart": "重建索引",
+  "settingsReindexRunning": "正在重建索引…",
+  "settingsReindexReading": "正在重建 {} 的索引…",
+  "settingsReindexDone": {
+    "one": "已重建 {} 个曲库：{} 首歌曲。",
+    "other": "已重建 {} 个曲库：{} 首歌曲。"
+  },
+  "settingsReindexPartial": {
+    "one": "已重建 {} 个曲库，但有 {} 个问题。",
+    "other": "已重建 {} 个曲库，但有 {} 个问题。"
+  },
+  "settingsReindexFailuresTitle": "重建索引问题",
+  "settingsReindexUnavailable": "重建索引需要本地曲库，但本设备无法打开它。",
+  "settingsReindexOffline": "请连接互联网后再重建该曲库的索引。",
+  "settingsReindexCacheFailed": "无法刷新已保存的页面",
+  "settingsReindexFavourites": "收藏",
+  "localReindexFolderMissing": "{} 的文件夹不可用，因此未重建索引。",
   "settingsSectionLyrics": "歌词",
   "settingsPronunciation": "注音",
   "settingsPronunciationSubtitle": "在日文、韩文歌词下方显示罗马音、拼音或谚文读音。",

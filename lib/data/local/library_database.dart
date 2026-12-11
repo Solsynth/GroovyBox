@@ -672,6 +672,38 @@ class LibraryDatabase extends _$LibraryDatabase {
     return [for (final row in rows) row.externalId];
   }
 
+  /// Drops the links of one source whose item did not appear in a complete
+  /// enumeration of that source, returning how many were forgotten.
+  ///
+  /// Only safe when [keep] is the whole catalogue: a non-whole source can
+  /// legitimately hold a track no album or playlist list mentions, and pruning
+  /// there would turn a playable song into an orphan.
+  Future<int> pruneLinks(String sourceId, Set<String> keep) async {
+    final rows = await (select(
+      trackLinks,
+    )..where((link) => link.sourceId.equals(sourceId))).get();
+    final missing = [
+      for (final row in rows)
+        if (!keep.contains(row.externalId)) row.externalId,
+    ];
+    if (missing.isEmpty) return 0;
+    await transaction(() async {
+      // SQLite caps how many variables one statement may bind; a large
+      // catalogue would exceed it in one `IN`. Chunks keep a whole-library
+      // reindex working on a server with thousands of tracks.
+      for (var start = 0; start < missing.length; start += 400) {
+        final end = start + 400 < missing.length ? start + 400 : missing.length;
+        final chunk = missing.sublist(start, end);
+        await (delete(trackLinks)..where(
+              (link) =>
+                  link.sourceId.equals(sourceId) & link.externalId.isIn(chunk),
+            ))
+            .go();
+      }
+    });
+    return missing.length;
+  }
+
   /// The fingerprint of one track, or null when the row is gone.
   Future<String?> fingerprintOf(int trackId) async {
     final row = await (select(
@@ -1121,6 +1153,34 @@ class LibraryDatabase extends _$LibraryDatabase {
   Future<void> deleteLocalFiles(String sourceId) => (delete(
     localFiles,
   )..where((file) => file.sourceId.equals(sourceId))).go();
+
+  /// Forgets the rows of files that are no longer in a local library's folder,
+  /// together with the links that made them playable.
+  ///
+  /// Used by a rescan rather than by removal: the files were deleted outside
+  /// the app, so the index must stop naming them. Their canonical tracks stay,
+  /// exactly as they do when a server is removed, because lyrics and history
+  /// belong to the song and not to the copy.
+  Future<int> removeLocalFiles(String sourceId, Iterable<String> paths) async {
+    final missing = paths.toSet().toList();
+    if (missing.isEmpty) return 0;
+    await transaction(() async {
+      for (var start = 0; start < missing.length; start += 400) {
+        final end = start + 400 < missing.length ? start + 400 : missing.length;
+        final chunk = missing.sublist(start, end);
+        await (delete(trackLinks)..where(
+              (link) =>
+                  link.sourceId.equals(sourceId) & link.externalId.isIn(chunk),
+            ))
+            .go();
+        await (delete(localFiles)..where(
+              (file) => file.sourceId.equals(sourceId) & file.path.isIn(chunk),
+            ))
+            .go();
+      }
+    });
+    return missing.length;
+  }
 
   /// Exports all tracks, links, cached lyrics, and play events as a JSON-encodable map.
   ///

@@ -17,6 +17,7 @@ import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/reindex.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/audio_tuning.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
@@ -882,6 +883,7 @@ class _LibrarySection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final reindex = ref.watch(libraryReindexProvider);
     return _SettingsSection(
       title: 'settingsSectionLibrary'.tr(),
       child: Column(
@@ -904,6 +906,29 @@ class _LibrarySection extends ConsumerWidget {
           ),
           ListTile(
             contentPadding: _rowPadding,
+            leading: const Icon(Symbols.sync_rounded),
+            title: Text('settingsReindexLibraries'.tr()),
+            subtitle: Text(
+              reindex.running
+                  ? reindex.sourceName == null
+                        ? 'settingsReindexRunning'.tr()
+                        : 'settingsReindexReading'.tr(
+                            args: [reindex.sourceName!],
+                          )
+                  : 'settingsReindexLibrariesSubtitle'.tr(),
+            ),
+            trailing: reindex.running
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Symbols.chevron_right_rounded),
+            onTap: reindex.running
+                ? null
+                : () => _reindexLibraries(context, ref),
+          ),
+          ListTile(
+            contentPadding: _rowPadding,
             leading: const Icon(Symbols.refresh_rounded),
             title: Text('settingsRefreshEverything'.tr()),
             subtitle: Text('settingsRefreshEverythingSubtitle'.tr()),
@@ -913,6 +938,76 @@ class _LibrarySection extends ConsumerWidget {
               ref.invalidate(playlistsProvider);
               ref.invalidate(libraryDigestsProvider);
             },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Confirms and runs the maintenance pass, then reports what it found.
+  ///
+  /// The pass is slower than every other row on this page, so it is never
+  /// started by a stray tap: the dialog says what will be read and that the
+  /// user's music and accounts are untouched.
+  Future<void> _reindexLibraries(BuildContext context, WidgetRef ref) async {
+    final agreed = await _confirmAction(
+      context,
+      title: 'settingsReindexTitle'.tr(),
+      message: 'settingsReindexMessage'.tr(),
+      confirmLabel: 'settingsReindexStart'.tr(),
+    );
+    if (!agreed || !context.mounted) return;
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final result = await ref.read(libraryReindexProvider.notifier).run();
+    if (!context.mounted) return;
+
+    if (result.failures.isEmpty) {
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'settingsReindexDone'.plural(
+              result.libraries,
+              args: ['${result.libraries}', '${result.tracks}'],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          'settingsReindexPartial'.plural(
+            result.libraries,
+            args: ['${result.libraries}', '${result.failures.length}'],
+          ),
+        ),
+        action: SnackBarAction(
+          label: 'localImportShowErrors'.tr(),
+          onPressed: () => _showReindexFailures(context, result.failures),
+        ),
+      ),
+    );
+  }
+
+  void _showReindexFailures(BuildContext context, List<String> failures) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('settingsReindexFailuresTitle'.tr()),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final failure in failures) Text(failure)],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text('commonClose'.tr()),
           ),
         ],
       ),

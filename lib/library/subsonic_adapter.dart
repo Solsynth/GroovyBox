@@ -376,6 +376,7 @@ class SubsonicSource extends LibrarySource
   Stream<List<LibrarySong>> allSongBatches() async* {
     const pageSize = 500;
     var offset = 0;
+    final seen = <String>{};
     while (true) {
       final page = await _albums(
         limit: pageSize,
@@ -383,11 +384,19 @@ class SubsonicSource extends LibrarySource
         type: 'alphabeticalByName',
       );
       if (page.isEmpty) return;
-      for (final album in page) {
+      // A server may cap a page below what was asked for and still have more.
+      // The next request is what proves the catalogue ended, not a short page;
+      // the seen set is what keeps a backend that ignores `offset` from
+      // repeating one page forever.
+      final fresh = [
+        for (final album in page)
+          if (seen.add(album.id)) album,
+      ];
+      if (fresh.isEmpty) return;
+      for (final album in fresh) {
         final songs = await albumSongs(album.id);
         if (songs.isNotEmpty) yield songs;
       }
-      if (page.length < pageSize) return;
       offset += page.length;
     }
   }

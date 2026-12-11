@@ -66,6 +66,33 @@ class LocalImportResult {
   });
 }
 
+/// What one reindex pass over a Local Files library found.
+class LocalRescanResult {
+  /// Files the library's folder holds, including ones whose tags could not be
+  /// read: those keep the row they already had.
+  final int scanned;
+
+  /// Files newly discovered in the folder.
+  final int added;
+
+  /// Existing rows whose metadata was read again.
+  final int updated;
+
+  /// Rows dropped because their file is no longer in the folder.
+  final int removed;
+
+  /// One message per file that could not be read, already naming it.
+  final List<String> failures;
+
+  const LocalRescanResult({
+    this.scanned = 0,
+    this.added = 0,
+    this.updated = 0,
+    this.removed = 0,
+    this.failures = const [],
+  });
+}
+
 /// Copies picked audio files into one Local Files library, reads their tags and
 /// adopts them.
 class LocalImportService {
@@ -163,6 +190,135 @@ class LocalImportService {
       imported: imported,
       skipped: skipped,
       failures: failures,
+    );
+  }
+
+  /// Reads the library's folder again and rebuilds its index from what is
+  /// actually there.
+  ///
+  /// Import copies files in and records them once; this is the other half, for
+  /// the states that happen afterwards: a file removed outside the app, tags
+  /// edited by another program, a row left behind by a failed import, or a
+  /// database that lost a link. Files are not moved or copied here — the
+  /// folder is authoritative — and a file whose tags cannot be read keeps the
+  /// row it already had rather than disappearing from the library.
+  Future<LocalRescanResult> rescan() async {
+    final catalog = this.catalog;
+    final database = this.database;
+    if (catalog == null || database == null) {
+      return LocalRescanResult(failures: ['localImportUnavailable'.tr()]);
+    }
+
+    final root = Directory(directory);
+    if (!await root.exists()) {
+      return LocalRescanResult(
+        failures: [
+          'localReindexFolderMissing'.tr(args: [directory]),
+        ],
+      );
+    }
+
+    final existing = {
+      for (final row in await database.localFileRows(sourceId)) row.path: row,
+    };
+    final seen = <String>{};
+    final failures = <String>[];
+    var scanned = 0;
+    var added = 0;
+    var updated = 0;
+
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final relative = p.relative(entity.path, from: directory);
+      if (_isMaintenancePath(relative)) continue;
+      final extension = p
+          .extension(relative)
+          .replaceFirst('.', '')
+          .toLowerCase();
+      if (!kImportableExtensions.contains(extension)) continue;
+
+      // Counted as seen before it is read: a file that is still on disk must
+      // not lose its row because its tags happened to be unreadable this time.
+      seen.add(relative);
+      scanned++;
+      try {
+        final previous = existing[relative];
+        final metadata = await _readTags(entity);
+        final artPath = await _writeCover(entity, metadata);
+        final tags = _TaggedFile.of(
+          fallbackTitle: p.basenameWithoutExtension(entity.path),
+          metadata: metadata,
+          artPath: artPath,
+        );
+        final stat = await entity.stat();
+        final trackId = await catalog.adopt(tags.song(relative, sourceId));
+        await database.upsertLocalFile(
+          tags.fileRow(
+            sourceId: sourceId,
+            path: relative,
+            sizeBytes: stat.size,
+            addedAt: previous?.addedAt ?? stat.modified,
+          ),
+        );
+        if (previous == null) {
+          added++;
+        } else {
+          updated++;
+        }
+
+        final lyricSheet = tags.lyrics;
+        if (lyricSheet != null && !lyricSheet.isEmpty) {
+          // A hand-picked lyric is the user's answer, not the file's; a rescan
+          // repairs missing or file-owned copies without overwriting that
+          // choice.
+          final stored = await lyrics?.read(trackId);
+          if (stored == null ||
+              stored.origin == LyricsOrigin.none ||
+              stored.origin == LyricsOrigin.file) {
+            await lyrics?.write(trackId, lyricSheet, origin: LyricsOrigin.file);
+          }
+        }
+      } catch (error) {
+        debugPrint('[Import] Rescan of $relative: $error');
+        failures.add(
+          'localImportFailedFile'.tr(args: [p.basename(relative), '$error']),
+        );
+      }
+    }
+
+    // Anything the folder no longer holds is no longer part of this library.
+    // `seen` includes unreadable files, so a transient tag failure cannot
+    // delete a song that is still there.
+    final removedPaths = [
+      for (final path in existing.keys)
+        if (!seen.contains(path)) path,
+    ];
+    final removed = await database.removeLocalFiles(sourceId, removedPaths);
+    // A link without a row can be left by an older failed import; the folder
+    // is a complete answer, so links it did not name are stale too.
+    await database.pruneLinks(sourceId, seen);
+
+    if (added > 0 || updated > 0 || removed > 0) onImported();
+    return LocalRescanResult(
+      scanned: scanned,
+      added: added,
+      updated: updated,
+      removed: removed,
+      failures: failures,
+    );
+  }
+
+  /// A path that belongs to the library's own bookkeeping rather than its
+  /// music: extracted covers and staging copies.
+  ///
+  /// Hidden files are not skipped: a user's folder may legitimately hold one,
+  /// and a file the importer copied in must not lose its row just because its
+  /// name begins with a dot.
+  static bool _isMaintenancePath(String relative) {
+    final parts = p.split(relative);
+    if (parts.isEmpty) return true;
+    return parts.any(
+      (part) => part == kLocalArtDirectory || part == kLocalStagingDirectory,
     );
   }
 

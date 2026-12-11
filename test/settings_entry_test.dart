@@ -102,6 +102,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('reindexing asks before it reads every library', (tester) async {
+    await _pumpShell(tester, const Size(430, 860));
+    await tester.tap(find.byIcon(Symbols.settings));
+    await tester.pumpAndSettle();
+
+    final row = find.text('Reindex libraries');
+    await tester.scrollUntilVisible(
+      row,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('Reindex every library?'), findsOneWidget);
+    expect(
+      find.textContaining('Your music, accounts and playlists are not changed'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reindex every library?'), findsNothing);
+  });
+
   testWidgets('the translation row says an account is needed', (tester) async {
     await _pumpShell(tester, const Size(430, 860));
     await tester.tap(find.byIcon(Symbols.settings));
