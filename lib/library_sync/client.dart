@@ -15,6 +15,7 @@ class LibrarySyncException implements Exception {
     required this.code,
     required this.message,
     this.detail,
+    this.errors = const {},
     this.traceId,
   });
 
@@ -22,12 +23,28 @@ class LibrarySyncException implements Exception {
   final String code;
   final String message;
   final String? detail;
+
+  /// The server's per-field validation messages, keyed by field.
+  final Map<String, List<String>> errors;
   final String? traceId;
 
   bool get isUnauthorized => statusCode == 401;
 
   @override
-  String toString() => 'LibrarySyncException($statusCode $code): $message';
+  String toString() {
+    final reason = detail ?? _errorsSummary;
+    return reason == null
+        ? 'LibrarySyncException($statusCode $code): $message'
+        : 'LibrarySyncException($statusCode $code): $message — $reason';
+  }
+
+  String? get _errorsSummary {
+    if (errors.isEmpty) return null;
+    return [
+      for (final entry in errors.entries)
+        '${entry.key}: ${entry.value.join(' ')}',
+    ].join('; ');
+  }
 }
 
 /// A 401: the session must be refreshed once and the call retried.
@@ -36,6 +53,7 @@ class LibrarySyncUnauthorized extends LibrarySyncException {
     required super.code,
     required super.message,
     super.detail,
+    super.errors,
     super.traceId,
   }) : super(statusCode: 401);
 }
@@ -122,17 +140,20 @@ class LibrarySyncClient {
     var message = error.message ?? 'The sync request failed.';
     String? detail;
     String? traceId;
+    var errors = const <String, List<String>>{};
     if (body is Map) {
       code = body['code'] as String? ?? code;
       message = body['message'] as String? ?? message;
       detail = body['detail'] as String?;
       traceId = body['traceId'] as String?;
+      errors = _errorsOf(body['errors']);
     }
     if (status == 401) {
       return LibrarySyncUnauthorized(
         code: code,
         message: message,
         detail: detail,
+        errors: errors,
         traceId: traceId,
       );
     }
@@ -141,7 +162,21 @@ class LibrarySyncClient {
       code: code,
       message: message,
       detail: detail,
+      errors: errors,
       traceId: traceId,
     );
+  }
+
+  /// Reads the fleet ApiError's `errors` map: field name to messages.
+  static Map<String, List<String>> _errorsOf(Object? raw) {
+    if (raw is! Map) return const {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.value is List)
+          entry.key.toString(): [
+            for (final message in entry.value as List)
+              if (message is String) message,
+          ],
+    };
   }
 }

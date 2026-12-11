@@ -274,6 +274,35 @@ void main() {
     });
   });
 
+  test('a large delete queue is pushed in batches the server accepts', () async {
+    // Forgetting a source queues one link tombstone per song; a library can
+    // easily hold more than the server's maxBatch. They must not all travel in
+    // one push.
+    final deletes = [
+      for (var i = 0; i < 760; i++)
+        PendingDelete(
+          entity: 'link',
+          fields: {'source_id': 'apple-1', 'external_id': 'song-$i'},
+          deletedAt: '2026-12-11T16:25:45Z',
+        ),
+    ];
+    await deviceA.state.save(
+      deviceA.state.load().copyWith(pendingDeletes: deletes),
+    );
+
+    final result = await deviceA.run();
+    expect(result.error, isNull, reason: result.error);
+
+    final deletePushes = [
+      for (final push in server.pushes)
+        if (push.isNotEmpty &&
+            push.every((change) => change['kind'] == 'delete'))
+          push,
+    ];
+    expect(deletePushes.map((push) => push.length), [500, 260]);
+    expect(deviceA.state.load().pendingDeletes, isEmpty);
+  });
+
   test('device B adopts the track, lyrics and play device A pushed', () async {
     final trackId = await deviceA.catalog.adopt(
       const LibrarySong(

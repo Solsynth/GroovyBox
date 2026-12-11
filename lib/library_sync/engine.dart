@@ -155,7 +155,9 @@ class LibrarySyncEngine {
 
     // Deletes go first and alone: an entity batch that fails must not lose the
     // tombstone behind it, and the queue is cleared only once the server
-    // accepted it.
+    // accepted every chunk. A forgotten source can queue hundreds of links,
+    // which is why this is chunked like any other batch: the server rejects a
+    // push larger than its maxBatch.
     if (syncState.pendingDeletes.isNotEmpty) {
       final deletes = [
         for (final entry in syncState.pendingDeletes)
@@ -167,7 +169,14 @@ class LibrarySyncEngine {
             deletedAt: DateTime.tryParse(entry.deletedAt) ?? DateTime.now(),
           ),
       ];
-      await client.push(session, syncState.deviceId, deletes);
+      for (var start = 0; start < deletes.length; start += librarySyncBatch) {
+        final end = start + librarySyncBatch;
+        await client.push(
+          session,
+          syncState.deviceId,
+          deletes.sublist(start, end > deletes.length ? deletes.length : end),
+        );
+      }
       await state.save(state.load().copyWith(pendingDeletes: const []));
       sent += deletes.length;
     }
@@ -307,13 +316,17 @@ class LibrarySyncEngine {
 
     // Settings travel as one document keyed by the values themselves, so an
     // unchanged map produces nothing. They ride along in the last batch only:
-    // the snapshot saved afterwards must describe the whole run.
+    // the snapshot saved afterwards must describe the whole run. A full batch
+    // has no room for them, so they wait for the next run rather than pushing
+    // one change over the server's maxBatch.
     final values = readSettings();
     final previous = syncState.pushedSettings;
     final settingsDiffer = previous == null || !_sameSettings(previous, values);
     final exhausted = cut >= entries.length;
     final changes = [for (final entry in batch) entry.change];
-    if (settingsDiffer && exhausted) {
+    final settingsSent =
+        settingsDiffer && exhausted && changes.length < librarySyncBatch;
+    if (settingsSent) {
       changes.add(settingsChange(values));
     }
 
@@ -326,7 +339,7 @@ class LibrarySyncEngine {
     return _PushBatch(
       changes: changes,
       newestClock: boundary,
-      settings: settingsDiffer && exhausted ? values : null,
+      settings: settingsSent ? values : null,
       exhausted: exhausted,
     );
   }
