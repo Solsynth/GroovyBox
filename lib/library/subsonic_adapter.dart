@@ -393,12 +393,42 @@ class SubsonicSource extends LibrarySource
           if (seen.add(album.id)) album,
       ];
       if (fresh.isEmpty) return;
-      for (final album in fresh) {
-        final songs = await albumSongs(album.id);
-        if (songs.isNotEmpty) yield songs;
+      // A page is a list of album ids, and each album is one request. Reading
+      // them a few at a time removes most of the wall-clock cost without
+      // opening a socket per album on somebody's server.
+      for (var start = 0; start < fresh.length; start += 50) {
+        final end = start + 50 < fresh.length ? start + 50 : fresh.length;
+        for (final songs in await _albumSongsConcurrently(
+          fresh.sublist(start, end),
+        )) {
+          if (songs.isNotEmpty) yield songs;
+        }
       }
       offset += page.length;
     }
+  }
+
+  /// Reads [albums]' tracklists with a few requests in flight.
+  Future<List<List<LibrarySong>>> _albumSongsConcurrently(
+    List<LibraryAlbum> albums,
+  ) async {
+    final results = List<List<LibrarySong>>.filled(
+      albums.length,
+      const <LibrarySong>[],
+    );
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final index = next++;
+        if (index >= albums.length) return;
+        results[index] = await albumSongs(albums[index].id);
+      }
+    }
+
+    await Future.wait([
+      for (var index = 0; index < 8 && index < albums.length; index++) worker(),
+    ]);
+    return results;
   }
 
   /// `getSimilarSongs2`: the server's own neighbours for a track.

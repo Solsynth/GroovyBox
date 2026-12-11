@@ -433,6 +433,12 @@ class LibraryCatalog {
   /// entries go with it.
   Future<int> pruneOrphanTracks() => _db.pruneOrphanTracks();
 
+  /// Empties the song index so a reindex can rebuild it from the sources.
+  ///
+  /// Local Files rows are left in place: the folder is their catalogue, and
+  /// adopting those rows again is what makes a reset instant for local music.
+  Future<({int tracks, int links})> clearSongIndex() => _db.clearSongIndex();
+
   /// Songs the app knows about, whether or not a source still serves them.
   Future<int> trackCount() => _db.trackCount();
 

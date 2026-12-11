@@ -117,15 +117,15 @@ void main() {
 
     await tester.tap(row);
     await tester.pumpAndSettle();
-    expect(find.text('Reindex every library?'), findsOneWidget);
+    expect(find.text("Rebuild every library's index?"), findsOneWidget);
     expect(
-      find.textContaining('Your files, accounts and playlists are not changed'),
+      find.textContaining('Music on your servers and in local folders'),
       findsOneWidget,
     );
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Reindex every library?'), findsNothing);
+    expect(find.text("Rebuild every library's index?"), findsNothing);
   });
 
   testWidgets('the translation row says an account is needed', (tester) async {

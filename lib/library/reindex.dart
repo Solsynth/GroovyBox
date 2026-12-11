@@ -3,9 +3,8 @@
 /// The local library fills itself as the user browses: a read adopts the songs
 /// it saw, and a row left behind by a failed import or an edited tag can keep a
 /// page looking wrong long after the library itself changed. A reindex is the
-/// deliberate answer — every connected library is read again, local folders are
-/// walked from disk, and the links and cached pages built on the old answers
-/// are replaced.
+/// deliberate answer — the old song index is cleared, then every connected
+/// library is read again into a clean one.
 library;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -14,10 +13,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../core/connectivity.dart';
 import '../widgets/common.dart';
 import 'catalog.dart';
-import 'local_import.dart';
 import 'local_library.dart';
 import 'models.dart';
-import 'plugins/plugin_host.dart';
 import 'providers.dart';
 import 'source.dart';
 import 'store.dart';
@@ -30,10 +27,10 @@ class LibraryReindexResult {
   /// Distinct tracks the pass found across them.
   final int tracks;
 
-  /// Stale links dropped, including local files that left their folder.
+  /// Links cleared with the old index before the rebuild.
   final int removedLinks;
 
-  /// Canonical songs forgotten because no connected library can serve them.
+  /// Canonical song records cleared with the old index before the rebuild.
   final int removedTracks;
 
   /// Problems that did not stop the rest of the pass, already naming the
@@ -75,12 +72,16 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
   @override
   LibraryReindexState build() => const LibraryReindexState();
 
-  /// Reads every connected library and rebuilds the links the device keeps.
+  /// Empties the song index, then reads every connected library back into it.
   ///
-  /// Local folders are walked from disk because their rows are the index;
-  /// remote libraries are enumerated album by album and playlist by playlist,
-  /// adopting every track. A source that fails is reported and the pass moves
-  /// on, so one dead server cannot make the button useless for the rest.
+  /// A reset is faster and more trustworthy than trying to repair individual
+  /// rows: there is no old link to compare, no stale metadata to keep, and the
+  /// resulting index is exactly what the libraries describe now. Local Files
+  /// rows survive because they are the local catalogue, not a remote cache;
+  /// they are adopted again without parsing every file's tags.
+  ///
+  /// A source that fails is reported and the pass moves on, so one dead server
+  /// cannot make the button useless for the rest.
   Future<LibraryReindexResult> run() async {
     if (state.running) {
       return state.lastResult ??
@@ -96,7 +97,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     final failures = <String>[];
     var libraries = 0;
     var tracks = 0;
-    var removed = 0;
+    var removedLinks = 0;
     var removedTracks = 0;
 
     state = const LibraryReindexState(running: true);
@@ -118,8 +119,31 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
       return result;
     }
 
-    for (var index = 0; index < configs.length; index++) {
-      final config = configs[index];
+    // The old answers are what the reset is replacing, so no read may replay
+    // them underneath the new pass. One sweep also covers plugin providers,
+    // whose cache lives under a provider scope rather than a connection id.
+    try {
+      await cache?.clear();
+    } catch (error) {
+      failures.add('${'settingsReindexCacheFailed'.tr()}: $error');
+    }
+
+    try {
+      final cleared = await catalog.clearSongIndex();
+      removedTracks = cleared.tracks;
+      removedLinks = cleared.links;
+    } catch (error) {
+      final result = LibraryReindexResult(
+        libraries: 0,
+        tracks: 0,
+        removedLinks: 0,
+        failures: [...failures, '${'settingsReindexResetFailed'.tr()}: $error'],
+      );
+      state = LibraryReindexState(lastResult: result);
+      return result;
+    }
+
+    for (final config in configs) {
       final source = sources[config.id];
       if (source == null) {
         failures.add(
@@ -135,20 +159,10 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
 
       if (source is LocalLibrarySource) {
         try {
-          final service = await ref.read(
-            localImportServiceProvider(source.id).future,
-          );
-          if (service == null) {
-            failures.add(
-              '${source.displayName}: ${'commonLibraryUnreachable'.tr()}',
-            );
-            continue;
-          }
-          final result = await service.rescan();
+          final songs = await source.allSongs();
+          await catalog.adoptAll(songs);
           libraries++;
-          tracks += result.scanned;
-          removed += result.removed;
-          failures.addAll(result.failures);
+          tracks += songs.length;
         } catch (error) {
           failures.add('${source.displayName}: ${describeServerError(error)}');
         }
@@ -161,36 +175,13 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
       }
 
       try {
-        // The enumeration is the new answer, so the cached one must not be
-        // replayed underneath it. A plugin caches under its provider rather
-        // than the connection, so that scope has to go too.
-        await cache?.invalidateScope(source.id);
-        if (source.kind == LibraryKind.plugin) {
-          final providerId = source.config.auth['providerId'];
-          if (providerId != null && providerId.isNotEmpty) {
-            await cache?.invalidateScope(
-              PluginHost.cacheScopeFor(source.config.baseUrl, providerId),
-            );
-          }
-        }
         final result = await _reindexRemote(source, catalog);
         libraries++;
         tracks += result.tracks;
-        removed += result.removed;
         failures.addAll(result.failures);
       } catch (error) {
         failures.add('${source.displayName}: ${describeServerError(error)}');
       }
-    }
-
-    // A song that no source can serve after the links were rebuilt is a record
-    // of something every library has lost. Removing it also removes the
-    // lyrics, plays and playlist entries that hang off it: they describe a
-    // song this device can no longer play.
-    try {
-      removedTracks = await catalog.pruneOrphanTracks();
-    } catch (error) {
-      failures.add('${'settingsReindexPruneFailed'.tr()}: $error');
     }
 
     // Every list page was drawn from the old index and old snapshots; rebuild
@@ -211,7 +202,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     final result = LibraryReindexResult(
       libraries: libraries,
       tracks: tracks,
-      removedLinks: removed,
+      removedLinks: removedLinks,
       removedTracks: removedTracks,
       failures: failures,
     );
@@ -219,8 +210,8 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     return result;
   }
 
-  /// Reads one remote library's holdings and refreshes its links.
-  Future<({int tracks, int removed, List<String> failures})> _reindexRemote(
+  /// Reads one remote library's holdings into the reset index.
+  Future<({int tracks, List<String> failures})> _reindexRemote(
     LibrarySource source,
     LibraryCatalog catalog,
   ) async {
@@ -258,16 +249,14 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
       }
     }
 
-    // Only a whole-library enumeration is complete enough to say what is gone.
-    // A store can hold a track that no album or playlist lists, and pruning
-    // there would turn a playable song into an orphan.
-    final removed = source is WholeLibrarySource
-        ? await catalog.pruneLinks(source.id, seen)
-        : 0;
-    return (tracks: seen.length, removed: removed, failures: failures);
+    return (tracks: seen.length, failures: failures);
   }
 
   /// Walks a library's album pages and reads every album's tracklist.
+  ///
+  /// Albums within a page are read a few at a time: one round trip per album
+  /// made a small library take minutes on a distant server, and the pages
+  /// themselves already keep the walk ordered.
   Future<void> _walkAlbums(
     LibrarySource source,
     Future<void> Function(Iterable<LibrarySong> songs) take,
@@ -279,10 +268,14 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     while (true) {
       final page = await source.albums(limit: pageSize, offset: offset);
       if (page.isEmpty) break;
-      var fresh = 0;
-      for (final album in page) {
-        if (!seenAlbums.add('${album.sourceId}\u0000${album.id}')) continue;
-        fresh++;
+      final fresh = [
+        for (final album in page)
+          if (seenAlbums.add('${album.sourceId}\u0000${album.id}')) album,
+      ];
+      // A backend that ignores `offset` returns the same page forever; with no
+      // new album in it, there is nothing left to walk.
+      if (fresh.isEmpty) break;
+      await _forEachLimited(fresh, 8, (album) async {
         try {
           await take(await source.albumSongs(album.id));
         } catch (error) {
@@ -291,10 +284,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
             '${describeServerError(error)}',
           );
         }
-      }
-      // A backend that ignores `offset` returns the same page forever; with no
-      // new album in it, there is nothing left to walk.
-      if (fresh == 0) break;
+      });
       offset += page.length;
     }
   }
@@ -307,7 +297,7 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
     List<String> failures,
   ) async {
     final playlists = await source.playlists();
-    for (final playlist in playlists) {
+    await _forEachLimited(playlists, 6, (playlist) async {
       try {
         await take(await source.playlistSongs(playlist.id));
       } catch (error) {
@@ -316,6 +306,32 @@ class LibraryReindex extends Notifier<LibraryReindexState> {
           '${describeServerError(error)}',
         );
       }
+    });
+  }
+
+  /// Runs [action] over [items] with no more than [workers] in flight.
+  ///
+  /// Kept small on purpose: the point is to hide one round trip behind
+  /// another, not to open a hundred sockets against somebody's server.
+  Future<void> _forEachLimited<T>(
+    Iterable<T> items,
+    int workers,
+    Future<void> Function(T item) action,
+  ) async {
+    final queue = items.toList();
+    if (queue.isEmpty) return;
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final index = next++;
+        if (index >= queue.length) return;
+        await action(queue[index]);
+      }
     }
+
+    await Future.wait([
+      for (var index = 0; index < workers && index < queue.length; index++)
+        worker(),
+    ]);
   }
 }

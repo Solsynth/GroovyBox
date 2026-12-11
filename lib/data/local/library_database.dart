@@ -718,6 +718,25 @@ class LibraryDatabase extends _$LibraryDatabase {
     updates: {tracks},
   );
 
+  /// Empties the song index before a reindex rebuilds it, returning how many
+  /// tracks and links were cleared.
+  ///
+  /// Local file rows stay: they are the Local Files library's own catalogue,
+  /// not a cache of a server answer, and a rebuild adopts them again without
+  /// reading every file's tags. Everything hanging off a canonical track —
+  /// lyrics, plays, hearts and playlist entries — goes with the tracks.
+  Future<({int tracks, int links})> clearSongIndex() async {
+    final trackRows = await customSelect('SELECT COUNT(*) AS n FROM tracks')
+        .getSingle();
+    final linkRows = await customSelect('SELECT COUNT(*) AS n FROM track_links')
+        .getSingle();
+    await transaction(() async {
+      await delete(trackLinks).go();
+      await delete(tracks).go();
+    });
+    return (tracks: trackRows.read<int>('n'), links: linkRows.read<int>('n'));
+  }
+
   /// The fingerprint of one track, or null when the row is gone.
   Future<String?> fingerprintOf(int trackId) async {
     final row = await (select(

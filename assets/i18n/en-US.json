@@ -134,19 +134,19 @@
   "settingsRefreshEverything": "Refresh everything",
   "settingsRefreshEverythingSubtitle": "Reload albums, playlists and the random shelf from every library.",
   "settingsReindexLibraries": "Reindex libraries",
-  "settingsReindexLibrariesSubtitle": "Rebuild this device's index from every connected library and local folder. Use it when albums, covers or tracks look out of date.",
-  "settingsReindexTitle": "Reindex every library?",
-  "settingsReindexMessage": "This device re-reads every connected library and local folder, repairs broken links and drops cached pages. Songs that no connected library can play any more are removed from this device, together with their cached lyrics and play history. A large library can take a while. Your files, accounts and playlists are not changed.",
-  "settingsReindexStart": "Reindex",
-  "settingsReindexRunning": "Reindexing…",
-  "settingsReindexReading": "Reindexing {}…",
+  "settingsReindexLibrariesSubtitle": "Clear this device's song index and rebuild it from every connected library. Use it when albums, covers or tracks look out of date.",
+  "settingsReindexTitle": "Rebuild every library's index?",
+  "settingsReindexMessage": "This device clears its stored songs, cached lyrics, play history and cached pages, then reads every connected library to build a fresh index. Music on your servers and in local folders, and your accounts, are not deleted. A large library can take a while.",
+  "settingsReindexStart": "Rebuild index",
+  "settingsReindexRunning": "Rebuilding the index…",
+  "settingsReindexReading": "Rebuilding {}…",
   "settingsReindexDone": {
     "one": "Reindexed {} library: {} tracks.",
     "other": "Reindexed {} libraries: {} tracks."
   },
   "settingsReindexDonePruned": {
-    "one": "Reindexed {} library: {} tracks, {} unplayable song removed.",
-    "other": "Reindexed {} libraries: {} tracks, {} unplayable songs removed."
+    "one": "Reindexed {} library: {} tracks. Cleared {} old record.",
+    "other": "Reindexed {} libraries: {} tracks. Cleared {} old records."
   },
   "settingsReindexPartial": {
     "one": "Reindexed {} library with {} problems.",
@@ -156,7 +156,7 @@
   "settingsReindexUnavailable": "Reindexing needs the local library, which this device could not open.",
   "settingsReindexOffline": "Connect to the internet to reindex this library.",
   "settingsReindexCacheFailed": "Could not refresh the saved pages",
-  "settingsReindexPruneFailed": "Could not remove songs that are no longer linked",
+  "settingsReindexResetFailed": "Could not clear the old song index",
   "settingsReindexFavourites": "favourites",
   "localReindexFolderMissing": "The folder for {} is not available, so it was not reindexed.",
   "settingsSectionLyrics": "Lyrics",

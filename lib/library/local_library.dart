@@ -80,6 +80,12 @@ class LocalLibrarySource extends LibrarySource implements SimilarSource {
 
   Future<List<LocalFileRow>> _rows() => database.localFileRows(id);
 
+  /// Every imported song in one read, used by a reindex to restore the local
+  /// index from rows it did not have to parse tags for again.
+  Future<List<LibrarySong>> allSongs() async => [
+    for (final row in await _rows()) _songOf(row),
+  ];
+
   @override
   Future<LibraryAlbum?> album(String albumId) async {
     final members = [

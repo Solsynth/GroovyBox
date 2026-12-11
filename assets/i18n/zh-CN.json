@@ -133,9 +133,9 @@
   "settingsRefreshEverything": "全部刷新",
   "settingsRefreshEverythingSubtitle": "从每个曲库重新加载专辑、歌单与随机推荐。",
   "settingsReindexLibraries": "重建曲库索引",
-  "settingsReindexLibrariesSubtitle": "从每个已连接的曲库和本地文件夹重建本设备的索引。在专辑、封面或歌曲显示异常时使用。",
+  "settingsReindexLibrariesSubtitle": "清除本设备的歌曲索引，并从每个已连接的曲库重新构建。在专辑、封面或歌曲显示异常时使用。",
   "settingsReindexTitle": "重建所有曲库的索引？",
-  "settingsReindexMessage": "本设备将重新读取每个已连接的曲库和本地文件夹，修复损坏的链接并清除缓存的页面。任何已连接曲库都无法再播放的歌曲会从本设备移除，连同其缓存的歌词和播放历史。大型曲库可能需要一些时间。你的文件、账户和歌单不会改变。",
+  "settingsReindexMessage": "本设备将清除已存储的歌曲、缓存歌词、播放历史与缓存页面，然后重新读取每个已连接的曲库来构建全新索引。服务器和本地文件夹中的音乐以及你的账户不会被删除。大型曲库可能需要一些时间。",
   "settingsReindexStart": "重建索引",
   "settingsReindexRunning": "正在重建索引…",
   "settingsReindexReading": "正在重建 {} 的索引…",
@@ -144,8 +144,8 @@
     "other": "已重建 {} 个曲库：{} 首歌曲。"
   },
   "settingsReindexDonePruned": {
-    "one": "已重建 {} 个曲库：{} 首歌曲，移除了 {} 首无法再播放的歌曲。",
-    "other": "已重建 {} 个曲库：{} 首歌曲，移除了 {} 首无法再播放的歌曲。"
+    "one": "已重建 {} 个曲库：{} 首歌曲。清除了 {} 条旧记录。",
+    "other": "已重建 {} 个曲库：{} 首歌曲。清除了 {} 条旧记录。"
   },
   "settingsReindexPartial": {
     "one": "已重建 {} 个曲库，但有 {} 个问题。",
@@ -155,7 +155,7 @@
   "settingsReindexUnavailable": "重建索引需要本地曲库，但本设备无法打开它。",
   "settingsReindexOffline": "请连接互联网后再重建该曲库的索引。",
   "settingsReindexCacheFailed": "无法刷新已保存的页面",
-  "settingsReindexPruneFailed": "无法移除已无关联的歌曲",
+  "settingsReindexResetFailed": "无法清除旧的歌曲索引",
   "settingsReindexFavourites": "收藏",
   "localReindexFolderMissing": "{} 的文件夹不可用，因此未重建索引。",
   "settingsSectionLyrics": "歌词",
