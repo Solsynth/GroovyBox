@@ -11,10 +11,13 @@ import 'package:groovy_box/desktop/lyrics/window.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/lyric_widgets.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/transport.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -100,7 +103,8 @@ class _DesktopLyricsHomeState extends ConsumerState<DesktopLyricsHome> {
 /// current lyric line (plus optional translation/pronunciation) is rendered with
 /// readable drop shadows. Hovering reveals a translucent backdrop, the track
 /// title/artwork, and quick playback controls (previous, play/pause, next,
-/// translation toggle, and close), while allowing the user to drag the window.
+/// favourite, translation toggle, and close), while allowing the user to drag
+/// the window.
 class DesktopLyricsView extends ConsumerStatefulWidget {
   /// Optional override for closing the view (useful in widget tests).
   final VoidCallback? onClose;
@@ -442,6 +446,8 @@ class _HoverControlBar extends ConsumerWidget {
           icon: const Icon(Symbols.skip_next_rounded, size: 17),
           onPressed: current == null ? null : controller.next,
         ),
+        if (current != null && !current.isRadio)
+          _FavouriteButton(song: current),
         _HoverIconButton(
           tooltip: 'playerDesktopLyricsTranslationToggle'.tr(),
           color: showTranslation ? accent : Colors.white70,
@@ -455,6 +461,60 @@ class _HoverControlBar extends ConsumerWidget {
           onPressed: onClose,
         ),
       ],
+    );
+  }
+}
+
+/// The current track's heart, read and written through the same providers as
+/// every other surface so the desktop lyrics window and the player page never
+/// disagree about a favourite.
+class _FavouriteButton extends ConsumerStatefulWidget {
+  final LibrarySong song;
+
+  const _FavouriteButton({required this.song});
+
+  @override
+  ConsumerState<_FavouriteButton> createState() => _FavouriteButtonState();
+}
+
+class _FavouriteButtonState extends ConsumerState<_FavouriteButton> {
+  /// One tap at a time: the deciding read and both writes are one action to the
+  /// reader, and a second tap while the first is in flight would undo it.
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final source = ref.read(librarySourceByIdProvider)[widget.song.sourceId];
+      final actions = SongActions(
+        source is RatedSource ? source : null,
+        source is ExtendableSource ? source : null,
+        widget.song,
+      );
+      await SongActionsRunner.toggleFavourite(context, actions);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Nothing to say yet reads as "not a favourite"; the write's invalidation
+    // is what redraws this heart with the value now on record.
+    final favourited = ref.watch(
+      solarFavouriteStateProvider(widget.song)
+          .select((value) => value.value ?? false),
+    );
+    return _HoverIconButton(
+      tooltip: favourited ? 'playerFavourited'.tr() : 'playerFavourite'.tr(),
+      color: favourited ? Theme.of(context).colorScheme.error : Colors.white70,
+      icon: Icon(
+        favourited ? Symbols.favorite_rounded : Symbols.favorite_border_rounded,
+        size: 15,
+        fill: favourited ? 1 : null,
+      ),
+      onPressed: _busy ? null : _toggle,
     );
   }
 }
