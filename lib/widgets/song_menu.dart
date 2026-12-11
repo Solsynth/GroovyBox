@@ -4,12 +4,14 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_navigation.dart';
+import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -56,6 +58,12 @@ class SongMenuConfig {
   /// can ask first; without this flag the same command would appear twice.
   final bool showDownload;
 
+  /// Whether the generic "Adjust match" item is offered for this song.
+  ///
+  /// Pages that supply their own cloud-record-aware match action in
+  /// [extraItems] (e.g. Solink Favourites, Pulsar playlists) set this to false.
+  final bool showMatchAction;
+
   /// Extra page-specific actions offered above the destructive remove section
   /// (e.g. adjusting a cloud favourite's matched recording).
   final List<SongMenuItem> extraItems;
@@ -66,6 +74,7 @@ class SongMenuConfig {
     this.removeLabel,
     this.onRemove,
     this.showDownload = true,
+    this.showMatchAction = true,
     this.extraItems = const [],
   });
 }
@@ -140,6 +149,23 @@ List<List<SongMenuItem>> buildSongMenuSections(
 
   void openReviews() {
     unawaited(showTrackReviewsSheet(context, song));
+  }
+
+  void openMatchSheet() {
+    unawaited(
+      EntityMatchSheet.showSong(
+        context,
+        matchKey: ManualMatches.songKey(song.sourceId, song.id),
+        referenceTitle: song.title,
+        referenceSubtitle: song.artist,
+        referenceSourceId: song.sourceId,
+        referenceArtId: song.artId,
+        referenceDurationSeconds: song.duration > Duration.zero
+            ? song.duration.inSeconds
+            : null,
+        currentSong: song,
+      ),
+    );
   }
 
   void download() {
@@ -241,6 +267,16 @@ List<List<SongMenuItem>> buildSongMenuSections(
 
   if (config.extraItems.isNotEmpty) {
     add(config.extraItems);
+  } else if (config.showMatchAction &&
+      !song.isRadio &&
+      song.sourceId.isNotEmpty) {
+    add([
+      SongMenuItem(
+        label: 'favouriteMatchTitle'.tr(),
+        icon: Symbols.tune_rounded,
+        onSelected: openMatchSheet,
+      ),
+    ]);
   }
 
   add([

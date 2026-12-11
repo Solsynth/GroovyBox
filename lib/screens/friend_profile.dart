@@ -57,6 +57,7 @@ class FriendProfileScreen extends ConsumerWidget {
 
     return Scaffold(
       body: RefreshIndicator(
+        edgeOffset: MediaQuery.paddingOf(context).top,
         onRefresh: refreshAll,
         child: ContentFrame(
           child: PageListView(

@@ -263,6 +263,8 @@
   "favouriteMatchEmpty": "未找到候选曲目，请尝试其他关键词。",
   "favouriteMatchUpdated": "已更新「{}」的匹配",
   "favouriteMatchFailedTooltip": "匹配失败 — 点击手动匹配",
+  "matchReferenceEntry": "原始条目",
+  "matchUsingOriginal": "当前使用原始来源",
   "playerUnknownArtist": "未知艺术家",
   "playerClose": "关闭",
   "playerQueueShow": "显示队列",

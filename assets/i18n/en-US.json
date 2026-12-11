@@ -264,6 +264,8 @@
   "favouriteMatchEmpty": "No candidates found. Try a different search.",
   "favouriteMatchUpdated": "Updated match for {}",
   "favouriteMatchFailedTooltip": "Lookup failed — tap to match manually",
+  "matchReferenceEntry": "Original entry",
+  "matchUsingOriginal": "Using original source",
   "playerUnknownArtist": "Unknown artist",
   "playerClose": "Close",
   "playerQueueShow": "Show queue",

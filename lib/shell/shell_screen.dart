@@ -152,8 +152,11 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
 
     return Scaffold(
       body: SafeArea(
+        // Let pages paint edge-to-edge behind the status bar (for full-bleed
+        // ambient headers like the artist backdrop); [PageScrollView] and
+        // [PageListView] reserve the top inset for their scrolling content.
+        top: false,
         bottom: false,
-        top: !isDesktop,
         child: Stack(
           children: [
             Positioned.fill(child: compactPage),

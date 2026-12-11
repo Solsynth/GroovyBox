@@ -9,6 +9,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -262,6 +263,20 @@ List<List<CollectionMenuItem>> buildAlbumMenuSections(
               )
             : null,
       ),
+      CollectionMenuItem(
+        label: 'favouriteMatchTitle'.tr(),
+        icon: Symbols.tune_rounded,
+        onSelected: () => unawaited(
+          EntityMatchSheet.showAlbum(
+            context,
+            target: (sourceId: album.sourceId, id: album.id),
+            albumTitle: album.name,
+            artistName: album.artist,
+            artId: album.artId,
+            year: album.year,
+          ),
+        ),
+      ),
     ],
   ];
 }
@@ -350,6 +365,18 @@ List<List<CollectionMenuItem>> buildArtistMenuSections(
         label: 'playerAddToPlaylist'.tr(),
         icon: Symbols.playlist_add_rounded,
         onSelected: () => run(addToPlaylist),
+      ),
+      CollectionMenuItem(
+        label: 'favouriteMatchTitle'.tr(),
+        icon: Symbols.tune_rounded,
+        onSelected: () => unawaited(
+          EntityMatchSheet.showArtist(
+            context,
+            target: (sourceId: artist.sourceId, id: artist.id),
+            artistName: artist.name,
+            artId: artist.artId,
+          ),
+        ),
       ),
     ],
   ];

@@ -614,6 +614,7 @@ class _CloudFavouriteRow extends ConsumerWidget {
         // it on touch and win on some platforms, leaving the menu unreachable;
         // the removal it used to run is the menu's last item instead.
         showMenu: onLongPress != null,
+        showMatchAction: false,
         removeLabel: onLongPress == null
             ? null
             : 'libraryCloudFavouriteRemove'.tr(),

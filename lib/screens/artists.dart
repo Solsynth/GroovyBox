@@ -5,6 +5,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
+import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -15,6 +16,7 @@ import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
@@ -109,8 +111,10 @@ class _BodyState extends ConsumerState<_Body> {
   /// Songs of the first album that answered, as the page's top tracks.
   ///
   /// Held once loaded: a rebuild on every hero redraw must not re-ask the
-  /// network for a list it already has.
+  /// network for a list it already has. Reset whenever the first album changes
+  /// (e.g. after switching the artist's manual match).
   List<LibrarySong>? _topTracks;
+  String? _topTracksAlbumKey;
 
   /// Vertical scroll offset driving the ambient backdrop parallax without
   /// rebuilding the page's sliver tree.
@@ -167,8 +171,14 @@ class _BodyState extends ConsumerState<_Body> {
 
   @override
   Widget build(BuildContext context) {
+    final matchedArtist = ref.watch(
+      manualMatchesProvider.select(
+        (state) =>
+            state.artists[ManualMatches.artistKey(widget.sourceId, widget.artistId)],
+      ),
+    );
     final albums = widget.albums;
-    final artist = _name;
+    final artist = matchedArtist?.name ?? _name;
     final wide = MediaQuery.sizeOf(context).width >= 768;
 
     // The artist's own picture, as the library that listed them draws it on
@@ -187,9 +197,12 @@ class _BodyState extends ConsumerState<_Body> {
     final fallbackAlbumArt = albums
         .where((album) => album.artId != null && album.artId!.isNotEmpty)
         .firstOrNull;
-    final artId = listed?.artId ?? fallbackAlbumArt?.artId;
+    final artId = matchedArtist?.artId ?? listed?.artId ?? fallbackAlbumArt?.artId;
     final artSourceId =
-        listed?.coverSourceId ?? fallbackAlbumArt?.sourceId ?? widget.sourceId;
+        matchedArtist?.coverSourceId ??
+        listed?.coverSourceId ??
+        fallbackAlbumArt?.sourceId ??
+        widget.sourceId;
     final source = ref.watch(librarySourceByIdProvider)[widget.sourceId];
     final catalogId =
         source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(widget.artistId)
@@ -206,8 +219,16 @@ class _BodyState extends ConsumerState<_Body> {
           );
     final profile = profileState.value;
     final portraitUrl = profile?.artworkUrl ?? profile?.imageUrl;
+    final firstAlbumKey = albums.isEmpty
+        ? null
+        : '${albums.first.sourceId}\u0000${albums.first.id}';
+    if (_topTracksAlbumKey != firstAlbumKey) {
+      _topTracksAlbumKey = firstAlbumKey;
+      _topTracks = null;
+    }
     final topTracks = _topTracks ?? const <LibrarySong>[];
     if (_topTracks == null && albums.isNotEmpty) {
+      final requestedKey = firstAlbumKey;
       ref
           .read(
             albumTracksProvider((
@@ -216,7 +237,9 @@ class _BodyState extends ConsumerState<_Body> {
             )).future,
           )
           .then((songs) {
-            if (mounted) setState(() => _topTracks = songs.take(9).toList());
+            if (mounted && _topTracksAlbumKey == requestedKey) {
+              setState(() => _topTracks = songs.take(9).toList());
+            }
           });
     }
     warmAlbumCovers(ref, albums);
@@ -230,16 +253,29 @@ class _BodyState extends ConsumerState<_Body> {
       if (profile?.lifespan != null) profile!.lifespan!,
     ].join('  ·  ');
 
+    void openArtistMatch() {
+      EntityMatchSheet.showArtist(
+        context,
+        target: (sourceId: widget.sourceId, id: widget.artistId),
+        artistName: displayTitle,
+        artId: artId,
+        artworkUrl: portraitUrl,
+      );
+    }
+
+    final topInset = MediaQuery.paddingOf(context).top;
+
     return Scaffold(
       body: Stack(
         children: [
-          // Ambient blurred artwork wash behind the artist hero, with subtle
-          // scroll-linked parallax and fade into the page surface.
+          // Ambient blurred artwork wash behind the artist hero, extending
+          // edge-to-edge into the top safe area with subtle scroll-linked
+          // parallax and fade into the page surface.
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            height: wide ? 480 : 400,
+            height: (wide ? 480 : 400) + topInset,
             child: ValueListenableBuilder<double>(
               valueListenable: _scrollOffset,
               builder: (context, offset, child) {
@@ -262,6 +298,7 @@ class _BodyState extends ConsumerState<_Body> {
           ),
           ContentFrame(
             child: RefreshIndicator(
+              edgeOffset: topInset,
               onRefresh: () async =>
                   ref.read(libraryArtistsProvider.notifier).refresh(),
               child: NotificationListener<ScrollNotification>(
@@ -307,6 +344,8 @@ class _BodyState extends ConsumerState<_Body> {
                                 profile!,
                               )
                             : null,
+                        onMatch: openArtistMatch,
+                        matchActive: matchedArtist != null,
                       ),
                     ),
                     if (albums.isEmpty && topTracks.isEmpty)
@@ -316,6 +355,11 @@ class _BodyState extends ConsumerState<_Body> {
                           icon: Symbols.artist,
                           title: 'artistsDetailEmptyTitle'.tr(),
                           message: 'artistsDetailEmptyMessage'.tr(),
+                          action: FilledButton.tonalIcon(
+                            onPressed: openArtistMatch,
+                            icon: const Icon(Symbols.tune_rounded, size: 18),
+                            label: Text('favouriteMatchTitle'.tr()),
+                          ),
                         ),
                       )
                     else ...[
@@ -615,6 +659,8 @@ class _ArtistHero extends StatelessWidget {
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
   final VoidCallback? onInfo;
+  final VoidCallback? onMatch;
+  final bool matchActive;
 
   const _ArtistHero({
     required this.title,
@@ -625,6 +671,8 @@ class _ArtistHero extends StatelessWidget {
     this.onPlay,
     this.onShuffle,
     this.onInfo,
+    this.onMatch,
+    this.matchActive = false,
   });
 
   @override
@@ -722,7 +770,10 @@ class _ArtistHero extends StatelessWidget {
               ],
             ),
           ),
-          if (onPlay != null || onShuffle != null || onInfo != null) ...[
+          if (onPlay != null ||
+              onShuffle != null ||
+              onInfo != null ||
+              onMatch != null) ...[
             const SizedBox(height: SolSpace.lg),
             FadeSlideEntrance(
               duration: const Duration(milliseconds: 420),
@@ -777,6 +828,16 @@ class _ArtistHero extends StatelessWidget {
                       onPressed: onShuffle,
                     ),
                   ],
+                  if (onMatch != null) ...[
+                    if (onPlay != null || onShuffle != null || onInfo != null)
+                      const SizedBox(width: SolSpace.lg),
+                    _HeroCircleButton(
+                      tooltip: 'favouriteMatchTitle'.tr(),
+                      icon: Symbols.tune_rounded,
+                      active: matchActive,
+                      onPressed: onMatch,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -803,11 +864,13 @@ class _HeroCircleButton extends StatelessWidget {
   final String tooltip;
   final IconData icon;
   final VoidCallback? onPressed;
+  final bool active;
 
   const _HeroCircleButton({
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    this.active = false,
   });
 
   @override
@@ -819,10 +882,12 @@ class _HeroCircleButton extends StatelessWidget {
         tooltip: tooltip,
         onPressed: onPressed,
         style: IconButton.styleFrom(
-          backgroundColor: colorScheme.surfaceContainerHigh.withValues(
-            alpha: 0.65,
-          ),
-          foregroundColor: colorScheme.onSurface,
+          backgroundColor: active
+              ? colorScheme.primaryContainer.withValues(alpha: 0.85)
+              : colorScheme.surfaceContainerHigh.withValues(alpha: 0.65),
+          foregroundColor: active
+              ? colorScheme.onPrimaryContainer
+              : colorScheme.onSurface,
           fixedSize: const Size(42, 42),
         ),
         icon: Icon(icon, size: 20),

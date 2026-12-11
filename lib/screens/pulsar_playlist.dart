@@ -3,6 +3,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/models.dart';
@@ -11,10 +12,12 @@ import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/playlist_picker.dart';
+import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -473,12 +476,33 @@ class _PulsarPlaylistDetailScreenState
                             itemBuilder: (context, index) {
                               final (item, song) = filteredRows[index];
                               final track = item.catalogItem;
+                              void openMatchSheet() =>
+                                  EntityMatchSheet.showSong(
+                                    context,
+                                    matchKey: ManualMatches.cloudItemKey(
+                                      playlist.id,
+                                      item.id,
+                                      item.catalogId,
+                                    ),
+                                    referenceTitle:
+                                        track?.title ?? song?.title ?? '',
+                                    referenceSubtitle:
+                                        track?.subtitle ?? song?.artist,
+                                    referenceArtworkUrl: track?.artworkUrl,
+                                    referenceDurationSeconds:
+                                        track?.durationSeconds,
+                                    referenceLabel: 'favouriteMatchRemote'.tr(),
+                                    currentSong: song,
+                                  );
                               void onTap() {
                                 if (_selection.active) {
                                   _selection.toggle(item.id);
                                   return;
                                 }
-                                if (song == null) return;
+                                if (song == null) {
+                                  openMatchSheet();
+                                  return;
+                                }
                                 ref
                                     .read(playbackProvider.notifier)
                                     .playQueue(
@@ -499,18 +523,10 @@ class _PulsarPlaylistDetailScreenState
                                 ),
                               );
                               final row = song == null || track == null
-                                  ? SongTrackRow(
-                                      song: LibrarySong(
-                                        sourceId: '',
-                                        id: item.id,
-                                        title: track?.title ?? '',
-                                        artist: track?.subtitle,
-                                        duration: Duration(
-                                          seconds: track?.durationSeconds ?? 0,
-                                        ),
-                                      ),
-                                      artwork: artwork,
+                                  ? TrackRow(
+                                      title: track?.title ?? '',
                                       subtitle: 'pulsarPlaylistUnmatched'.tr(),
+                                      artwork: artwork,
                                       trailing: track?.durationSeconds == null
                                           ? null
                                           : formatDuration(
@@ -519,8 +535,19 @@ class _PulsarPlaylistDetailScreenState
                                                     track!.durationSeconds!,
                                               ),
                                             ),
+                                      trailingAction: _selection.active
+                                          ? null
+                                          : IconButton(
+                                              tooltip:
+                                                  'favouriteMatchFailedTooltip'
+                                                      .tr(),
+                                              onPressed: openMatchSheet,
+                                              icon: const Icon(
+                                                Symbols.tune_rounded,
+                                                size: 18,
+                                              ),
+                                            ),
                                       onTap: onTap,
-                                      showMenu: false,
                                     )
                                   : SongTrackRow(
                                       song: song,
@@ -533,12 +560,23 @@ class _PulsarPlaylistDetailScreenState
                                       queue: playable,
                                       queueIndex: playable.indexOf(song),
                                       showMenu: !_selection.active,
+                                      showMatchAction: false,
+                                      extraMenuItems: [
+                                        SongMenuItem(
+                                          label: 'favouriteMatchTitle'.tr(),
+                                          icon: Symbols.tune_rounded,
+                                          onSelected: openMatchSheet,
+                                        ),
+                                      ],
                                       removeLabel: isOwner
                                           ? 'playlistRemoveTrack'.tr()
                                           : null,
                                       onRemove: isOwner
-                                          ? () =>
-                                                _removeItem(playlist, item, song)
+                                          ? () => _removeItem(
+                                              playlist,
+                                              item,
+                                              song,
+                                            )
                                           : null,
                                       onTap: onTap,
                                     );

@@ -17,6 +17,7 @@ import '../core/app.dart';
 import '../core/connectivity.dart';
 import '../library/aggregate.dart';
 import '../library/apple_adapter.dart';
+import '../library/manual_matches.dart';
 import '../library/apple_catalog_metadata.dart';
 import '../library/apple_kit.dart';
 import '../library/catalog.dart';
@@ -354,20 +355,32 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
   @override
   Future<List<LibrarySong?>> build(PulsarPlaylist playlist) async {
     _aggregator = ref.watch(libraryAggregatorProvider);
+    final songOverrides = ref.watch(
+      manualMatchesProvider.select((state) => state.songs),
+    );
+    final connectedIds = ref.watch(
+      librarySourceByIdProvider.select((sources) => sources.keys.toSet()),
+    );
     final cache = ref.watch(snapshotCacheProvider);
     final key = SnapshotKeys.cloudPlaylistSongs(playlist.id);
     final cached = ref.isFirstBuild && cache != null
         ? await cache.restore(key, _parseRows)
         : null;
     if (cached == null) {
-      final fresh = await _resolve(playlist);
+      final fresh = await _resolve(playlist, songOverrides, connectedIds);
       await _remember(cache, key, fresh);
       return fresh;
     }
+    final overlaidCached = _applyOverrides(
+      playlist,
+      cached,
+      songOverrides,
+      connectedIds,
+    );
     unawaited(() async {
       if (!ref.mounted) return;
       try {
-        final fresh = await _resolve(playlist);
+        final fresh = await _resolve(playlist, songOverrides, connectedIds);
         if (!ref.mounted) return;
         state = AsyncData(fresh);
         await _remember(cache, key, fresh);
@@ -375,7 +388,40 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
         debugPrint('[Pulsar] Background resolve of $key: $error');
       }
     }());
-    return cached;
+    return overlaidCached;
+  }
+
+  LibrarySong? _manualMatchFor(
+    PulsarPlaylist playlist,
+    PlaylistItem item,
+    Map<String, LibrarySong> overrides,
+    Set<String> connectedIds,
+  ) {
+    final key = ManualMatches.cloudItemKey(
+      playlist.id,
+      item.id,
+      item.catalogId,
+    );
+    final matched = overrides[key];
+    if (matched != null &&
+        (connectedIds.isEmpty || connectedIds.contains(matched.sourceId))) {
+      return matched;
+    }
+    return null;
+  }
+
+  List<LibrarySong?> _applyOverrides(
+    PulsarPlaylist playlist,
+    List<LibrarySong?> rows,
+    Map<String, LibrarySong> overrides,
+    Set<String> connectedIds,
+  ) {
+    if (overrides.isEmpty || rows.length != playlist.items.length) return rows;
+    return [
+      for (var i = 0; i < playlist.items.length; i++)
+        _manualMatchFor(playlist, playlist.items[i], overrides, connectedIds) ??
+            rows[i],
+    ];
   }
 
   /// The rows as JSON. A null entry is a hook the list must keep: every row
@@ -401,10 +447,19 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
     );
   }
 
-  Future<List<LibrarySong?>> _resolve(PulsarPlaylist playlist) async {
+  Future<List<LibrarySong?>> _resolve(
+    PulsarPlaylist playlist,
+    Map<String, LibrarySong> overrides,
+    Set<String> connectedIds,
+  ) async {
     final aggregator = _aggregator!;
     final songs = <LibrarySong?>[];
     for (final item in playlist.items) {
+      final manual = _manualMatchFor(playlist, item, overrides, connectedIds);
+      if (manual != null) {
+        songs.add(manual);
+        continue;
+      }
       final track = item.catalogItem;
       if (track == null) {
         songs.add(null);

@@ -38,6 +38,7 @@ class ProfileScreen extends ConsumerWidget {
 
     return Scaffold(
       body: RefreshIndicator(
+        edgeOffset: MediaQuery.paddingOf(context).top,
         onRefresh: () async {
           ref.invalidate(listeningStatsProvider);
           ref.invalidate(pulsarTasteProvider);

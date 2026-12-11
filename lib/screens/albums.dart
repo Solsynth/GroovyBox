@@ -4,6 +4,7 @@ import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/downloads.dart';
+import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -12,6 +13,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
+import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
@@ -85,6 +87,12 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
     final albumId = widget.albumId;
     final albumName = widget.albumName;
     final ref0 = (sourceId: sourceId, id: albumId);
+    final matchedAlbum = ref.watch(
+      manualMatchesProvider.select(
+        (state) => state.albums[ManualMatches.albumKey(sourceId, albumId)],
+      ),
+    );
+    final effectiveSourceId = matchedAlbum?.sourceId ?? sourceId;
     // The page's tracklist, from wherever it can be played: this album's own
     // source first, then any other connected library that holds the same
     // record. A cloud account that answers with a store album the user never
@@ -148,6 +156,27 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         ? kSelectionBarHeight + SolSpace.md
         : 0.0;
 
+    final displayTitle =
+        albumName ??
+        title ??
+        info?.name ??
+        'albumsDetailTitleFallback'.tr();
+    final heroYear = firstSong?.year ?? info?.year;
+
+    void openAlbumMatch() {
+      EntityMatchSheet.showAlbum(
+        context,
+        target: ref0,
+        albumTitle: displayTitle,
+        artistName: artist,
+        artId: firstSong?.artId ?? info?.artId,
+        artworkUrl: (firstSong?.artId ?? info?.artId) == null
+            ? profile?.artworkUrl
+            : null,
+        year: heroYear,
+      );
+    }
+
     return Scaffold(
       body: SelectionBarOverlay(
         selection: _selection,
@@ -176,18 +205,14 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
               // it already knew was saying less than it could.
               SliverToBoxAdapter(
                 child: PlaylistHero(
-                  sourceId: sourceId,
+                  sourceId: firstSong?.sourceId ?? effectiveSourceId,
                   artId: firstSong?.artId ?? info?.artId,
                   // The server's own cover wins when it has one; with neither,
                   // the fleet's cover, then the hero's fallback icon.
                   artworkUrl: (firstSong?.artId ?? info?.artId) == null
                       ? profile?.artworkUrl
                       : null,
-                  title:
-                      albumName ??
-                      title ??
-                      info?.name ??
-                      'albumsDetailTitleFallback'.tr(),
+                  title: displayTitle,
                   subtitle: artist ?? 'commonUnknownArtist'.tr(),
                   meta: [
                     // The fleet knows the release date even when the library's
@@ -248,10 +273,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                       tooltip: 'reviewsTitle'.tr(),
                       onPressed: () => showAlbumReviewsSheet(
                         context,
-                        title:
-                            albumName ??
-                            title ??
-                            'albumsDetailTitleFallback'.tr(),
+                        title: displayTitle,
                         artist: artist,
                         catalogId: profile?.id,
                         artworkUrl: profile?.artworkUrl,
@@ -259,6 +281,14 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         albumId: albumId,
                       ),
                       icon: const Icon(Symbols.rate_review_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'favouriteMatchTitle'.tr(),
+                      onPressed: openAlbumMatch,
+                      color: matchedAlbum != null
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
+                      icon: const Icon(Symbols.tune_rounded),
                     ),
                   ],
                 ),
@@ -276,6 +306,11 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                           icon: Symbols.album,
                           title: 'albumsDetailEmptyTitle'.tr(),
                           message: 'albumsDetailEmptyMessage'.tr(),
+                          action: FilledButton.tonalIcon(
+                            onPressed: openAlbumMatch,
+                            icon: const Icon(Symbols.tune_rounded, size: 18),
+                            label: Text('favouriteMatchTitle'.tr()),
+                          ),
                         ),
                       ),
                     ];

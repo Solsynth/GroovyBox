@@ -22,6 +22,7 @@ import 'lyrics_query.dart';
 import 'lyrics_resolver.dart';
 import 'lyrics_store.dart';
 import 'lyrics_translator.dart';
+import 'manual_matches.dart';
 import 'models.dart';
 import 'netease_adapter.dart';
 import 'netease_lyrics.dart';
@@ -665,19 +666,30 @@ class AlbumSongs extends _$AlbumSongs {
 /// what its route carried.
 @riverpod
 Future<LibraryAlbum?> albumInfo(Ref ref, LibraryRef album) async {
-  if (!ref.watch(networkStatusProvider) || album.id.startsWith('offline:')) {
-    return _offlineAlbumInfo(ref, album);
+  final albumOverrides = ref.watch(
+    manualMatchesProvider.select((state) => state.albums),
+  );
+  final sources = ref.watch(librarySourceByIdProvider);
+  final matched =
+      albumOverrides[ManualMatches.albumKey(album.sourceId, album.id)];
+  final hasOverride = matched != null && sources.containsKey(matched.sourceId);
+  final effective = hasOverride
+      ? (sourceId: matched.sourceId, id: matched.id)
+      : album;
+  if (!ref.watch(networkStatusProvider) || effective.id.startsWith('offline:')) {
+    return await _offlineAlbumInfo(ref, effective) ??
+        (hasOverride ? matched : null);
   }
-  final source = ref.watch(librarySourceByIdProvider)[album.sourceId];
-  if (source == null) return null;
+  final source = sources[effective.sourceId];
+  if (source == null) return hasOverride ? matched : null;
   try {
-    return await source.album(album.id);
+    return await source.album(effective.id) ?? (hasOverride ? matched : null);
   } catch (error) {
     // A store album the account never added, a bridge that answers 301, a
     // server that does not know the id: every one of those is "no record",
     // not a reason to fail the page that already knows the name.
-    debugPrint('[Library] album ${album.id} on ${album.sourceId}: $error');
-    return null;
+    debugPrint('[Library] album ${effective.id} on ${effective.sourceId}: $error');
+    return hasOverride ? matched : null;
   }
 }
 
@@ -700,25 +712,42 @@ typedef AlbumTracksTarget = ({LibraryRef album, String? title});
 
 @riverpod
 Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
-  final album = target.album;
+  final matches = ref.watch(manualMatchesProvider);
+  final sources = ref.watch(librarySourceByIdProvider);
+  final connectedIds = sources.keys.toSet();
+  final matchedAlbum =
+      matches.albums[ManualMatches.albumKey(
+        target.album.sourceId,
+        target.album.id,
+      )];
+  final album =
+      matchedAlbum != null && connectedIds.contains(matchedAlbum.sourceId)
+      ? (sourceId: matchedAlbum.sourceId, id: matchedAlbum.id)
+      : target.album;
   final online = ref.watch(networkStatusProvider);
   final own = await ref.watch(albumSongsProvider(album).future);
-  if (own.isNotEmpty) return own;
+  List<LibrarySong> resolveOverrides(List<LibrarySong> songs) => [
+    for (final song in songs)
+      applyManualSongMatch(song, matches.songs, connectedSourceIds: connectedIds),
+  ];
+  if (own.isNotEmpty) return resolveOverrides(own);
   if (!ref.mounted) return const [];
   if (!online || album.id.startsWith('offline:')) {
-    return _offlineAlbumTracks(ref, target);
+    return resolveOverrides(
+      await _offlineAlbumTracks(ref, (album: album, title: target.title)),
+    );
   }
   final info = await ref.watch(albumInfoProvider(album).future);
-  final name = (info?.name ?? target.title)?.trim();
+  final name = (info?.name ?? matchedAlbum?.name ?? target.title)?.trim();
   if (name == null || name.isEmpty) return const [];
   final title = name.toLowerCase();
-  final artist = info?.artist?.trim().toLowerCase();
+  final artist = (info?.artist ?? matchedAlbum?.artist)?.trim().toLowerCase();
   // The wide question: the copy may live in a store the account never added,
   // and a server's holdings are its catalogue anyway.
   final found = await ref
       .watch(libraryAggregatorProvider)
       .searchCatalogue([info?.artist, name].whereType<String>().join(' '));
-  return [
+  return resolveOverrides([
     for (final song in found)
       if (song.sourceId != album.sourceId &&
           (song.album ?? '').trim().toLowerCase() == title &&
@@ -726,7 +755,7 @@ Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
               (song.albumArtist ?? song.artist ?? '').trim().toLowerCase() ==
                   artist))
         song,
-  ];
+  ]);
 }
 
 /// Songs of one playlist, read straight from its own source.
@@ -738,18 +767,32 @@ class PlaylistSongs extends _$PlaylistSongs {
   LibrarySource? _source;
 
   @override
-  Future<List<LibrarySong>> build(LibraryRef playlist) {
-    _source = ref.watch(librarySourceByIdProvider)[playlist.sourceId];
-    return snapshotThenRefresh(
+  Future<List<LibrarySong>> build(LibraryRef playlist) async {
+    final sources = ref.watch(librarySourceByIdProvider);
+    final songOverrides = ref.watch(
+      manualMatchesProvider.select((state) => state.songs),
+    );
+    final connectedIds = sources.keys.toSet();
+    _source = sources[playlist.sourceId];
+    List<LibrarySong> applyOverrides(List<LibrarySong> songs) => [
+      for (final song in songs)
+        applyManualSongMatch(
+          song,
+          songOverrides,
+          connectedSourceIds: connectedIds,
+        ),
+    ];
+    final rows = await snapshotThenRefresh(
       ref,
       key: SnapshotKeys.playlistSongs(playlist),
       fetch: () async => _source == null
-          ? const []
+          ? const <LibrarySong>[]
           : await _source!.playlistSongs(playlist.id),
       parse: LibrarySong.fromJson,
       encode: (song) => song.toJson(),
-      publish: (value) => state = value,
+      publish: (value) => state = value.whenData(applyOverrides),
     );
+    return applyOverrides(rows);
   }
 }
 
@@ -844,19 +887,29 @@ class LibraryArtists extends AsyncNotifier<List<LibraryArtist>> {
 /// person who happens to share the name.
 @riverpod
 Future<List<LibraryAlbum>> artistAlbums(Ref ref, LibraryRef artist) async {
+  final artistOverrides = ref.watch(
+    manualMatchesProvider.select((state) => state.artists),
+  );
+  final sources = ref.watch(librarySourceByIdProvider);
+  final matched =
+      artistOverrides[ManualMatches.artistKey(artist.sourceId, artist.id)];
+  final effective =
+      matched != null && sources.containsKey(matched.sourceId)
+      ? (sourceId: matched.sourceId, id: matched.id)
+      : artist;
   final cache = ref.watch(snapshotCacheProvider);
-  final key = SnapshotKeys.artistAlbums(artist);
+  final key = SnapshotKeys.artistAlbums(effective);
   if (!ref.watch(networkStatusProvider) ||
-      artist.id.startsWith('offline-artist:')) {
+      effective.id.startsWith('offline-artist:')) {
     final cached = cache == null
         ? null
         : await cache.restoreList(key, SnapshotAlbumJson.fromSnapshotJson);
     if (cached != null && cached.isNotEmpty) return cached;
-    return _offlineArtistAlbums(ref, artist);
+    return _offlineArtistAlbums(ref, effective);
   }
-  final source = ref.watch(librarySourceByIdProvider)[artist.sourceId];
+  final source = sources[effective.sourceId];
   if (source == null) return const [];
-  final fresh = await source.artistAlbums(artist.id);
+  final fresh = await source.artistAlbums(effective.id);
   if (cache != null) {
     await cache.store(
       key,
@@ -1763,10 +1816,24 @@ Future<List<OwnedPlaylistEntry>> ownedPlaylistEntries(
 ) async {
   final catalog = ref.watch(libraryCatalogProvider);
   if (catalog == null) return const [];
+  final songOverrides = ref.watch(
+    manualMatchesProvider.select((state) => state.songs),
+  );
+  final connectedIds = ref.watch(
+    librarySourceByIdProvider.select((sources) => sources.keys.toSet()),
+  );
   final rows = await catalog.ownedPlaylistEntryRows(playlistId);
   return [
     for (final (index, entry) in rows.indexed)
-      OwnedPlaylistEntry(entryId: entry.$1, song: entry.$2, position: index),
+      OwnedPlaylistEntry(
+        entryId: entry.$1,
+        song: applyManualSongMatch(
+          entry.$2,
+          songOverrides,
+          connectedSourceIds: connectedIds,
+        ),
+        position: index,
+      ),
   ];
 }
 

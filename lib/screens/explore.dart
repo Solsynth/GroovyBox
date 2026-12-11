@@ -97,6 +97,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
 
     return Scaffold(
       body: RefreshIndicator(
+        edgeOffset: MediaQuery.paddingOf(context).top,
         onRefresh: () async {
           await Future.wait([
             ref.read(recentAlbumsProvider.notifier).refresh(),

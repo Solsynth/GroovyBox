@@ -66,11 +66,15 @@ class PageScrollView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // A bare [CustomScrollView] does not consume MediaQuery's bottom padding
-    // (unlike [ListView]), so the trailing clearance below is the page's
-    // whole floor: the dock, the tab capsule and the home indicator, once.
+    final topInset = MediaQuery.paddingOf(context).top;
+    // A bare [CustomScrollView] does not consume MediaQuery's top or bottom
+    // padding (unlike [ListView]), so the leading clearance keeps the first
+    // sliver below the status bar while letting page backdrops bleed behind
+    // it, and the trailing clearance is the page's whole floor: the dock, the
+    // tab capsule and the home indicator, once.
     return CustomScrollView(
       slivers: [
+        if (topInset > 0) SliverToBoxAdapter(child: SizedBox(height: topInset)),
         ...slivers,
         SliverToBoxAdapter(
           child: SizedBox(height: solBottomChromeInset(context) + extraBottom),
@@ -99,12 +103,18 @@ class PageListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The clearance below already carries the home indicator. Zeroing the
-    // MediaQuery padding tells [ListView] not to add it a second time.
+    final topInset = MediaQuery.paddingOf(context).top;
+    // The clearances above and below already carry the status bar and home
+    // indicator. Zeroing the MediaQuery padding tells [ListView] not to add
+    // either a second time.
     return MediaQuery(
-      data: MediaQuery.of(context).removePadding(removeBottom: true),
+      data: MediaQuery.of(context).removePadding(
+        removeTop: true,
+        removeBottom: true,
+      ),
       child: ListView(
         padding: padding.copyWith(
+          top: padding.top + topInset,
           bottom: padding.bottom + solBottomChromeInset(context),
         ),
         physics: physics,
@@ -582,6 +592,9 @@ class SongTrackRow extends ConsumerWidget {
   /// command is not offered twice.
   final bool showDownload;
 
+  /// Whether the generic "Adjust match" item is offered in the row's menu.
+  final bool showMatchAction;
+
   /// Extra page-specific menu items offered alongside the standard track menu.
   final List<SongMenuItem> extraMenuItems;
 
@@ -601,6 +614,7 @@ class SongTrackRow extends ConsumerWidget {
     this.onRemove,
     this.showMenu = true,
     this.showDownload = true,
+    this.showMatchAction = true,
     this.extraMenuItems = const [],
   });
 
@@ -618,6 +632,7 @@ class SongTrackRow extends ConsumerWidget {
       removeLabel: removeLabel,
       onRemove: onRemove,
       showDownload: showDownload,
+      showMatchAction: showMatchAction,
       extraItems: extraMenuItems,
     );
     final row = TrackRow(

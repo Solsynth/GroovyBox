@@ -210,6 +210,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     return Scaffold(
       body: RefreshIndicator(
+        edgeOffset: MediaQuery.paddingOf(context).top,
         onRefresh: () async {
           await ref.read(recentAlbumsProvider.notifier).refresh();
           await ref.read(playlistsProvider.notifier).refresh();
