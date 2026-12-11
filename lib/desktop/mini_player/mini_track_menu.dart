@@ -1,6 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/desktop/mini_player/link.dart';
 import 'package:groovy_box/desktop/mini_player/mini_actions.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -10,10 +9,10 @@ import 'package:material_ui/material_ui.dart';
 /// The track's menu in the mini player's transport row.
 ///
 /// The mini window is the one surface in the app with no page behind it, so
-/// the track's writes have to be reachable from the window itself. They are
-/// the host's to perform — the guest holds neither the database nor the
-/// account — so each item is a command across the link, and the sheet below is
-/// filled from the host's own list of destinations.
+/// the track's writes have to be reachable from the window itself. They go
+/// through the same providers as the full player page — the window shares the
+/// app's database and account session — so the sheet below is filled from the
+/// app's own list of destinations.
 class MiniTrackMenuButton extends ConsumerWidget {
   final LibrarySong song;
 
@@ -259,8 +258,9 @@ class _MiniPlaylistSheetState extends ConsumerState<_MiniPlaylistSheet> {
 
 /// A playlist name, asked for before it is created.
 ///
-/// Separate from the app's own dialog widget: the mini window's engine loads
-/// no routes, and this dialog is the only text input the window ever shows.
+/// Separate from the app's own dialog widget: this dialog is the only text
+/// input the mini window ever shows, and it stays inside that window's own
+/// navigator.
 Future<String?> askMiniPlaylistName(BuildContext context) async {
   // No TextEditingController: the dialog is still animating out when this
   // future completes, and a controller disposed at that point is read by the

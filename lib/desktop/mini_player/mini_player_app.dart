@@ -4,11 +4,8 @@ import 'dart:ui';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/desktop/mini_player/link.dart';
 import 'package:groovy_box/desktop/mini_player/mini_actions.dart';
-import 'package:groovy_box/desktop/mini_player/mini_playback.dart';
 import 'package:groovy_box/desktop/mini_player/mini_track_menu.dart';
-import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/shell/window_frame.dart';
@@ -20,38 +17,19 @@ import 'package:groovy_box/widgets/transport.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:multiview_desktop/multiview_desktop.dart';
 
-/// The mini player window's root: a plain [MaterialApp] with the same theme
-/// and locale wiring as [GroovyBoxApp], minus the router — the guest engine
-/// has exactly one screen and no routes to draw.
+/// The mini player window's content.
+///
+/// It is deliberately not a [MaterialApp]: `openWindow` wraps secondary views
+/// in the shared entry shell captured from the main window, so the theme,
+/// locale and localization delegates arrive from there. A second app widget
+/// would duplicate that navigation shell inside one view.
 class MiniPlayerApp extends ConsumerWidget {
   const MiniPlayerApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final themes = ref.watch(appThemeProvider);
-    final themeMode = ref.watch(themeModeProvider);
-
-    return MaterialApp(
-      title: 'GroovyBox Mini',
-      debugShowCheckedModeBanner: false,
-      theme: themes.light,
-      darkTheme: themes.dark,
-      themeMode: switch (themeMode) {
-        AppThemeMode.light => ThemeMode.light,
-        AppThemeMode.dark => ThemeMode.dark,
-        AppThemeMode.system => ThemeMode.system,
-      },
-      supportedLocales: kSupportedLocales,
-      locale: context.locale,
-      localizationsDelegates: [
-        ...context.localizationDelegates,
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      home: const MiniPlayerHome(),
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => const MiniPlayerHome();
 }
 
 /// The pane the window grows for, if any.
@@ -60,25 +38,17 @@ enum MiniPane { lyrics, queue }
 /// The pane the window is grown for, or null for the bar alone.
 ///
 /// A window-level fact, not a widget's: it decides the window's height and its
-/// resize limits, and it comes back to the bar when the window hides. The view
-/// and [hideMiniPlayer] both read and write this one value.
+/// resize limits, and it comes back to the bar when the window closes. The
+/// view and [resetMiniPlayerShape] both read and write this one value.
 final miniPlayerPane = ValueNotifier<MiniPane?>(null);
 
-/// Puts the window back to bar size and hides it.
+/// Puts the window back to bar size.
 ///
-/// Shrinking before hiding is what makes reopening instant *and* correct: the
-/// engine keeps its last surface size, so a window hidden with the queue open
-/// would come back as a queue over a blank bar.
-Future<void> hideMiniPlayer() async {
+/// The live view follows the notifier, but the native window does not: a
+/// reopen after the queue was left open would otherwise come back as a pane
+/// over a bar-sized surface.
+void resetMiniPlayerShape() {
   miniPlayerPane.value = null;
-  final window = miniPlayerWindow();
-  if (window == null) return;
-  _applyBounds(window, expanded: false);
-  window.setSize(
-    Size(window.size.width, kMiniPlayerBarHeight).toNative(),
-    false,
-  );
-  window.hide();
 }
 
 /// Applies the resize limits for the current shape.
@@ -86,20 +56,33 @@ Future<void> hideMiniPlayer() async {
 /// Both shapes can be dragged taller than their opening height — a user who
 /// wants more artwork, or more of the queue, gets it. Only the floor differs:
 /// an open pane needs room to be a pane.
-void _applyBounds(Window window, {required bool expanded}) {
+void _applyBounds(MultiViewDesktop window, {required bool expanded}) {
   window
-    ..minimumSize = Size(
-      kMiniPlayerMinWidth,
-      expanded
-          ? kMiniPlayerBarHeight + kMiniPlayerPaneMinHeight
-          : kMiniPlayerBarHeight,
-    ).toNative()
+    ..setMinimumSize(
+      Size(
+        kMiniPlayerMinWidth,
+        expanded
+            ? kMiniPlayerBarHeight + kMiniPlayerPaneMinHeight
+            : kMiniPlayerBarHeight,
+      ),
+    )
     // The bar is a fixed height: with no pane there is nothing a taller
     // window would show, so the drag cannot make one. Panes get the range.
-    ..maximumSize = Size(
-      kMiniPlayerMaxWidth,
-      expanded ? kMiniPlayerMaxHeight : kMiniPlayerBarHeight,
-    ).toNative();
+    ..setMaximumSize(
+      Size(
+        kMiniPlayerMaxWidth,
+        expanded ? kMiniPlayerMaxHeight : kMiniPlayerBarHeight,
+      ),
+    );
+}
+
+/// The mini player's window controller, or null outside a multiview tree.
+MultiViewDesktop? miniPlayerWindowOf(BuildContext context) {
+  try {
+    return MultiViewDesktop.of(context);
+  } catch (_) {
+    return null;
+  }
 }
 
 /// The window's single screen: Apple Music's mini player — the artwork fills
@@ -115,37 +98,27 @@ class MiniPlayerHome extends ConsumerStatefulWidget {
 }
 
 class _MiniPlayerHomeState extends ConsumerState<MiniPlayerHome> {
-  ListenerId? _closeListener;
-
   @override
   void initState() {
     super.initState();
-    // The window's controls close it. Closing hides rather than destroys:
-    // the engine stays alive and reopening is instant.
-    final window = miniPlayerWindow();
-    if (window != null) {
-      _closeListener = window.addListener((event) async {
-        if (event is WindowCloseRequestedEvent) {
-          event.request.cancel();
-          await hideMiniPlayer();
-        }
-      });
-    }
-    // The mirror subscribes to the host here rather than in `main()`: the
-    // notifier only exists once the container does, and this is the earliest
-    // point the window is about to draw anyway.
-    final controller = ref.read(playbackProvider.notifier);
-    if (controller is MiniPlayback) {
-      controller.attach(ref.read(miniPlayerLinkProvider));
-    }
+    // Every open starts as the bar, whatever shape the last one was closed in.
+    resetMiniPlayerShape();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final window = miniPlayerWindowOf(context);
+      // A fixed-height bar has nothing to zoom to, and AppKit's double-click
+      // zoom on a window whose bounds are animated from Dart crashed inside
+      // NSWindow. Turning the property off makes the title-band double-click a
+      // no-op on every desktop platform instead of a resize.
+      window?.setMaximizable(false);
+    });
   }
 
   @override
   void dispose() {
-    final listenerId = _closeListener;
-    if (listenerId != null) {
-      miniPlayerWindow()?.removeListener(listenerId);
-    }
+    // The notifier is process-wide: leave it at the bar so the next window
+    // starts at the shape its native options were created for.
+    miniPlayerPane.value = null;
     super.dispose();
   }
 
@@ -153,19 +126,11 @@ class _MiniPlayerHomeState extends ConsumerState<MiniPlayerHome> {
   Widget build(BuildContext context) {
     final song = ref.watch(playbackProvider.select((state) => state.current));
 
-    final window = miniPlayerWindow();
     return DesktopWindowFrame(
       isDesktopPlatform: true,
-      // This engine's own window, not the app's: `getCurrent` answers the
-      // main window from inside a secondary engine.
-      window: window,
       // The artwork runs behind the drag band and the traffic lights; the
       // band stays a hit area, and the content starts below it.
       overlayTitleBar: true,
-      // Closing hides this window, keeping the engine alive: the event
-      // listener in `initState` cancels the real close, so this button is
-      // the same path.
-      onClose: () => unawaited(hideMiniPlayer()),
       child: song == null
           ? Center(
               child: Text(
@@ -220,7 +185,7 @@ class _MiniPlayerViewState extends ConsumerState<MiniPlayerView> {
   /// closing; only a window that is too short for what it must now show is
   /// grown, and only a bar taller than the bar ceiling is pulled back to it.
   void _fitWindow(MiniPane? pane) {
-    final window = miniPlayerWindow();
+    final window = miniPlayerWindowOf(context);
     if (window == null) return;
     _applyBounds(window, expanded: pane != null);
 
@@ -228,13 +193,10 @@ class _MiniPlayerViewState extends ConsumerState<MiniPlayerView> {
         ? kMiniPlayerBarHeight
         : kMiniPlayerBarHeight + kMiniPlayerPaneMinHeight;
     final ceiling = pane == null ? kMiniPlayerBarHeight : kMiniPlayerMaxHeight;
-    final height = window.size.height.clamp(floor, ceiling).toDouble();
-    if (height == window.size.height && pane != null) return;
-    window.setSize(
-      Size(window.size.width, height).toNative(),
-      // Animated on macOS; other platforms apply it at once.
-      true,
-    );
+    final size = window.getSize();
+    final height = size.height.clamp(floor, ceiling).toDouble();
+    if (height == size.height && pane != null) return;
+    unawaited(window.setSize(Size(size.width, height)));
   }
 
   void _pick(MiniPane next) {
@@ -254,8 +216,8 @@ class _MiniPlayerViewState extends ConsumerState<MiniPlayerView> {
 
   @override
   Widget build(BuildContext context) {
-    // The live track, not the one this widget was built with: the mirror
-    // state changes underneath the window, and the whole view follows it.
+    // The live track, not the one this widget was built with: the transport
+    // changes underneath the window, and the whole view follows it.
     final song = ref.watch(playbackProvider.select((state) => state.current));
     final shown = song ?? widget.song;
 
@@ -582,11 +544,9 @@ class _Header extends StatelessWidget {
       child: body,
     );
 
-    // The window is named explicitly: inside a secondary engine `getCurrent`
-    // answers the *main* window, so a drag or a double-click from here would
-    // otherwise act on the app's window instead of this one.
+    // Drag anywhere on the header that is not a button — the window is
+    // frameless, and the frame's 32px band is only the top strip.
     return DragToMoveArea(
-      window: miniPlayerWindow(),
       child: SizedBox(height: compact ? 56 : 64, child: body),
     );
   }

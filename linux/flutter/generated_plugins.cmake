@@ -3,12 +3,12 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
-  desktop_multi_window
   desktop_webview_window
   file_saver
   flutter_js
   irondash_engine_context
   media_kit_libs_linux
+  multiview_desktop
   music_kit
   super_native_extensions
   url_launcher_linux

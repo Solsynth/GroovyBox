@@ -1,5 +1,4 @@
 #include <flutter/dart_project.h>
-#include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
 #include "flutter_window.h"
@@ -25,12 +24,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1280, 720);
+  Win32Window::Point origin(0, 0);
+  Win32Window::Size size(800, 600);
   if (!window.Create(L"GroovyBox", origin, size)) {
     return EXIT_FAILURE;
   }
-  window.SetQuitOnClose(true);
+  // Closing the last window is handled by CloseMode in Dart: the process must
+  // stay alive through the cascade instead of quitting on the first WM_CLOSE.
+  window.SetQuitOnClose(false);
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

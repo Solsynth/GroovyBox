@@ -10,7 +10,7 @@ part of 'connectivity.dart';
 // ignore_for_file: type=lint, type=warning
 /// The platform's connectivity watcher.
 ///
-/// Null by default so tests and the mini player's second engine never touch a
+/// Null by default so tests never touch a
 /// platform channel they did not ask for. `main` overrides this with the real
 /// singleton before the first frame.
 
@@ -19,7 +19,7 @@ final connectivityProvider = ConnectivityProvider._();
 
 /// The platform's connectivity watcher.
 ///
-/// Null by default so tests and the mini player's second engine never touch a
+/// Null by default so tests never touch a
 /// platform channel they did not ask for. `main` overrides this with the real
 /// singleton before the first frame.
 
@@ -28,7 +28,7 @@ final class ConnectivityProvider
     with $Provider<Connectivity?> {
   /// The platform's connectivity watcher.
   ///
-  /// Null by default so tests and the mini player's second engine never touch a
+  /// Null by default so tests never touch a
   /// platform channel they did not ask for. `main` overrides this with the real
   /// singleton before the first frame.
   ConnectivityProvider._()

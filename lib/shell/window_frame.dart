@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,12 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:multiview_desktop/multiview_desktop.dart';
 
 /// The frameless desktop chrome: a draggable title bar plus window controls.
 ///
-/// Ported from Solian's `DesktopWindowFrame`. macOS keeps the native traffic
-/// lights (the window is created with `TitleBarStyle.hidden` and
+/// Every OS window is a view on one engine now, so the window this chrome acts
+/// on is resolved from the tree: [MultiViewDesktop.of] answers the view that
+/// owns the context, never the app's main window. macOS keeps the native
+/// traffic lights (the window is created with `TitleBarStyle.hidden` and
 /// `windowButtonVisibility: true`), so there the bar is only a drag strip and
 /// a title slot. Linux and Windows get our own minimize/maximize/close row,
 /// because those platforms have no traffic-light equivalent to keep.
@@ -21,7 +24,6 @@ class DesktopWindowFrame extends HookWidget {
   final Widget child;
   final Widget? title;
   final List<Widget> overlays;
-  final VoidCallback? onClose;
   final bool isDesktopPlatform;
 
   /// Draws the title band over [child] instead of above it.
@@ -32,22 +34,13 @@ class DesktopWindowFrame extends HookWidget {
   /// [DragToMoveArea] of [titleBarHeight].
   final bool overlayTitleBar;
 
-  /// The window the chrome acts on.
-  ///
-  /// `WindowManager.instance.getCurrent()` answers the app's main window from
-  /// inside a secondary engine, so a guest window (the mini player) must pass
-  /// its own here or every button would act on the main window.
-  final Window? window;
-
   const DesktopWindowFrame({
     super.key,
     required this.child,
     this.title,
     this.overlays = const [],
-    this.onClose,
     this.isDesktopPlatform = false,
     this.overlayTitleBar = false,
-    this.window,
   });
 
   static bool get isPlatformDesktop =>
@@ -61,7 +54,6 @@ class DesktopWindowFrame extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isMaximized = useState(false);
     final keyboardFocusNode = useFocusNode();
 
     useEffect(() {
@@ -69,28 +61,25 @@ class DesktopWindowFrame extends HookWidget {
       return null;
     }, []);
 
+    // The window this view owns. Null outside a `runMultiApp` tree (a widget
+    // test, or a platform where the frame is only a visual placeholder), which
+    // keeps the frame buildable without the native layer.
+    final window = isDesktopPlatform ? _windowOf(context) : null;
+
     useEffect(() {
-      if (!isDesktopPlatform) return null;
-
-      final window = this.window ?? WindowManager.instance.getCurrent();
       if (window == null) return null;
-
-      isMaximized.value = window.isMaximized;
-      final listenerId = window.addListener((event) {
-        switch (event) {
-          case WindowMaximizedEvent():
-            isMaximized.value = true;
-          case WindowRestoredEvent():
-            // One `restored` covers both "no longer maximized" and "no longer
-            // minimized"; reading the window settles which.
-            isMaximized.value = window.isMaximized;
-          default:
-            break;
+      // Wayland ignores the hidden-title-bar hint until the window is
+      // frameless. The other platforms get this from [TitleBarStyle.hidden].
+      if (Platform.isLinux &&
+          Platform.environment.containsKey('WAYLAND_DISPLAY')) {
+        try {
+          window.setAsFrameless();
+        } catch (error) {
+          debugPrint('[Window] Could not go frameless on Wayland: $error');
         }
-      });
-
-      return () => window.removeListener(listenerId);
-    }, [isDesktopPlatform]);
+      }
+      return null;
+    }, [window]);
 
     final framedChild = isDesktopPlatform
         ? Material(
@@ -109,12 +98,7 @@ class DesktopWindowFrame extends HookWidget {
                     right: 0,
                     height: titleBarHeight,
                     child: DragToMoveArea(
-                      // The frame's own window, never `getCurrent()`: from a
-                      // secondary engine that answers the app's main window,
-                      // so a drag or a double-click here would move or zoom
-                      // the wrong one.
-                      window: window,
-                      child: _buildTitleBar(context, isMaximized),
+                      child: _buildTitleBar(context, window),
                     ),
                   ),
                 ] else
@@ -122,10 +106,9 @@ class DesktopWindowFrame extends HookWidget {
                     crossAxisAlignment: .stretch,
                     children: [
                       DragToMoveArea(
-                        window: window,
                         child: Material(
                           color: Theme.of(context).colorScheme.surfaceContainer,
-                          child: _buildTitleBar(context, isMaximized),
+                          child: _buildTitleBar(context, window),
                         ),
                       ),
                       Expanded(child: child),
@@ -157,15 +140,13 @@ class DesktopWindowFrame extends HookWidget {
     );
   }
 
-  Widget _buildTitleBar(BuildContext context, ValueNotifier<bool> isMaximized) {
-    // One lookup per build: the window exists for this engine's lifetime.
-    final window = this.window ?? WindowManager.instance.getCurrent();
+  Widget _buildTitleBar(BuildContext context, MultiViewDesktop? window) {
     final bar = SizedBox(
       height: titleBarHeight,
       child: Stack(alignment: Alignment.center, children: [?title]),
     );
 
-    if (Platform.isMacOS) return bar;
+    if (Platform.isMacOS || window == null) return bar;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -177,28 +158,91 @@ class DesktopWindowFrame extends HookWidget {
             child: Row(children: [if (title != null) Expanded(child: title!)]),
           ),
         ),
+        _WindowControls(window: window),
+      ],
+    );
+  }
+}
+
+/// This view's window controller, or null when the frame is not under a
+/// `runMultiApp` root (a widget test, or a platform that only draws the frame).
+MultiViewDesktop? _windowOf(BuildContext context) {
+  try {
+    return MultiViewDesktop.of(context);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Minimize / maximize / close for Linux and Windows.
+///
+/// A [WindowListener] because the maximize glyph has to follow the native
+/// state, including a double-click on the drag band that maximized the window
+/// without going through this button.
+class _WindowControls extends StatefulWidget {
+  final MultiViewDesktop window;
+
+  const _WindowControls({required this.window});
+
+  @override
+  State<_WindowControls> createState() => _WindowControlsState();
+}
+
+class _WindowControlsState extends State<_WindowControls> with WindowListener {
+  late bool _maximized = widget.window.isMaximized();
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => _maximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => _maximized = false);
+  }
+
+  @override
+  void onWindowRestore() {
+    if (mounted) {
+      setState(() => _maximized = widget.window.isMaximized());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
         _WindowButton(
           icon: Symbols.minimize,
-          onPressed: () => window?.minimize(),
+          onPressed: widget.window.minimize,
         ),
         _WindowButton(
-          icon: isMaximized.value
-              ? Symbols.fullscreen_exit
-              : Symbols.fullscreen,
+          icon: _maximized ? Symbols.fullscreen_exit : Symbols.fullscreen,
           onPressed: () {
-            if (isMaximized.value) {
-              window?.unmaximize();
+            if (_maximized) {
+              widget.window.unmaximize();
             } else {
-              window?.maximize();
+              widget.window.maximize();
             }
           },
         ),
-        _WindowButton(
-          icon: Symbols.close,
-          onPressed: onClose ?? () => window?.close(),
-        ),
+        _WindowButton(icon: Symbols.close, onPressed: _close),
       ],
     );
+  }
+
+  /// Closes this window, or the whole app when this is the main one.
+  ///
+  /// The native close goes through the library's [CloseMode], but this button
+  /// is ours: closing only the main view would leave the mini player running
+  /// with no app behind it. `closeApp` runs the same cascade the native close
+  /// button does.
+  void _close() {
+    if (widget.window.id == MultiViewDesktop.main.id) {
+      unawaited(MultiViewDesktop.closeApp());
+    } else {
+      unawaited(widget.window.closeWindow());
+    }
   }
 }
 

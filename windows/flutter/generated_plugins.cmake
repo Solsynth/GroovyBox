@@ -4,13 +4,13 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   connectivity_plus
-  desktop_multi_window
   desktop_webview_window
   file_saver
   flutter_js
   gal
   irondash_engine_context
   media_kit_libs_windows_audio
+  multiview_desktop
   music_kit
   permission_handler_windows
   share_plus

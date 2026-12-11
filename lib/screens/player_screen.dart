@@ -11,7 +11,7 @@ import 'package:groovy_box/core/glass.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/router.gr.dart';
-import 'package:groovy_box/desktop/mini_player/mini_player_bridge.dart';
+import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/shell/dock_morph.dart';
 import 'package:groovy_box/shell/window_frame.dart';
@@ -1093,8 +1093,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               if (DesktopWindowFrame.isPlatformDesktop)
                                 IconButton(
                                   tooltip: 'playerMiniShow'.tr(),
-                                  onPressed: () =>
-                                      unawaited(openMiniPlayer(ref)),
+                                  onPressed: () => unawaited(openMiniPlayer()),
                                   icon: const Icon(
                                     Symbols.picture_in_picture_rounded,
                                   ),
@@ -1169,7 +1168,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                     IconButton(
                                       tooltip: 'playerMiniShow'.tr(),
                                       onPressed: () =>
-                                          unawaited(openMiniPlayer(ref)),
+                                          unawaited(openMiniPlayer()),
                                       icon: const Icon(
                                         Symbols.picture_in_picture_rounded,
                                       ),

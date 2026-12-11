@@ -131,7 +131,7 @@ Release builds can be created with `flutter build <platform>`. In-app update che
 | **Playback** | media_kit + audio_service + MusicKit |
 | **Styling** | liquid_glass_renderer + material_color_utilities |
 | **Updates** | solsynth_express |
-| **Desktop** | window_manager + desktop_multi_window |
+| **Desktop** | multiview_desktop |
 | **Fonts** | Nunito (SIL OFL 1.1, see `assets/fonts/OFL.txt`) |
 
 ---

@@ -39,8 +39,8 @@ class LyricsResolver {
     this.enricherFor,
   }) : _enricher = enricher; // ignore: prefer_initializing_formals
 
-  /// A fixed enricher, for tests and for the guest engine. Null in the app,
-  /// where [enricherFor] builds one per lookup.
+  /// A fixed enricher, for tests. Null in the app, where [enricherFor] builds
+  /// one per lookup.
   final LyricsEnricher? _enricher;
 
   /// Builds the enricher for one lookup — normally one that carries the

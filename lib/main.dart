@@ -1,22 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
-import 'package:groovy_box/desktop/mini_player/link.dart';
-import 'package:groovy_box/desktop/mini_player/mini_actions.dart';
-import 'package:groovy_box/desktop/mini_player/mini_artwork.dart';
-import 'package:groovy_box/desktop/mini_player/mini_lyrics.dart';
-import 'package:groovy_box/desktop/mini_player/mini_playback.dart';
-import 'package:groovy_box/desktop/mini_player/mini_player_app.dart';
-import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/core/glass.dart';
 import 'package:groovy_box/core/image_cache.dart';
 import 'package:groovy_box/core/update_preferences.dart';
@@ -29,21 +20,18 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
-import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/widgets/activity_indicator.dart';
-import 'package:groovy_box/widgets/artwork_pixels.dart';
 import 'package:groovy_box/widgets/volume_hud.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:multiview_desktop/multiview_desktop.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:window_manager/window_manager.dart' hide Window;
 
 /// Translations live in `assets/i18n/<language>-<COUNTRY>.json`, one file per
 /// locale, matching the path declared under `flutter.assets` in pubspec.yaml.
@@ -67,29 +55,9 @@ Future<void> main() async {
     return true;
   };
 
-  // Before either engine paints: a cover-heavy first screen should not spend
+  // Before the window paints: a cover-heavy first screen should not spend
   // the session evicting the images it just decoded.
   configureImageCache();
-
-  // The mini player runs a second Flutter engine in its own window. This
-  // engine boots through the same `main`, so detect it before any heavy init:
-  // the guest never constructs a Player, registers no audio session, and
-  // opens no media session — it renders what the host publishes and forwards
-  // transport commands to it.
-  if (!kIsWeb && DesktopWindowFrame.isPlatformDesktop) {
-    try {
-      final controller = await WindowController.fromCurrentEngine();
-      final raw = controller.arguments;
-      final args = raw.isEmpty ? null : jsonDecode(raw);
-      if (args is Map && args['kind'] == 'miniPlayer') {
-        await _runMiniPlayer(args['mainWindowId'] as int?);
-        return;
-      }
-    } catch (_) {
-      // Not a secondary engine — continue with normal startup. Any platform
-      // without the plugin lands here too; the mini player is desktop-only.
-    }
-  }
 
   // Read once before the first frame: an offline launch must open in offline
   // mode, not paint the online dashboard for a frame and then replace it.
@@ -152,33 +120,6 @@ Future<void> main() async {
     ),
   );
 
-  if (DesktopWindowFrame.isPlatformDesktop) {
-    // The window exists before this engine runs — the runner created it — so
-    // `getCurrent` answers immediately and the options apply to it directly.
-    final window = WindowManager.instance.getCurrent();
-    if (window != null) {
-      window
-        ..title = 'GroovyBox'
-        ..minimumSize = kMinimumWindowSize.toNative()
-        ..titleBarStyle = TitleBarStyle.hidden
-        ..isWindowControlButtonsVisible = true
-        ..backgroundColor = Colors.transparent.toNative();
-      window.setSize(kDefaultWindowSize.toNative(), false);
-      window.center();
-      window.show();
-      window.focus();
-    }
-    // Wayland ignores the hidden-title-bar hint until the window is frameless.
-    if (Platform.isLinux &&
-        Platform.environment.containsKey('WAYLAND_DISPLAY')) {
-      try {
-        window?.setFrameless(true);
-      } catch (error) {
-        debugPrint('[Window] Could not go frameless on Wayland: $error');
-      }
-    }
-  }
-
   // The local library is opened before the first frame for the same reason
   // prefs are: the player records a play as soon as a track starts, and a
   // database still opening would surface as a stutter on the first song. The
@@ -222,9 +163,7 @@ Future<void> main() async {
   }
   // User-installed library plugins, before the first frame: a connected
   // plugin's rows are stored configs, and the sources they resolve to have to
-  // exist by the time the shell reads the library list. The guest engine
-  // returns from `_runMiniPlayer` long before this line, so plugins are never
-  // loaded twice.
+  // exist by the time the shell reads the library list.
   await (PluginHost.instance ??= PluginHost()).boot();
 
   // Owned here rather than by `ProviderScope` so the launch-time update check
@@ -242,9 +181,6 @@ Future<void> main() async {
       localLibraryPathProvider.overrideWithValue(localLibraryPath),
       defaultDownloadDirectoryProvider.overrideWithValue(downloadPath),
       artworkCacheDirectoryProvider.overrideWithValue(artCachePath),
-      // The host half of the mini player's channel: created here so the
-      // command handler is registered before the second engine launches.
-      miniPlayerLinkProvider.overrideWithValue(MiniPlayerLink.host()),
     ],
   );
 
@@ -253,18 +189,44 @@ Future<void> main() async {
   // the user already imported.
   await _migrateLegacyLocalLibrary(container, library, localLibraryPath);
 
-  runApp(
-    UncontrolledProviderScope(
-      container: container,
-      child: EasyLocalization(
-        supportedLocales: kSupportedLocales,
-        path: kTranslationsPath,
-        fallbackLocale: kFallbackLocale,
-        useFallbackTranslations: true,
-        child: const GroovyBoxApp(),
-      ),
+  // One widget tree and one provider container for every desktop window: the
+  // mini player reads the same playback, library and account providers as the
+  // main window, rather than mirroring them across an engine boundary.
+  Widget root(Widget child) => UncontrolledProviderScope(
+    container: container,
+    child: EasyLocalization(
+      supportedLocales: kSupportedLocales,
+      path: kTranslationsPath,
+      fallbackLocale: kFallbackLocale,
+      useFallbackTranslations: true,
+      child: child,
     ),
   );
+
+  if (DesktopWindowFrame.isPlatformDesktop) {
+    runMultiApp(
+      home: (context, id) => const GroovyBoxApp(),
+      // Every view is wrapped here, so a secondary window sees the same
+      // providers and the same translations as the main one.
+      globalScope: root,
+      config: MultiAppConfig(
+        // Closing the main window ends the app: a music player sitting in the
+        // dock with no UI would be a surprise, not a convenience.
+        macosParams: MacosPlatformParams(saveLastWindowToReopen: false),
+        mainWindowOptions: WindowOptions(
+          title: 'GroovyBox',
+          size: kDefaultWindowSize,
+          minimumSize: kMinimumWindowSize,
+          alignment: Alignment.center,
+          titleBarStyle: TitleBarStyle.hidden,
+          windowButtonVisibility: true,
+          backgroundColor: Colors.transparent,
+        ),
+      ),
+    );
+  } else {
+    runApp(root(const GroovyBoxApp()));
+  }
 
   // Check existing downloads for missing lyrics in the background. Also
   // initializes the keepAlive controller so reconnecting later triggers a
@@ -273,7 +235,7 @@ Future<void> main() async {
     container.read(downloadsControllerProvider.notifier).syncDownloadedLyrics(),
   );
 
-  // After `runApp` so the first frame is not waiting on the network, and
+  // After the first frame is scheduled so it is not waiting on the network, and
   // unawaited so a feed that never answers cannot hold a launch open. An
   // offline launch has no feed to read, and asking would only add a timeout.
   if (initiallyOnline) {
@@ -322,115 +284,6 @@ Future<void> _migrateLegacyLocalLibrary(
     // Not fatal: the app still runs, and the next launch tries again.
     debugPrint('[Library] Could not migrate the legacy local library: $error');
   }
-}
-
-/// Boots the secondary engine that renders the mini player window.
-///
-/// Deliberately minimal: no MediaKit, no AudioService, no AudioSession — the
-/// guest never constructs a `Player`, so loading libmpv here would only waste
-/// startup time and memory. What it does read is the library database and the
-/// local music directory, both with the same failure posture as the main path:
-/// a machine that refuses them still shows a mini player, just without local
-/// artwork or cached lyrics.
-Future<void> _runMiniPlayer(int? mainWindowId) async {
-  await EasyLocalization.ensureInitialized();
-
-  // The guest engine manages its own window: small, always on top, and
-  // hiding instead of closing so reopening is instant.
-  //
-  // `getCurrent` is not usable here: nativeapi answers it from the app's
-  // window list, not from this engine, so it returns the main window and
-  // every "mini player" operation would act on the app. The host passes its
-  // own window id in the launch arguments, and the one that is not it is
-  // this engine's window.
-  setMainWindowId(mainWindowId);
-  final window = miniPlayerWindow();
-  if (window != null) {
-    // The window is frameless like the main one, so [DesktopWindowFrame]
-    // draws the title bar and the window controls for both: one chrome, one
-    // place to change it. macOS keeps its traffic lights on the hidden bar.
-    window
-      ..title = 'GroovyBox Mini'
-      // The bar shape is one fixed size: it opens at exactly the height its
-      // overlay fits. Panes relax the ceiling when they open.
-      ..minimumSize = const Size(
-        kMiniPlayerMinWidth,
-        kMiniPlayerBarHeight,
-      ).toNative()
-      ..maximumSize = const Size(
-        kMiniPlayerMaxWidth,
-        kMiniPlayerBarHeight,
-      ).toNative()
-      // A fixed-height bar has nothing to zoom to, and AppKit's double-click
-      // zoom on a window whose bounds are animated from Dart crashed inside
-      // NSWindow. With the property off, the title-band double-click is a
-      // no-op on every desktop platform instead of a resize.
-      ..isMaximizable = false
-      ..isAlwaysOnTop = true
-      ..backgroundColor = Colors.transparent.toNative()
-      ..titleBarStyle = TitleBarStyle.hidden
-      ..isWindowControlButtonsVisible = true;
-    window.setSize(
-      const Size(kMiniPlayerBarWidth, kMiniPlayerBarHeight).toNative(),
-      false,
-    );
-    window.center();
-    window.show();
-  }
-
-  // The guest never opens the library database. Even with WAL, a second
-  // engine opening the same SQLite file while the main engine holds a write
-  // connection corrupted the Dart heap on macOS: two drift instances, two
-  // page caches, one file. The guest renders what the host publishes; the
-  // lyrics pane falls back to the network resolver when the cache is out of
-  // reach.
-  // The guest backs SharedPreferences with an in-memory store instead of the
-  // platform plugin (see the engine-registration note in MainFlutterWindow):
-  // the provider tree reads it exactly as the host does, the values are
-  // defaults and last for the window's lifetime, and no native code runs twice.
-  SharedPreferencesStorePlatform.instance =
-      InMemorySharedPreferencesStore.empty();
-  final prefs = await SharedPreferences.getInstance();
-
-  const libraryDatabase = null;
-  const localLibraryPath = null;
-
-  final link = MiniPlayerLink.guest();
-  await link.startGuest();
-
-  runApp(
-    ProviderScope(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        libraryDatabaseProvider.overrideWithValue(libraryDatabase),
-        localLibraryPathProvider.overrideWithValue(localLibraryPath),
-        downloadDirectoryProvider.overrideWithValue(localLibraryPath),
-        artworkCacheDirectoryProvider.overrideWithValue(localLibraryPath),
-        miniPlayerLinkProvider.overrideWithValue(link),
-        playbackProvider.overrideWith(MiniPlayback.new),
-        // Covers and the track's writes are the host's: the guest holds no
-        // sources, no database and no account session, so both providers are
-        // the link and nothing else.
-        miniArtworkSourceProvider.overrideWithValue(MiniArtworkSource(link)),
-        miniActionsProvider.overrideWithValue(MiniActions(link)),
-        artworkPixelsProvider.overrideWith(
-          (ref, handle) => ref.watch(miniArtworkSourceProvider).pixels(handle),
-        ),
-        // The guest has no database, so every lyric it shows is the host's:
-        // the resolver is the link, not a local chain over an absent cache.
-        lyricsResolverProvider.overrideWith(
-          (ref) async => HostLyricsResolver(link),
-        ),
-      ],
-      child: EasyLocalization(
-        supportedLocales: kSupportedLocales,
-        path: kTranslationsPath,
-        fallbackLocale: kFallbackLocale,
-        useFallbackTranslations: true,
-        child: const MiniPlayerApp(),
-      ),
-    ),
-  );
 }
 
 class GroovyBoxApp extends ConsumerWidget {
@@ -483,9 +336,6 @@ class GroovyBoxApp extends ConsumerWidget {
             child: DesktopWindowFrame(
               isDesktopPlatform: DesktopWindowFrame.isPlatformDesktop,
               title: const _WindowTitle(),
-              // Closing the window ends the app; a music player sitting in the
-              // tray with no UI would be a surprise, not a convenience.
-              onClose: () => WindowManager.instance.getCurrent()?.close(),
               // Global rather than per page: a favourite write or a sync is
               // the window's work, and the surface that started it may close
               // before the network answers.

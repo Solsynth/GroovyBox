@@ -1,9 +1,7 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/desktop/mini_player/mini_playback.dart';
 import 'package:groovy_box/desktop/mini_player/mini_player_app.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/models.dart';
@@ -42,19 +40,19 @@ class _Source extends LibrarySource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
-/// The guest's mirror, with the link replaced by a recorder: the window's
-/// commands are asserted without an engine on the other end.
-class _RecordingMini extends MiniPlayback {
-  _RecordingMini(this.initial);
+/// The transport, with the commands recorded: the window's buttons are
+/// asserted without libmpv.
+class _RecordingPlayback extends Playback {
+  _RecordingPlayback(this.initial);
 
   final PlaybackState initial;
   final commands = <String>[];
 
   @override
-  PlaybackState build() {
-    send = (method, [arguments]) async => commands.add(method);
-    return initial;
-  }
+  PlaybackState build() => initial;
+
+  @override
+  Future<void> next() async => commands.add('next');
 }
 
 const _song = LibrarySong(
@@ -73,14 +71,13 @@ const _next = LibrarySong(
   duration: Duration(seconds: 200),
 );
 
-Future<_RecordingMini> _pump(
+Future<_RecordingPlayback> _pump(
   WidgetTester tester, {
   PlaybackState state = const PlaybackState(
     queue: [_song, _next],
     currentIndex: 0,
     duration: Duration(seconds: 240),
   ),
-  PlaybackState? mirror,
 }) async {
   tester.view.physicalSize = const Size(360, 520);
   tester.view.devicePixelRatio = 1;
@@ -88,8 +85,7 @@ Future<_RecordingMini> _pump(
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
 
-  final initial = state;
-  late _RecordingMini playback;
+  late _RecordingPlayback playback;
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -97,7 +93,7 @@ Future<_RecordingMini> _pump(
         librarySourcesProvider.overrideWithValue([_Source()]),
         libraryDatabaseProvider.overrideWithValue(null),
         playbackProvider.overrideWith(() {
-          playback = _RecordingMini(mirror ?? initial);
+          playback = _RecordingPlayback(state);
           return playback;
         }),
       ],
@@ -125,28 +121,9 @@ Future<_RecordingMini> _pump(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    // The mini window resizes itself when a pane opens; there is no native
-    // window in a widget test, so answer the plugin channel with a fixed size.
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('window_manager'), (
-          call,
-        ) async {
-          switch (call.method) {
-            case 'getSize':
-              return {'width': 340.0, 'height': 190.0};
-            case 'getBounds':
-              return {'x': 0.0, 'y': 0.0, 'width': 340.0, 'height': 190.0};
-            default:
-              return null;
-          }
-        });
-  });
-
   tearDown(() {
+    // The pane is a process-wide notifier shared by every tape of this window.
     miniPlayerPane.value = null;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('window_manager'), null);
   });
 
   testWidgets('the window names the track it is playing', (tester) async {

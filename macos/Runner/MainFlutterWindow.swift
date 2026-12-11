@@ -1,24 +1,30 @@
 import Cocoa
 import FlutterMacOS
-import desktop_multi_window
+import multiview_desktop
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
-    let flutterViewController = FlutterViewController()
+    // One engine, many views: the plugin owns the engine so every OS window is
+    // a FlutterView on the same isolate. The mini player is a view in this app,
+    // not a second engine with its own copy of the native singletons.
+    let engine = FlutterEngine(
+      name: "main_flutter_engine",
+      project: nil,
+      allowHeadlessExecution: true
+    )
+    MultiviewDesktopPlugin.prepareEngine(engine, window: self)
+
+    let flutterViewController = FlutterViewController(
+      engine: engine,
+      nibName: nil,
+      bundle: nil
+    )
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
+    self.setFrame(windowFrame, display: false)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
-    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
-      // The mini window's engine renders state and forwards commands; it never
-      // touches audio. Registering everything here a second time (audio_service,
-      // media_kit, music_kit) initializes their native singletons twice in one
-      // process, which corrupts the Dart heap. Register the plugins the guest
-      // actually reads.
-      FlutterMultiWindowPlugin.register(with: controller.registrar(forPlugin: "FlutterMultiWindowPlugin"))
-    }
     super.awakeFromNib()
   }
 }

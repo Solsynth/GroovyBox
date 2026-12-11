@@ -1,40 +1,75 @@
-import 'package:window_manager/window_manager.dart';
+import 'dart:async';
 
-/// Which native window this engine may act on.
-///
-/// `WindowManager.instance.getCurrent()` is not per-engine: nativeapi answers
-/// it from the app's window list (on macOS, `NSApplication.mainWindow` with a
-/// first-window fallback), so inside the mini player's engine it returns the
-/// *main* window. That is why the mini player's close button hid the app, and
-/// why its pane resizes were applied to the app's window.
-///
-/// The host names its own window in the launch arguments; every other window
-/// in the process is this engine's, and it is resolved lazily because the
-/// guest's window may not be listed yet at boot.
-int? _mainWindowId;
-int? _ownWindowId;
+import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/desktop/mini_player/mini_player_app.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:multiview_desktop/multiview_desktop.dart';
 
-/// Guest: records the main window's id so this engine can exclude it.
-void setMainWindowId(int? id) => _mainWindowId = id;
+/// The mini player's public view id, kept across the presses that show it.
+/// A window closed by the user leaves this stale; every open checks it against
+/// the live window list before trusting it.
+int? _miniPlayerViewId;
 
-/// This engine's own window, or null while it does not exist (or is gone).
+/// Guards against a second press while the first window is still being built:
+/// `openWindow` is async, and two presses would otherwise create two views.
+Future<void>? _opening;
+
+/// Opens (or re-shows and focuses) the always-on-top mini player window.
 ///
-/// Deliberately no `getCurrent()` fallback: guessing hands back the main
-/// window, which is the bug this exists to prevent.
-Window? miniPlayerWindow() {
-  final cached = _ownWindowId;
-  if (cached != null) {
-    final window = WindowManager.instance.get(cached);
-    if (window != null) return window;
-    _ownWindowId = null;
+/// There is no second Flutter engine to keep alive any more — every window is
+/// a view on the same isolate — so closing the window is enough and reopening
+/// is just another view. That also means a closed window needs no special
+/// event handling here: its id simply stops appearing in the live list.
+Future<void> openMiniPlayer() async {
+  final opening = _opening;
+  if (opening != null) {
+    await opening;
+    return;
   }
-  final main = _mainWindowId;
-  if (main == null) return null;
-  for (final window in WindowManager.instance.getAll()) {
-    if (window.id != main) {
-      _ownWindowId = window.id;
-      return window;
+
+  final existing = _miniPlayerViewId;
+  if (existing != null) {
+    if (MultiViewDesktop.allWindowViewIds.contains(existing)) {
+      MultiViewDesktop.fromId(existing)
+        ..show()
+        ..focus();
+      return;
     }
+    _miniPlayerViewId = null;
   }
-  return null;
+
+  final future = _createMiniPlayer();
+  _opening = future;
+  try {
+    await future;
+  } finally {
+    _opening = null;
+  }
+}
+
+Future<void> _createMiniPlayer() async {
+  try {
+    _miniPlayerViewId = await openWindow(
+      (context, viewId) => const MiniPlayerApp(),
+      options: const WindowOptions(
+        title: 'GroovyBox Mini',
+        // The bar shape is one fixed size: it opens at exactly the height its
+        // overlay fits. Panes relax the ceiling when they open.
+        size: Size(kMiniPlayerBarWidth, kMiniPlayerBarHeight),
+        minimumSize: Size(kMiniPlayerMinWidth, kMiniPlayerBarHeight),
+        maximumSize: Size(kMiniPlayerMaxWidth, kMiniPlayerBarHeight),
+        alignment: Alignment.center,
+        titleBarStyle: TitleBarStyle.hidden,
+        windowButtonVisibility: true,
+        backgroundColor: Colors.transparent,
+        alwaysOnTop: true,
+        maximize: false,
+      ),
+    );
+  } catch (error) {
+    // A window the platform refused to create leaves the main window alone:
+    // a convenience button must never surface an error of its own.
+    debugPrint('[Window] Could not open the mini player: $error');
+    _miniPlayerViewId = null;
+  }
 }

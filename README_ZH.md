@@ -132,7 +132,7 @@ flutter run -d macos
 | **播放引擎** | media_kit + audio_service + MusicKit |
 | **界面与取色** | liquid_glass_renderer + material_color_utilities |
 | **更新** | solsynth_express |
-| **桌面端** | window_manager + desktop_multi_window |
+| **桌面端** | multiview_desktop |
 | **字体** | Nunito（SIL OFL 1.1，详见 `assets/fonts/OFL.txt`） |
 
 ---

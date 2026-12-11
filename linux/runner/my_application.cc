@@ -5,7 +5,8 @@
 #include <gdk/gdkx.h>
 #endif
 
-#include "desktop_multi_window/desktop_multi_window_plugin.h"
+#include <multiview_desktop/multiview_desktop_runner.h>
+
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -15,14 +16,12 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
-// Called when first Flutter frame received.
-static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
-}
-
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  // Hooks the GtkApplication so openWindow can create more GTK windows.
+  multiview_desktop_linux_runner_install(GTK_APPLICATION(application));
+
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -53,9 +52,11 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, "GroovyBox");
   }
 
-  gtk_window_set_default_size(window, 1280, 720);
+  gtk_window_set_default_size(window, 800, 600);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Fixes asset, ICU and AOT paths so secondary views can locate the bundle.
+  multiview_desktop_linux_runner_prepare_dart_project(project);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
@@ -68,16 +69,14 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
-  // Show the window when Flutter renders.
-  // Requires the view to be realized so we can start rendering.
-  g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
-                           self);
+  // The primary window stays unmapped until the library shows it, so the
+  // window's Dart options (size, chrome) are already applied on first frame.
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  desktop_multi_window_plugin_set_window_created_callback(
-      [](FlPluginRegistry *registry) { fl_register_plugins(registry); });
+  // Registers the primary window and view so per-window APIs work on main too.
+  multiview_desktop_linux_runner_register_primary(window, view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -147,6 +146,6 @@ MyApplication* my_application_new() {
   g_set_prgname(APPLICATION_ID);
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     "application-id", APPLICATION_ID,
+                                     nullptr));
 }

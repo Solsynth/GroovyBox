@@ -1,8 +1,6 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/desktop/mini_player/mini_playback.dart';
 import 'package:groovy_box/desktop/mini_player/mini_player_app.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -36,7 +34,7 @@ class _Source extends LibrarySource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
-class _Mini extends MiniPlayback {
+class _Mini extends Playback {
   @override
   PlaybackState build() => const PlaybackState(
     queue: [
@@ -56,13 +54,6 @@ class _Mini extends MiniPlayback {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('window_manager'), (
-          call,
-        ) async => null);
-  });
 
   for (final size in [
     // Both shapes at their opening heights. The view is the whole window: the
@@ -132,9 +123,9 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) {
-                final song = ProviderScope.containerOf(
-                  context,
-                ).read(playbackProvider).current!;
+                final song = ProviderScope.containerOf(context)
+                    .read(playbackProvider)
+                    .current!;
                 return MiniPlayerView(song: song);
               },
             ),
@@ -158,7 +149,9 @@ void main() {
 
     // A hover brings it straight back.
     final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await gesture.addPointer(location: tester.getCenter(find.byType(QueuePanel)));
+    await gesture.addPointer(
+      location: tester.getCenter(find.byType(QueuePanel)),
+    );
     await tester.pump();
     await gesture.moveBy(const Offset(2, 2));
     await tester.pumpAndSettle();
@@ -166,9 +159,7 @@ void main() {
     await gesture.removePointer();
   });
 
-  testWidgets('a pane runs under the floating footer', (
-    tester,
-  ) async {
+  testWidgets('a pane runs under the floating footer', (tester) async {
     tester.view.physicalSize = const Size(340, 490);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -195,9 +186,9 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) {
-                final song = ProviderScope.containerOf(
-                  context,
-                ).read(playbackProvider).current;
+                final song = ProviderScope.containerOf(context)
+                    .read(playbackProvider)
+                    .current;
                 return song == null
                     ? const SizedBox()
                     : MiniPlayerView(song: song);

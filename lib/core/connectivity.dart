@@ -18,9 +18,8 @@ part 'connectivity.g.dart';
 
 /// The platform's connectivity watcher.
 ///
-/// Null by default so tests and the mini player's second engine never touch a
-/// platform channel they did not ask for. `main` overrides this with the real
-/// singleton before the first frame.
+/// Null by default so tests never touch a platform channel they did not ask
+/// for. `main` overrides this with the real singleton before the first frame.
 @Riverpod(keepAlive: true)
 Connectivity? connectivity(Ref ref) => null;
 

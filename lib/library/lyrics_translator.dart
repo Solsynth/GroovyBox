@@ -3,9 +3,9 @@
 /// Every translation goes through the signed-in account's Solar Network
 /// server. Pulsar owns the prompt, the batching and the AI call, which it makes
 /// over Persona's gRPC contract; the app only sends lines and a target
-/// language. There is no second engine to fall back to: when Pulsar or the
-/// account's model refuses, the stored words stay readable without a
-/// translation rather than being sent to Google.
+/// language. There is no fallback: when Pulsar or the account's model refuses,
+/// the stored words stay readable without a translation rather than being sent
+/// to Google.
 library;
 
 import 'package:dio/dio.dart';

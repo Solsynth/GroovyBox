@@ -2,7 +2,6 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
-#include <flutter/flutter_view_controller.h>
 
 #include <memory>
 
@@ -23,11 +22,9 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
-  // The project to run.
+  // The project to run. The engine and the primary view are owned by
+  // multiview_desktop; every OS window is another view on that engine.
   flutter::DartProject project_;
-
-  // The Flutter instance hosted by this window.
-  std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
