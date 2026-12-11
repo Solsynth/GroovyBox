@@ -340,10 +340,9 @@ class _MiniPlayerViewState extends ConsumerState<MiniPlayerView> {
 
 /// The gradient behind a pane's floating footer.
 ///
-/// Clear where the pane's rows still read, opaque [ColorScheme.surface] under
-/// the scrubber and the transport, so the controls sit on a surface that
-/// changes with the theme while the content above runs out through the fade
-/// instead of being clipped at the controls' edge.
+/// Clear at the top where the pane's rows still read, ramping smoothly down
+/// through the scrubber and transport so the controls stay legible without
+/// sitting on a flat opaque slab.
 class _FooterScrim extends StatelessWidget {
   final Widget child;
 
@@ -352,27 +351,24 @@ class _FooterScrim extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surface = Theme.of(context).colorScheme.surface;
-    // A fixed strip, not a fraction of the footer: the fade has to end exactly
-    // where the controls begin, whatever the footer's height is (a station
-    // drops the scrubber), so every control sits on solid surface and only the
-    // pane's last words run out through a gradient instead of a seam.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: kMiniPlayerFooterFadeHeight,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [surface.withValues(alpha: 0), surface],
-              ),
-            ),
-          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            surface.withValues(alpha: 0),
+            surface.withValues(alpha: 0.55),
+            surface.withValues(alpha: 0.86),
+            surface.withValues(alpha: 0.96),
+          ],
+          stops: const [0, 0.28, 0.65, 1],
         ),
-        ColoredBox(color: surface, child: child),
-      ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(top: kMiniPlayerFooterFadeHeight),
+        child: child,
+      ),
     );
   }
 }

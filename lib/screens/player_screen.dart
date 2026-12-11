@@ -11,6 +11,7 @@ import 'package:groovy_box/core/glass.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/router.gr.dart';
+import 'package:groovy_box/desktop/lyrics/window.dart';
 import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/shell/dock_morph.dart';
@@ -1090,7 +1091,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               // A second window onto the same transport: it
                               // sits with the way out because both are window
                               // actions rather than views of this page.
-                              if (DesktopWindowFrame.isPlatformDesktop)
+                              if (DesktopWindowFrame.isPlatformDesktop) ...[
                                 IconButton(
                                   tooltip: 'playerMiniShow'.tr(),
                                   onPressed: () => unawaited(openMiniPlayer()),
@@ -1098,6 +1099,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                     Symbols.picture_in_picture_rounded,
                                   ),
                                 ),
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: desktopLyricsOpen,
+                                  builder: (context, open, _) => IconButton(
+                                    tooltip: open
+                                        ? 'playerDesktopLyricsClose'.tr()
+                                        : 'playerDesktopLyricsShow'.tr(),
+                                    isSelected: open,
+                                    onPressed: () =>
+                                        unawaited(toggleDesktopLyrics()),
+                                    icon: const Icon(Symbols.subtitles_rounded),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1164,7 +1178,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   // Same second window, in the compact row:
                                   // beside the way out, away from the pair of
                                   // view toggles on the trailing edge.
-                                  if (DesktopWindowFrame.isPlatformDesktop)
+                                  if (DesktopWindowFrame.isPlatformDesktop) ...[
                                     IconButton(
                                       tooltip: 'playerMiniShow'.tr(),
                                       onPressed: () =>
@@ -1173,6 +1187,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         Symbols.picture_in_picture_rounded,
                                       ),
                                     ),
+                                    ValueListenableBuilder<bool>(
+                                      valueListenable: desktopLyricsOpen,
+                                      builder: (context, open, _) => IconButton(
+                                        tooltip: open
+                                            ? 'playerDesktopLyricsClose'.tr()
+                                            : 'playerDesktopLyricsShow'.tr(),
+                                        isSelected: open,
+                                        onPressed: () =>
+                                            unawaited(toggleDesktopLyrics()),
+                                        icon: const Icon(
+                                          Symbols.subtitles_rounded,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                               Row(

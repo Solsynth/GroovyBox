@@ -67,6 +67,14 @@ const kMiniPlayerMaxHeight = 720.0;
 const kMiniPlayerMinWidth = 300.0;
 const kMiniPlayerMaxWidth = 480.0;
 
+/// Default geometry and resize bounds for the floating desktop lyrics window.
+const kDesktopLyricsWidth = 680.0;
+const kDesktopLyricsHeight = 124.0;
+const kDesktopLyricsMinWidth = 420.0;
+const kDesktopLyricsMaxWidth = 1200.0;
+const kDesktopLyricsMinHeight = 96.0;
+const kDesktopLyricsMaxHeight = 220.0;
+
 /// The platform prefs store, opened in `main` and injected into the container.
 ///
 /// Overriding it (instead of calling `getInstance` inside providers) keeps the

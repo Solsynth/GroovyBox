@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/glass.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/desktop/lyrics/window.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/shell/dock_morph.dart';
+import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
@@ -513,6 +517,28 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                             Symbols.lyrics_rounded,
                                           ),
                                         ),
+                                        if (DesktopWindowFrame
+                                            .isPlatformDesktop)
+                                          ValueListenableBuilder<bool>(
+                                            valueListenable: desktopLyricsOpen,
+                                            builder: (context, open, _) =>
+                                                IconButton(
+                                                  tooltip: open
+                                                      ? 'playerDesktopLyricsClose'
+                                                            .tr()
+                                                      : 'playerDesktopLyricsShow'
+                                                            .tr(),
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  isSelected: open,
+                                                  onPressed: () => unawaited(
+                                                    toggleDesktopLyrics(),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Symbols.subtitles_rounded,
+                                                  ),
+                                                ),
+                                          ),
                                       ],
                                       // The level is one tap away without
                                       // leaving the page: the dock is the

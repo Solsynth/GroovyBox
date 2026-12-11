@@ -26,6 +26,9 @@ class KaraokeSweepText extends StatelessWidget {
     this.unsungAlpha = 0.34,
     this.sungAlpha = 0.96,
     this.featherWidth = 24.0,
+    this.textAlign = TextAlign.start,
+    this.maxLines,
+    this.overflow,
   });
 
   final String text;
@@ -35,15 +38,25 @@ class KaraokeSweepText extends StatelessWidget {
   final double unsungAlpha;
   final double sungAlpha;
   final double featherWidth;
+  final TextAlign textAlign;
+  final int? maxLines;
+  final TextOverflow? overflow;
 
   @override
   Widget build(BuildContext context) {
-    final baseColor = style.color ?? Theme.of(context).colorScheme.onSurface;
+    final effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
+    final baseColor =
+        effectiveStyle.color ?? Theme.of(context).colorScheme.onSurface;
     // Inactive lines render as plain static Text (no saveLayer overhead).
     if (!isActive) {
       return Text(
         text,
-        style: style.copyWith(color: baseColor.withValues(alpha: unsungAlpha)),
+        textAlign: textAlign,
+        maxLines: maxLines,
+        overflow: overflow,
+        style: effectiveStyle.copyWith(
+          color: baseColor.withValues(alpha: unsungAlpha),
+        ),
       );
     }
 
@@ -52,12 +65,15 @@ class KaraokeSweepText extends StatelessWidget {
         return CustomPaint(
           painter: _KaraokeLinePainter(
             text: text,
-            style: style,
+            style: effectiveStyle,
             progress: progress.clamp(0.0, 1.0),
             maxWidth: constraints.maxWidth,
             unsungColor: baseColor.withValues(alpha: unsungAlpha),
             sungColor: baseColor.withValues(alpha: sungAlpha),
             featherWidth: featherWidth,
+            textAlign: textAlign,
+            maxLines: maxLines,
+            ellipsis: overflow == TextOverflow.ellipsis ? '\u2026' : null,
             textDirection: Directionality.of(context),
             textScaler: MediaQuery.textScalerOf(context),
           ),
@@ -66,7 +82,13 @@ class KaraokeSweepText extends StatelessWidget {
           // painting in RenderOpacity (alpha == 0).
           child: Visibility.maintain(
             visible: false,
-            child: Text(text, style: style),
+            child: Text(
+              text,
+              textAlign: textAlign,
+              maxLines: maxLines,
+              overflow: overflow,
+              style: effectiveStyle,
+            ),
           ),
         );
       },
@@ -83,6 +105,9 @@ class _KaraokeLinePainter extends CustomPainter {
     required this.unsungColor,
     required this.sungColor,
     required this.featherWidth,
+    required this.textAlign,
+    required this.maxLines,
+    required this.ellipsis,
     required this.textDirection,
     required this.textScaler,
   });
@@ -94,33 +119,35 @@ class _KaraokeLinePainter extends CustomPainter {
   final Color unsungColor;
   final Color sungColor;
   final double featherWidth;
+  final TextAlign textAlign;
+  final int? maxLines;
+  final String? ellipsis;
   final TextDirection textDirection;
   final TextScaler textScaler;
 
+  TextPainter _buildPainter(Color color, double minWidth) => TextPainter(
+    text: TextSpan(
+      text: text,
+      style: style.copyWith(color: color),
+    ),
+    textAlign: textAlign,
+    maxLines: maxLines,
+    ellipsis: ellipsis,
+    textDirection: textDirection,
+    textScaler: textScaler,
+  )..layout(minWidth: minWidth.clamp(0.0, maxWidth), maxWidth: maxWidth);
+
   @override
   void paint(Canvas canvas, Size size) {
+    final minWidth = size.width;
     if (progress >= 1.0) {
-      final sungPainter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: style.copyWith(color: sungColor),
-        ),
-        textDirection: textDirection,
-        textScaler: textScaler,
-      )..layout(maxWidth: maxWidth);
+      final sungPainter = _buildPainter(sungColor, minWidth);
       sungPainter.paint(canvas, Offset.zero);
       return;
     }
 
     // 1. Paint base (unsung) text.
-    final basePainter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: style.copyWith(color: unsungColor),
-      ),
-      textDirection: textDirection,
-      textScaler: textScaler,
-    )..layout(maxWidth: maxWidth);
+    final basePainter = _buildPainter(unsungColor, minWidth);
     basePainter.paint(canvas, Offset.zero);
 
     if (progress <= 0.0) return;
@@ -133,14 +160,7 @@ class _KaraokeLinePainter extends CustomPainter {
 
     // 3. Paint bright (sung) text into an isolated layer, then mask
     //    line-by-line with BlendMode.dstIn.
-    final sungPainter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: style.copyWith(color: sungColor),
-      ),
-      textDirection: textDirection,
-      textScaler: textScaler,
-    )..layout(maxWidth: maxWidth);
+    final sungPainter = _buildPainter(sungColor, minWidth);
 
     canvas.saveLayer(Offset.zero & size, Paint());
     sungPainter.paint(canvas, Offset.zero);
@@ -200,6 +220,9 @@ class _KaraokeLinePainter extends CustomPainter {
       old.unsungColor != unsungColor ||
       old.sungColor != sungColor ||
       old.featherWidth != featherWidth ||
+      old.textAlign != textAlign ||
+      old.maxLines != maxLines ||
+      old.ellipsis != ellipsis ||
       old.textDirection != textDirection ||
       old.textScaler != textScaler;
 }

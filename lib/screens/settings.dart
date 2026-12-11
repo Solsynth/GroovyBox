@@ -11,6 +11,7 @@ import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/update_preferences.dart';
 import 'package:groovy_box/core/updates.dart';
+import 'package:groovy_box/desktop/lyrics/settings.dart';
 import 'package:groovy_box/library/backup.dart';
 import 'package:groovy_box/library/artwork_cache.dart';
 import 'package:groovy_box/library/downloads.dart';
@@ -21,12 +22,14 @@ import 'package:groovy_box/library/reindex.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/audio_tuning.dart';
 import 'package:groovy_box/screens/library_sync_section.dart';
+import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/solarpass/providers.dart';
 import 'package:groovy_box/solarpass/solarpass_section.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/dashboard.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
+import 'package:groovy_box/widgets/lyric_widgets.dart';
 import 'package:groovy_box/widgets/release_sheet.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -89,6 +92,8 @@ class SettingsScreen extends ConsumerWidget {
             const _LibrariesSection(),
             const _LibrarySection(),
             const _LyricsSection(),
+            if (DesktopWindowFrame.isPlatformDesktop)
+              const _DesktopLyricsSection(),
             const _OfflineSection(),
             const SolarpassSettingsSection(),
             const LibrarySyncSection(),
@@ -1088,6 +1093,326 @@ class _LyricsSection extends ConsumerWidget {
 
     if (!confirmed) return;
     await ref.read(lyricsMaintenanceProvider.notifier).clear();
+  }
+}
+
+/// Font, layout, color, and shadow styling for the floating desktop lyrics.
+class _DesktopLyricsSection extends ConsumerWidget {
+  const _DesktopLyricsSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final style = ref.watch(desktopLyricsStyleProvider);
+    final notifier = ref.read(desktopLyricsStyleProvider.notifier);
+
+    return _SettingsSection(
+      title: 'settingsSectionDesktopLyrics'.tr(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.lg,
+              SolSpace.sm,
+              SolSpace.lg,
+              SolSpace.md,
+            ),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: SolSpace.lg,
+                vertical: SolSpace.md,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(SolRadius.lg),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF232634), Color(0xFF161822)],
+                ),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: style.align.crossAxisAlignment,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  KaraokeSweepText(
+                    text: 'settingsDesktopLyricsPreviewLine'.tr(),
+                    style: style.primaryTextStyle(scheme),
+                    isActive: true,
+                    progress: 0.62,
+                    unsungAlpha: 0.48,
+                    sungAlpha: 1.0,
+                    textAlign: style.align.textAlign,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'settingsDesktopLyricsPreviewSub'.tr(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: style.align.textAlign,
+                    style: style.secondaryTextStyle(scheme),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          ListTile(
+            contentPadding: _rowPadding,
+            leading: const Icon(Symbols.format_size_rounded),
+            title: Text('settingsDesktopLyricsFontSize'.tr()),
+            trailing: Text(
+              '${style.fontSize.round()} px',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          Padding(
+            padding: _indentedRowPadding,
+            child: Slider(
+              value: style.fontSize,
+              min: DesktopLyricsStyle.minFontSize,
+              max: DesktopLyricsStyle.maxFontSize,
+              divisions:
+                  (DesktopLyricsStyle.maxFontSize -
+                          DesktopLyricsStyle.minFontSize)
+                      .round(),
+              onChanged: (value) =>
+                  notifier.update(style.copyWith(fontSize: value)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.lg,
+              SolSpace.xs,
+              SolSpace.lg,
+              SolSpace.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'settingsDesktopLyricsFont'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                SegmentedButton<DesktopLyricsFont>(
+                  showSelectedIcon: false,
+                  segments: [
+                    const ButtonSegment(
+                      value: DesktopLyricsFont.nunito,
+                      label: Text('Nunito'),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsFont.system,
+                      label: Text('settingsDesktopLyricsFontSystem'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsFont.serif,
+                      label: Text('settingsDesktopLyricsFontSerif'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsFont.monospace,
+                      label: Text('settingsDesktopLyricsFontMono'.tr()),
+                    ),
+                  ],
+                  selected: {style.font},
+                  onSelectionChanged: (selection) =>
+                      notifier.update(style.copyWith(font: selection.first)),
+                ),
+                const SizedBox(height: SolSpace.md),
+                Text(
+                  'settingsDesktopLyricsWeight'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                SegmentedButton<DesktopLyricsWeight>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: DesktopLyricsWeight.regular,
+                      label: Text('settingsDesktopLyricsWeightRegular'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsWeight.medium,
+                      label: Text('settingsDesktopLyricsWeightMedium'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsWeight.bold,
+                      label: Text('settingsDesktopLyricsWeightBold'.tr()),
+                    ),
+                  ],
+                  selected: {style.weight},
+                  onSelectionChanged: (selection) =>
+                      notifier.update(style.copyWith(weight: selection.first)),
+                ),
+                const SizedBox(height: SolSpace.md),
+                Text(
+                  'settingsDesktopLyricsAlign'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                SegmentedButton<DesktopLyricsAlign>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: DesktopLyricsAlign.left,
+                      icon: const Icon(Symbols.format_align_left_rounded),
+                      label: Text('settingsDesktopLyricsAlignLeft'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsAlign.center,
+                      icon: const Icon(Symbols.format_align_center_rounded),
+                      label: Text('settingsDesktopLyricsAlignCenter'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsAlign.right,
+                      icon: const Icon(Symbols.format_align_right_rounded),
+                      label: Text('settingsDesktopLyricsAlignRight'.tr()),
+                    ),
+                  ],
+                  selected: {style.align},
+                  onSelectionChanged: (selection) =>
+                      notifier.update(style.copyWith(align: selection.first)),
+                ),
+                const SizedBox(height: SolSpace.md),
+                Text(
+                  'settingsDesktopLyricsShadow'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                SegmentedButton<DesktopLyricsShadow>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: DesktopLyricsShadow.none,
+                      label: Text('settingsDesktopLyricsShadowNone'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsShadow.soft,
+                      label: Text('settingsDesktopLyricsShadowSoft'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsShadow.strong,
+                      label: Text('settingsDesktopLyricsShadowStrong'.tr()),
+                    ),
+                  ],
+                  selected: {style.shadow},
+                  onSelectionChanged: (selection) =>
+                      notifier.update(style.copyWith(shadow: selection.first)),
+                ),
+                const SizedBox(height: SolSpace.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'settingsDesktopLyricsColor'.tr(),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (style != const DesktopLyricsStyle())
+                      TextButton(
+                        onPressed: notifier.reset,
+                        child: Text('settingsDesktopLyricsReset'.tr()),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: SolSpace.sm),
+                Wrap(
+                  spacing: SolSpace.sm,
+                  runSpacing: SolSpace.sm,
+                  children: [
+                    for (final preset in DesktopLyricsColor.values)
+                      _LyricsColorSwatch(
+                        preset: preset,
+                        color: preset.resolve(scheme),
+                        selected: style.color == preset,
+                        onTap: () =>
+                            notifier.update(style.copyWith(color: preset)),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LyricsColorSwatch extends StatelessWidget {
+  final DesktopLyricsColor preset;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _LyricsColorSwatch({
+    required this.preset,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = color.computeLuminance() > 0.55
+        ? Colors.black87
+        : Colors.white;
+    final tooltip = switch (preset) {
+      DesktopLyricsColor.white => 'settingsDesktopLyricsColorWhite'.tr(),
+      DesktopLyricsColor.accent => 'settingsDesktopLyricsColorAccent'.tr(),
+      DesktopLyricsColor.cream => 'settingsDesktopLyricsColorCream'.tr(),
+      DesktopLyricsColor.sky => 'settingsDesktopLyricsColorSky'.tr(),
+      DesktopLyricsColor.mint => 'settingsDesktopLyricsColorMint'.tr(),
+      DesktopLyricsColor.rose => 'settingsDesktopLyricsColorRose'.tr(),
+      DesktopLyricsColor.amber => 'settingsDesktopLyricsColorAmber'.tr(),
+    };
+
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? scheme.primary : scheme.outlineVariant,
+              width: selected ? 2.5 : 1.2,
+            ),
+          ),
+          child: selected
+              ? Icon(Symbols.check_rounded, size: 18, color: foreground)
+              : preset == DesktopLyricsColor.accent
+              ? Icon(Symbols.palette_rounded, size: 16, color: foreground)
+              : null,
+        ),
+      ),
+    );
   }
 }
 
