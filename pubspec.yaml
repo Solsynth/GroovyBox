@@ -29,7 +29,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/island_plugin_foundation
-      ref: 04d1fbfb12e6473da68db1023395a588c03731fc
+      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
   flutter_hooks: ^0.21.4
 
   # Desktop window
@@ -100,7 +100,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
-      ref: 04d1fbfb12e6473da68db1023395a588c03731fc
+      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
   # The app's one answer to "is there a network path": offline mode, the
   # dashboard swap and the scrobble queue all read the same provider.
   connectivity_plus: ^7.3.2
