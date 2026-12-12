@@ -498,3 +498,9 @@ class SilentMusicKit implements MusicKitClient {
 /// provider went quiet.
 void logAppleFailure(Object error) =>
     debugPrint('[AppleMusic] playback failed: $error');
+
+/// Logs the host's own account of why it can or cannot play, without treating
+/// it as a failure. The web players report it on every queue push so a log can
+/// say "no subscription" or "no key system" before a track ever starts.
+void logAppleDiagnostic(String message) =>
+    debugPrint('[AppleMusic] $message');

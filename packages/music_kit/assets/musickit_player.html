@@ -497,6 +497,10 @@
             }
             const readyData = await authSnapshot(musicInstance);
             emitEvent('READY', readyData);
+            emitEvent('ERROR', {
+              code: 'DIAGNOSTIC',
+              message: 'ready ' + playbackDiagnostics(),
+            });
             return readyData;
           }
           await waitForMusicKit();
@@ -529,6 +533,10 @@
           attachListeners(musicInstance);
           const readyData = await authSnapshot(musicInstance);
           emitEvent('READY', readyData);
+          emitEvent('ERROR', {
+            code: 'DIAGNOSTIC',
+            message: 'ready ' + playbackDiagnostics(),
+          });
           return readyData;
         }
 

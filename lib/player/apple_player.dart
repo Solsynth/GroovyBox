@@ -432,6 +432,10 @@ class ApplePlayer {
     }, onError: (Object error) => logAppleFailure(error));
     _errorSub ??= _client.errors.listen(
       (error) {
+        if (error.code == 'DIAGNOSTIC') {
+          logAppleDiagnostic(error.message);
+          return;
+        }
         // Anything that leaves the player silent or on a preview clip means the
         // queue it was handed will not sound. A network blip is not that.
         switch (error.code) {
