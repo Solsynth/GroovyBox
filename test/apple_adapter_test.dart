@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,6 +21,11 @@ class _FakeMusicKit implements MusicKitClient {
   final sought = <Duration>[];
   Duration clock = Duration.zero;
   bool playing = false;
+
+  /// Emits an auth failure while a queue is being pushed, the way a MusicKit JS
+  /// host reports an instance that did not accept the stored session.
+  bool rejectSession = false;
+  final _errors = StreamController<MusicKitError>.broadcast();
 
   @override
   Future<void> configure({
@@ -56,6 +62,17 @@ class _FakeMusicKit implements MusicKitClient {
   }) async {
     queued.add(items);
     queuedAs.add(itemType);
+    if (rejectSession) {
+      // The host answers READY before the SET_QUEUE reply: the bridge sees the
+      // refusal while the queue push is still in flight.
+      _errors.add(
+        const MusicKitError(
+          code: 'ERR_AUTH_REQUIRED',
+          message: 'The Apple Music web player is not signed in.',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   @override
@@ -88,7 +105,7 @@ class _FakeMusicKit implements MusicKitClient {
   Future<void> setVolume(double volume) async {}
 
   @override
-  Stream<MusicKitError> get errors => const Stream.empty();
+  Stream<MusicKitError> get errors => _errors.stream;
 
   @override
   Future<Duration> playbackTime() async => clock;
@@ -849,6 +866,35 @@ void main() {
     await bridge.seek(const Duration(seconds: 42));
     expect(kit.sought.single, const Duration(seconds: 42));
     expect(positions.last, const Duration(seconds: 42));
+    bridge.dispose();
+  });
+
+  test('a host without a session is never started', () async {
+    final song = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'i.1',
+      title: 'Daytona Sand',
+      duration: const Duration(minutes: 3),
+    );
+    kit.rejectSession = true;
+    final failures = <MusicKitError>[];
+    final bridge = ApplePlayer(
+      kit,
+      onStatus: (_) {},
+      onPosition: (_) {},
+      onAdvance: (_) {},
+      onTrack: (_) {},
+      onError: failures.add,
+      sourceFor: (_) => AppleMusicSource(connected()),
+    );
+
+    // MusicKit JS refuses the token the way a real host does, while the queue
+    // is being pushed. Starting it anyway would stream a 30-second preview and
+    // enter a clip in the play history.
+    await bridge.open([song], 0);
+    expect(kit.playing, isFalse);
+    expect(bridge.isLoaded, isFalse);
+    expect(failures.single.code, 'ERR_AUTH_REQUIRED');
     bridge.dispose();
   });
 

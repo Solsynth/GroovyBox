@@ -24,6 +24,7 @@ class MusicKitWeb extends MusicKitPlatform {
 
   JSObject? _music;
   bool _listenersAttached = false;
+  bool _authWarningSent = false;
 
   final _playerStateController = StreamController<MusicPlayerState>.broadcast();
   final _playerQueueController = StreamController<MusicPlayerQueue>.broadcast();
@@ -46,6 +47,9 @@ class MusicKitWeb extends MusicKitPlatform {
     }
     if (musicUserToken != null && musicUserToken.isNotEmpty) {
       _musicUserToken = musicUserToken;
+      // A fresh configure is a fresh chance for the instance to accept the
+      // session; report again if it does not.
+      _authWarningSent = false;
     }
     if (appName != null && appName.isNotEmpty) {
       _appName = appName;
@@ -54,8 +58,36 @@ class MusicKitWeb extends MusicKitPlatform {
       _appBuild = appBuild;
     }
     if (_developerToken.isNotEmpty) {
-      await _ensureConfigured();
+      final music = await _ensureConfigured();
+      _applyUserToken(music);
     }
+  }
+
+  /// Pushes the stored token into a live instance.
+  ///
+  /// Called on every configure: the instance outlives the first configure, and
+  /// a token that arrived later (a sign-in, a restored connection) must still
+  /// reach it. MusicKit refuses the token by leaving `isAuthorized` false,
+  /// which would make every track a preview — hence the report.
+  void _applyUserToken(JSObject instance) {
+    if (_musicUserToken.isEmpty) return;
+    final current = _stringProp(instance, 'musicUserToken');
+    if (current.isEmpty) {
+      try {
+        instance['musicUserToken'] = _musicUserToken.toJS;
+      } catch (_) {}
+    }
+    if (_boolProp(instance, 'isAuthorized')) {
+      _authWarningSent = false;
+      return;
+    }
+    if (_authWarningSent) return;
+    _authWarningSent = true;
+    _emitError(
+      'ERR_AUTH_REQUIRED',
+      'The Apple Music web player did not accept the stored session, so it '
+          'can only stream previews. Sign in to Apple Music again.',
+    );
   }
 
   Future<void> _ensureScriptLoaded() async {
@@ -117,15 +149,7 @@ class MusicKitWeb extends MusicKitPlatform {
         musicKit.callMethod<JSPromise<JSObject>>('configure'.toJS, configObj);
     final instance = await promise.toDart;
     _music = instance;
-
-    if (_musicUserToken.isNotEmpty) {
-      final current = _stringProp(instance, 'musicUserToken');
-      if (current.isEmpty) {
-        try {
-          instance['musicUserToken'] = _musicUserToken.toJS;
-        } catch (_) {}
-      }
-    }
+    _applyUserToken(instance);
 
     _attachListeners(instance);
     return instance;
@@ -145,6 +169,9 @@ class MusicKitWeb extends MusicKitPlatform {
 
     on('playbackStateDidChange', (_) {
       _playerStateController.add(_readPlayerState(music));
+    });
+    on('playbackTimeDidChange', (_) {
+      _noticePreviewPlayback(music);
     });
     on('nowPlayingItemDidChange', (_) {
       _playerQueueController.add(_readQueue(music));
@@ -196,17 +223,54 @@ class MusicKitWeb extends MusicKitPlatform {
     _errorController.add(MusicKitError(code: code, message: message));
   }
 
+  /// One notice per item when MusicKit streams a preview instead of the track.
+  ///
+  /// MusicKit JS silently downgrades when it cannot find a key system (or has
+  /// no real session), and the only symptom is a ~30 second playback duration
+  /// against a longer catalog duration. Saying it out loud beats a queue that
+  /// looks like it is playing.
+  String _previewNoticeKey = '';
+
+  void _noticePreviewPlayback(JSObject music) {
+    try {
+      final now = music['nowPlayingItem']?.dartify();
+      if (now is! Map) return;
+      final attrs = now['attributes'];
+      if (attrs is! Map) return;
+      final itemMs = (attrs['durationInMillis'] as num?)?.toInt() ?? 0;
+      final rawDuration = music['currentPlaybackDuration'];
+      final duration = rawDuration.isA<JSNumber>()
+          ? (rawDuration as JSNumber).toDartDouble
+          : 0.0;
+      if (itemMs < 45000 || duration <= 0 || duration > 32) return;
+      final key = '${now['id']}:${duration.round()}';
+      if (_previewNoticeKey == key) return;
+      _previewNoticeKey = key;
+      _emitError(
+        'ERR_PREVIEW_ONLY',
+        'Apple Music is streaming a 30-second preview. Full playback needs a '
+            'signed-in Apple Music web session and a browser with DRM support.',
+      );
+    } catch (_) {
+      // A shape this build does not recognise is not worth a user-facing
+      // error; the track still plays whatever MusicKit chose.
+    }
+  }
+
   @override
   Future<MusicAuthorizationStatus> get authorizationStatus async {
-    if (_music == null && _musicUserToken.isEmpty) {
-      return MusicAuthorizationStatusNotDetermined();
-    }
     final music = _music;
-    if (music != null && _boolProp(music, 'isAuthorized')) {
-      final token = _stringProp(music, 'musicUserToken');
-      return MusicAuthorizationStatusAuthorized(
-        token.isNotEmpty ? token : _musicUserToken,
-      );
+    if (music != null) {
+      if (_boolProp(music, 'isAuthorized')) {
+        final token = _stringProp(music, 'musicUserToken');
+        return MusicAuthorizationStatusAuthorized(
+          token.isNotEmpty ? token : _musicUserToken,
+        );
+      }
+      // The live instance is the authority. A stored token that MusicKit did
+      // not accept still leaves every track a 30-second preview, so the
+      // connection must read as signed out and run the sign-in flow again.
+      return MusicAuthorizationStatusNotDetermined();
     }
     if (_musicUserToken.isNotEmpty) {
       return MusicAuthorizationStatusAuthorized(_musicUserToken);

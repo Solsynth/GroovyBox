@@ -36,6 +36,7 @@ class ApplePlayer {
     this.onCompleted,
     this.onTrack,
     this.onQueue,
+    this.onError,
     required this.sourceFor,
   });
 
@@ -64,6 +65,11 @@ class ApplePlayer {
   /// by the system, so this is the only way to list what is coming.
   final void Function(AppleQueue queue)? onQueue;
 
+  /// Called for failures the transport has to act on — a MusicKit JS host that
+  /// is not really signed in only streams previews, and silently pretending to
+  /// play it would enter a clip in the play history.
+  final void Function(MusicKitError error)? onError;
+
   /// Resolves which source owns an item, so the bridge can ask it for the
   /// resource shape the platform player needs. Null when the source is gone.
   final PlatformPlayedSource? Function(LibrarySong song)? sourceFor;
@@ -82,6 +88,12 @@ class ApplePlayer {
   /// exposes an app-settable volume; the native SDKs leave it to the OS.
   bool _webPlayer = false;
 
+  /// Whether the host reported its MusicKit JS instance has no usable session.
+  ///
+  /// Such an instance streams 30-second previews instead of failing, so the
+  /// bridge refuses to start it and the transport marks the row failed.
+  bool _unauthorized = false;
+
   bool get usesWebPlayer => _webPlayer;
 
   /// Whether a song is loaded in the system player.
@@ -95,6 +107,12 @@ class ApplePlayer {
     if (queue.isEmpty || startingAt < 0 || startingAt >= queue.length) return;
     _listen();
     await _pushQueue(queue, startingAt);
+    // The host answered during the queue push. An unauthorized MusicKit JS
+    // instance would only stream previews, so it is not started at all.
+    if (_unauthorized) {
+      _started = false;
+      return;
+    }
     // Nothing the system player can resolve: `play()` on an empty queue is
     // the platform error this bridge exists to avoid, so it is not attempted.
     if (_length == 0) {
@@ -180,6 +198,9 @@ class ApplePlayer {
     if (!_started) return;
     if (queue.isEmpty || startingAt < 0 || startingAt >= queue.length) return;
     await _pushQueue(queue, startingAt);
+    // A rewrite can expose a host whose session is gone; it must not be left
+    // in a half-played state that only streams previews.
+    if (_unauthorized) await stop();
   }
 
   /// Replaces the system queue with [queue] from [startingAt] onward.
@@ -201,6 +222,8 @@ class ApplePlayer {
     // A status still in flight belongs to the queue this call is replacing. It
     // must not read as "the old run finished" and advance the transport.
     _wasPlaying = false;
+    // Each push re-asks the host; READY settles this before setQueue returns.
+    _unauthorized = false;
     _stopClock();
     // The *source* knows how its items are spelled for the platform player;
     // this bridge only knows it is talking to one.
@@ -333,7 +356,14 @@ class ApplePlayer {
       onAdvance(_base + index);
     }, onError: (Object error) => logAppleFailure(error));
     _errorSub ??= _client.errors.listen(
-      (error) => logAppleFailure(error),
+      (error) {
+        if (error.code == 'ERR_AUTH_REQUIRED' ||
+            error.code == 'ERR_DRM_UNAVAILABLE') {
+          _unauthorized = true;
+        }
+        onError?.call(error);
+        logAppleFailure(error);
+      },
       onError: (Object error) => logAppleFailure(error),
     );
   }

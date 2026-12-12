@@ -75,6 +75,7 @@ class MusicKitPlugin : public flutter::Plugin {
   std::string app_build_ = "1.0.0";
   std::string storefront_id_ = "us";
   bool is_authorized_ = false;
+  bool auth_warning_sent_ = false;
   double current_playback_time_ = 0.0;
   double current_duration_ = 0.0;
   int current_playback_status_ = 0;

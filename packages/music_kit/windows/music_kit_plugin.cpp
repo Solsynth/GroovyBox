@@ -495,6 +495,17 @@ void MusicKitPlugin::OnBridgeMessage(const std::string& raw_json) {
       if (!tok.empty()) music_user_token_ = tok;
       std::string sf = ExtractJsonString(raw_json, "storefrontId");
       if (!sf.empty()) storefront_id_ = sf;
+      // The token string is only what was handed over; this flag is what
+      // MusicKit JS accepted. A refused session streams previews, and the app
+      // needs to hear that instead of a silent downgrade.
+      if (is_authorized_) {
+        auth_warning_sent_ = false;
+      } else if (!music_user_token_.empty() && !auth_warning_sent_) {
+        auth_warning_sent_ = true;
+        EmitError("ERR_AUTH_REQUIRED",
+                  "The Apple Music web player did not accept the stored "
+                  "session, so it can only stream previews. Sign in again.");
+      }
       if (is_authorized_) {
         ShowAuthWindow(false);
       }
@@ -605,8 +616,12 @@ void MusicKitPlugin::HandleMethodCall(
       auto user_it = args->find(flutter::EncodableValue("musicUserToken"));
       if (user_it != args->end()) {
         if (const auto* s = std::get_if<std::string>(&user_it->second)) {
+          // A token string is not proof of a session: MusicKit JS may refuse
+          // it, and an unauthorized instance streams 30-second previews. The
+          // READY/AUTH_CHANGED events carry the instance's own answer; only
+          // that may mark the connection authorized.
           music_user_token_ = *s;
-          if (!music_user_token_.empty()) is_authorized_ = true;
+          auth_warning_sent_ = false;
         }
       }
       auto name_it = args->find(flutter::EncodableValue("appName"));

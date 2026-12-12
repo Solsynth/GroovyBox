@@ -46,6 +46,7 @@ struct _MusicKitPlugin {
   std::string app_build;
   std::string storefront_id;
   bool is_authorized;
+  bool auth_warning_sent;
   double current_playback_time;
   double current_duration;
   int current_playback_status;
@@ -256,6 +257,16 @@ void HandleBridgeMessage(MusicKitPlugin* self, const std::string& raw_json) {
       if (self->is_authorized && self->host_window) {
         gtk_widget_hide(self->host_window);
       }
+      // A token in hand proves nothing: MusicKit JS only reports whether it
+      // accepted it here. An instance that did not accept it streams previews.
+      if (self->is_authorized) {
+        self->auth_warning_sent = false;
+      } else if (!self->music_user_token.empty() && !self->auth_warning_sent) {
+        self->auth_warning_sent = true;
+        EmitError(self, "ERR_AUTH_REQUIRED",
+                  "The Apple Music web player did not accept the stored "
+                  "session, so it can only stream previews. Sign in again.");
+      }
     } else if (type == "STATE_CHANGED") {
       self->current_playback_status =
           static_cast<int>(ExtractJsonNumber(raw_json, "playbackStatus", 0));
@@ -433,8 +444,11 @@ static void music_kit_plugin_handle_method_call(MusicKitPlugin* self,
       }
       FlValue* user = fl_value_lookup_string(args, "musicUserToken");
       if (user && fl_value_get_type(user) == FL_VALUE_TYPE_STRING) {
+        // Storing a token is not the same as MusicKit JS accepting it; the
+        // READY/AUTH_CHANGED events report the instance's own verdict, and an
+        // unauthorized instance only streams previews.
         self->music_user_token = fl_value_get_string(user);
-        if (!self->music_user_token.empty()) self->is_authorized = true;
+        self->auth_warning_sent = false;
       }
       FlValue* name = fl_value_lookup_string(args, "appName");
       if (name && fl_value_get_type(name) == FL_VALUE_TYPE_STRING) {
@@ -790,6 +804,7 @@ static void music_kit_plugin_init(MusicKitPlugin* self) {
   self->app_build = "1.0.0";
   self->storefront_id = "us";
   self->is_authorized = false;
+  self->auth_warning_sent = false;
   self->current_playback_time = 0.0;
   self->current_duration = 0.0;
   self->current_playback_status = 0;

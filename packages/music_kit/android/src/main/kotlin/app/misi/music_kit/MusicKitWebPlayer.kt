@@ -61,6 +61,10 @@ class MusicKitWebPlayer(
     private var appName = "GroovyBox"
     private var appBuild = "1.0.0"
 
+    /** Whether MusicKit JS itself accepted the token, not just whether one exists. */
+    private var jsAuthorized = false
+    private var authWarningSent = false
+
     private var pendingAuth: ((String?, String?) -> Unit)? = null
     private var authorizing = false
 
@@ -109,6 +113,7 @@ class MusicKitWebPlayer(
         this.musicUserToken = musicUserToken
         this.appName = appName ?: "GroovyBox"
         this.appBuild = appBuild ?: "1.0.0"
+        authWarningSent = false
         if (hostLoaded) sendInit()
     }
 
@@ -153,6 +158,8 @@ class MusicKitWebPlayer(
         popup = null
         hostLoaded = false
         ready = false
+        jsAuthorized = false
+        authWarningSent = false
     }
 
     // ── Playback commands ────────────────────────────────────────────────
@@ -290,11 +297,14 @@ class MusicKitWebPlayer(
             "READY" -> {
                 ready = true
                 readAuth(data)
+                noteAuthState(data)
                 Log.i(
                     TAG,
                     "READY: isAuthorized=${data?.optBoolean("isAuthorized")} " +
                         "tokenLength=${musicUserToken.length} " +
-                        "storefront=${data?.optString("storefrontId").orEmpty()}"
+                        "storefront=${data?.optString("storefrontId").orEmpty()} " +
+                        "subscribed=${data?.opt("hasMusicSubscription")} " +
+                        "drm=${data?.optJSONObject("drm")}"
                 )
                 if (pendingAuth != null) {
                     if (musicUserToken.isNotEmpty() &&
@@ -310,11 +320,14 @@ class MusicKitWebPlayer(
             }
             "AUTH_CHANGED" -> {
                 readAuth(data)
+                noteAuthState(data)
                 Log.i(
                     TAG,
                     "AUTH_CHANGED: isAuthorized=${data?.optBoolean("isAuthorized")} " +
                         "tokenLength=${musicUserToken.length} " +
-                        "storefront=${data?.optString("storefrontId").orEmpty()}"
+                        "storefront=${data?.optString("storefrontId").orEmpty()} " +
+                        "subscribed=${data?.opt("hasMusicSubscription")} " +
+                        "drm=${data?.optJSONObject("drm")}"
                 )
                 completeAuth()
             }
@@ -346,6 +359,30 @@ class MusicKitWebPlayer(
         if (data == null) return
         val token = data.optString("musicUserToken")
         if (token.isNotEmpty()) musicUserToken = token
+    }
+
+    /**
+     * Trusts the MusicKit JS instance over the stored token.
+     *
+     * A token string only proves one was handed over: MusicKit validates it by
+     * shape, and a session it does not accept plays every track as a 30-second
+     * preview. Saying that out loud is better than a silent downgrade, and the
+     * app can only offer the web sign-in when it knows the instance refused.
+     */
+    private fun noteAuthState(data: JSONObject?) {
+        if (data == null) return
+        jsAuthorized = data.optBoolean("isAuthorized")
+        if (jsAuthorized) {
+            authWarningSent = false
+            return
+        }
+        if (musicUserToken.isEmpty() || pendingAuth != null || authWarningSent) return
+        authWarningSent = true
+        onError(
+            "ERR_AUTH_REQUIRED",
+            "The Apple Music web player is not signed in on this device, so it " +
+                "can only stream previews. Reconnect Apple Music with the web sign-in."
+        )
     }
 
     private fun requestAuthorize() {

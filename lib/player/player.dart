@@ -23,6 +23,7 @@ import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/player/play_tracker.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:music_kit/music_kit.dart' show MusicKitError;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -1921,6 +1922,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         onCompleted: _onAppleCompleted,
         onTrack: _onAppleTrack,
         onQueue: _onAppleQueue,
+        onError: _onAppleError,
         // The source that owns the item spells it for the platform player;
         // the bridge never learns which kind it is.
         sourceFor: (song) =>
@@ -2167,6 +2169,39 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (_appleCompleted) return;
     _appleCompleted = true;
     unawaited(_onTrackCompleted());
+  }
+
+  /// The platform player reported a failure the transport must not play
+  /// through.
+  ///
+  /// The MusicKit JS hosts answer `ERR_AUTH_REQUIRED` when the live instance
+  /// does not hold a session; MusicKit then streams 30-second previews. A
+  /// preview is not the track the user asked for and must not enter the play
+  /// history, so the run stops the way a failed open does. `ERR_PREVIEW_ONLY`
+  /// is the softer case — the clip is already audible when it is detected — and
+  /// only tells the log why the track is short.
+  void _onAppleError(MusicKitError error) {
+    if (!_appleMode) return;
+    if (error.code == 'ERR_AUTH_REQUIRED' ||
+        error.code == 'ERR_DRM_UNAVAILABLE') {
+      unawaited(_failApplePlayback());
+    }
+  }
+
+  Future<void> _failApplePlayback() async {
+    await _apple?.stop();
+    await _tracker.discard();
+    if (!_appleMode || _disposed) return;
+    _hasOpenedCurrent = false;
+    state = state.copyWith(
+      playing: false,
+      buffering: false,
+      loading: false,
+      position: Duration.zero,
+      playbackFailed: true,
+    );
+    _publish();
+    _saveSession();
   }
 
   /// The system player moved to another entry of the run it was given: a

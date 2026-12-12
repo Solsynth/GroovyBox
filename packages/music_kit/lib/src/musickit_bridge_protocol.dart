@@ -26,6 +26,7 @@ abstract final class MusicKitBridgeProtocol {
   static const cmdGetState = 'GET_STATE';
   static const cmdGetTime = 'GET_TIME';
   static const cmdGetLyrics = 'GET_LYRICS';
+  static const cmdGetCapabilities = 'GET_CAPABILITIES';
 
   /// WebView -> Native event names.
   static const eventHostLoaded = 'HOST_LOADED';

@@ -61,6 +61,45 @@
       to { opacity: 1; transform: none; }
     }
   </style>
+  <script>
+    // MusicKit JS v3 probes for a key system with `persistentState: "required"`
+    // and treats a failed probe as "this browser cannot decrypt full tracks",
+    // which makes every song a 30-second preview. Android's WebView exposes
+    // Widevine for streaming but refuses persistent-state configurations, so
+    // retry those probes with persistent state relaxed before letting them
+    // fail. Streaming playback never needs a persistent license.
+    (function () {
+      'use strict';
+      const native = navigator.requestMediaKeySystemAccess;
+      if (typeof native !== 'function') return;
+
+      function relax(configurations) {
+        let relaxed = false;
+        const next = (configurations || []).map(function (configuration) {
+          if (!configuration || configuration.persistentState !== 'required') {
+            return configuration;
+          }
+          relaxed = true;
+          const copy = {};
+          Object.keys(configuration).forEach(function (key) {
+            copy[key] = configuration[key];
+          });
+          copy.persistentState = 'optional';
+          return copy;
+        });
+        return relaxed ? next : null;
+      }
+
+      navigator.requestMediaKeySystemAccess = function (keySystem, configurations) {
+        const navigatorObject = this;
+        return native.call(navigatorObject, keySystem, configurations).catch(function (error) {
+          const next = relax(configurations);
+          if (!next) throw error;
+          return native.call(navigatorObject, keySystem, next);
+        });
+      };
+    })();
+  </script>
   <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js" async></script>
 </head>
 <body>
@@ -202,6 +241,81 @@
         return mode ? 1 : 0;
       }
 
+      // Key systems this host can actually decrypt with. MusicKit JS refuses
+      // full playback when it cannot find one and falls back to previews, so
+      // the value is reported alongside authorization to tell a real
+      // "signed in" state from "will only stream clips".
+      let drmCapabilities = null;
+
+      async function probeDrm() {
+        if (drmCapabilities) return drmCapabilities;
+        const result = {};
+        const systems = {
+          widevine: 'com.widevine.alpha',
+          playready: 'com.microsoft.playready',
+          fairplay: 'com.apple.fps',
+        };
+        if (typeof navigator.requestMediaKeySystemAccess === 'function') {
+          for (const name of Object.keys(systems)) {
+            try {
+              await navigator.requestMediaKeySystemAccess(systems[name], [{
+                initDataTypes: ['cenc'],
+                audioCapabilities: [
+                  { contentType: 'audio/mp4; codecs="mp4a.40.2"' },
+                ],
+              }]);
+              result[name] = true;
+            } catch (_) {
+              result[name] = false;
+            }
+          }
+        }
+        drmCapabilities = result;
+        return result;
+      }
+
+      // MusicKit flips `isAuthorized` after it validates a token's shape, which
+      // can land a tick after the assignment. Waiting for it is what makes the
+      // host's answer mean "signed in" rather than "a token was handed over".
+      async function waitForAuthorization(music, timeoutMs) {
+        const deadline = Date.now() + timeoutMs;
+        while (!music.isAuthorized && Date.now() < deadline) {
+          await new Promise(function (resolve) { setTimeout(resolve, 100); });
+        }
+        return Boolean(music.isAuthorized);
+      }
+
+      function withTimeout(promise, timeoutMs) {
+        return Promise.race([
+          promise,
+          new Promise(function (resolve) {
+            setTimeout(function () { resolve(null); }, timeoutMs);
+          }),
+        ]);
+      }
+
+      async function authSnapshot(music) {
+        let subscribed = null;
+        try {
+          if (typeof music.hasMusicSubscription === 'function') {
+            // `me()` is a network call; a slow or blocked one must not hold
+            // back the queue commands that wait on READY.
+            subscribed = await withTimeout(music.hasMusicSubscription(), 3000);
+          }
+        } catch (_) {
+          // An unavailable subscription check is reported as unknown, not as
+          // "no subscription": the host decides what to tell the user.
+        }
+        return {
+          isAuthorized: Boolean(music.isAuthorized),
+          musicUserToken: music.musicUserToken || '',
+          storefrontId: music.storefrontId || '',
+          hasMusicSubscription: subscribed,
+          previewOnly: Boolean(music.previewOnly),
+          drm: await probeDrm(),
+        };
+      }
+
       function serializePlayerState(music) {
         return {
           playbackRate: music.playbackRate || 1.0,
@@ -255,6 +369,27 @@
         };
       }
 
+      // A full-length song reported at ~30 seconds is Apple's preview clip:
+      // MusicKit streamed it instead of the encrypted full track. One notice
+      // per item keeps a running preview from flooding the host.
+      let previewNoticeKey = '';
+
+      function noticePreviewPlayback(music) {
+        const now = music.nowPlayingItem;
+        if (!now) return;
+        const attrs = now.attributes || {};
+        const itemMs = Number(attrs.durationInMillis || 0);
+        const duration = Number(music.currentPlaybackDuration || 0);
+        if (!itemMs || itemMs < 45000 || !duration || duration > 32000) return;
+        const key = String(now.id || '') + ':' + Math.round(duration);
+        if (previewNoticeKey === key) return;
+        previewNoticeKey = key;
+        emitEvent('ERROR', {
+          code: 'ERR_PREVIEW_ONLY',
+          message: 'Apple Music is streaming a 30-second preview. Full playback needs an Apple Music web sign-in on this device and a DRM-capable browser view.',
+        });
+      }
+
       function attachListeners(music) {
         if (listenersAttached) return;
         listenersAttached = true;
@@ -272,12 +407,14 @@
               ? ev.currentPlaybackDuration
               : (music.currentPlaybackDuration || 0),
           });
+          noticePreviewPlayback(music);
         });
 
         music.addEventListener('nowPlayingItemDidChange', function () {
           const queuePayload = serializeQueue(music);
           emitEvent('MEDIA_ITEM_CHANGED', queuePayload.currentEntry || {});
           emitEvent('QUEUE_CHANGED', queuePayload);
+          noticePreviewPlayback(music);
         });
 
         music.addEventListener('queueItemsDidChange', function () {
@@ -289,10 +426,8 @@
         });
 
         music.addEventListener('authorizationStatusDidChange', function () {
-          emitEvent('AUTH_CHANGED', {
-            isAuthorized: Boolean(music.isAuthorized),
-            musicUserToken: music.musicUserToken || '',
-            storefrontId: music.storefrontId || '',
+          authSnapshot(music).then(function (snapshot) {
+            emitEvent('AUTH_CHANGED', snapshot);
           });
         });
 
@@ -326,12 +461,12 @@
               } catch (_) {
                 // MusicKit v3 may manage token storage internally.
               }
+              // Let MusicKit settle on whether it accepted the token: the
+              // host uses this answer to tell a signed-in player from one
+              // that will silently stream previews.
+              await waitForAuthorization(musicInstance, 2000);
             }
-            const readyData = {
-              isAuthorized: Boolean(musicInstance.isAuthorized),
-              musicUserToken: musicInstance.musicUserToken || '',
-              storefrontId: musicInstance.storefrontId || '',
-            };
+            const readyData = await authSnapshot(musicInstance);
             emitEvent('READY', readyData);
             return readyData;
           }
@@ -357,13 +492,10 @@
             } catch (_) {
               // MusicKit v3 may manage token storage internally.
             }
+            await waitForAuthorization(musicInstance, 2000);
           }
           attachListeners(musicInstance);
-          const readyData = {
-            isAuthorized: Boolean(musicInstance.isAuthorized),
-            musicUserToken: musicInstance.musicUserToken || '',
-            storefrontId: musicInstance.storefrontId || '',
-          };
+          const readyData = await authSnapshot(musicInstance);
           emitEvent('READY', readyData);
           return readyData;
         }
@@ -382,11 +514,11 @@
               setStatus((err && err.message) || 'Apple Music sign-in failed.', true);
               throw err;
             }
-            const result = {
-              isAuthorized: Boolean(musicInstance.isAuthorized || token),
-              musicUserToken: token || musicInstance.musicUserToken || '',
-              storefrontId: musicInstance.storefrontId || '',
-            };
+            if (token) {
+              await waitForAuthorization(musicInstance, 2000);
+            }
+            const result = await authSnapshot(musicInstance);
+            result.musicUserToken = token || musicInstance.musicUserToken || '';
             setStatus('Signed in. Returning to GroovyBox…');
             emitEvent('AUTH_CHANGED', result);
             return result;
@@ -398,11 +530,10 @@
             return result;
           }
           case 'GET_AUTH_STATUS': {
-            return {
-              isAuthorized: Boolean(musicInstance.isAuthorized),
-              musicUserToken: musicInstance.musicUserToken || '',
-              storefrontId: musicInstance.storefrontId || '',
-            };
+            return authSnapshot(musicInstance);
+          }
+          case 'GET_CAPABILITIES': {
+            return authSnapshot(musicInstance);
           }
           case 'GET_STOREFRONT': {
             return { storefrontId: musicInstance.storefrontId || 'us' };
