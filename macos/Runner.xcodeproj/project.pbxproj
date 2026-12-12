@@ -586,7 +586,8 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				/* multiview_desktop's mvd_* entry points are referenced only from
 				   Dart FFI, so dead-code stripping removes them in release and
-				   the window never renders. */
+				   archive stripping (STRIP_STYLE = all) strips their global
+				   symbols from the executable, causing the window to never render. */
 				DEAD_CODE_STRIPPING = NO;
 				DEVELOPMENT_TEAM = W7HPZ53V6B;
 				INFOPLIST_FILE = Runner/Info.plist;
@@ -596,6 +597,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.solsynth.rhythmBox;
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Profile;
@@ -748,7 +750,8 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				/* multiview_desktop's mvd_* entry points are referenced only from
 				   Dart FFI, so dead-code stripping removes them in release and
-				   the window never renders. */
+				   archive stripping (STRIP_STYLE = all) strips their global
+				   symbols from the executable, causing the window to never render. */
 				DEAD_CODE_STRIPPING = NO;
 				DEVELOPMENT_TEAM = W7HPZ53V6B;
 				ENABLE_APP_SANDBOX = YES;
@@ -769,6 +772,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.solsynth.rhythmBox;
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
