@@ -333,6 +333,7 @@ class InterludeDotsItem extends StatelessWidget {
     this.tick,
     this.onTap,
     this.dotColor,
+    this.shadows = const [],
     this.alignment = Alignment.centerLeft,
     this.padding = const EdgeInsets.symmetric(vertical: 16.0),
   });
@@ -346,6 +347,14 @@ class InterludeDotsItem extends StatelessWidget {
   final LyricTick? tick;
   final VoidCallback? onTap;
   final Color? dotColor;
+
+  /// Drop shadows painted behind each dot.
+  ///
+  /// Surfaces that draw over arbitrary content, such as the floating desktop
+  /// lyrics window, pass their text shadow here so the dots read like the
+  /// lyric line they replace instead of fading into a bright backdrop.
+  final List<BoxShadow> shadows;
+
   final AlignmentGeometry alignment;
   final EdgeInsetsGeometry padding;
 
@@ -427,6 +436,7 @@ class InterludeDotsItem extends StatelessWidget {
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: color.withValues(alpha: alpha),
+                                    boxShadow: shadows.isEmpty ? null : shadows,
                                   ),
                                 ),
                               ),

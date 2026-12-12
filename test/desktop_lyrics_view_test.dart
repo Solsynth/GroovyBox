@@ -240,6 +240,82 @@ void main() {
     expect(sweep.textAlign, TextAlign.left);
   });
 
+  testWidgets('locking the window hides hover chrome and blocks the hover bar', (
+    tester,
+  ) async {
+    await _pump(tester);
+    final element = tester.element(find.byType(DesktopLyricsView));
+    final container = ProviderScope.containerOf(element);
+
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(tester.getCenter(find.byType(DesktopLyricsView)));
+    await tester.pumpAndSettle();
+
+    // The lock lives in the hover bar; tapping it makes the window
+    // click-through from the user's point of view too.
+    expect(find.byIcon(Symbols.lock_rounded), findsOneWidget);
+    expect(
+      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+      1,
+    );
+    await tester.tap(find.byIcon(Symbols.lock_rounded));
+    // The drag area's double-tap recogniser holds the tap until its timeout,
+    // exactly as the other hover-bar buttons are tested.
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+
+    expect(container.read(desktopLyricsLockedProvider), isTrue);
+    expect(
+      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+      0,
+    );
+
+    // Hovering cannot bring the controls back while the window is locked.
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AnimatedOpacity>(find.byType(AnimatedOpacity)).opacity,
+      0,
+    );
+
+    // Only the main app's settings unlock it again.
+    await container.read(desktopLyricsLockedProvider.notifier).set(false);
+    await tester.pumpAndSettle();
+    expect(container.read(desktopLyricsLockedProvider), isFalse);
+  });
+
+  test('lock and placement choices persist in preferences', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    expect(
+      container.read(desktopLyricsPlacementProvider),
+      DesktopLyricsPlacement.bottom,
+    );
+    expect(container.read(desktopLyricsLockedProvider), isFalse);
+
+    await container
+        .read(desktopLyricsPlacementProvider.notifier)
+        .set(DesktopLyricsPlacement.top);
+    await container.read(desktopLyricsLockedProvider.notifier).set(true);
+
+    final reloaded = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(reloaded.dispose);
+    expect(
+      reloaded.read(desktopLyricsPlacementProvider),
+      DesktopLyricsPlacement.top,
+    );
+    expect(reloaded.read(desktopLyricsLockedProvider), isTrue);
+  });
+
   testWidgets('falls back to track title when no synced lyrics are available', (
     tester,
   ) async {
@@ -266,6 +342,12 @@ void main() {
     );
     expect(dotsAt2s.alignment, Alignment.center);
     expect(dotsAt2s.progress, closeTo(0.2, 0.01));
+    // Dots carry the same shadow as the lyric text so they stay legible over
+    // arbitrary desktop content.
+    expect(
+      dotsAt2s.shadows,
+      const DesktopLyricsStyle().shadow.secondaryBoxShadows,
+    );
 
     playback.state = playback.state.copyWith(position: const Duration(seconds: 7));
     await tester.pumpAndSettle();

@@ -126,6 +126,45 @@ void main() {
   );
 
   testWidgets(
+    'InterludeDotsItem paints provided shadows behind each dot',
+    (tester) async {
+      const shadows = [
+        BoxShadow(
+          color: Color(0xCC000000),
+          blurRadius: 4,
+          offset: Offset(0, 1),
+        ),
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: InterludeDotsItem(
+                isActive: true,
+                progress: 1.0,
+                shadows: shadows,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dots = tester.widgetList<Container>(
+        find.descendant(
+          of: find.byType(InterludeDotsItem),
+          matching: find.byType(Container),
+        ),
+      );
+      expect(dots, hasLength(3));
+      for (final dot in dots) {
+        final decoration = dot.decoration! as BoxDecoration;
+        expect(decoration.boxShadow, shadows);
+      }
+    },
+  );
+
+  testWidgets(
     'LyricsView drives active karaoke/interlude via ValueNotifier without errors and seeks on tap',
     (tester) async {
       final position = ValueNotifier<Duration>(const Duration(seconds: 1));

@@ -6,6 +6,7 @@ import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/desktop/lyrics/settings.dart';
 import 'package:groovy_box/desktop/lyrics/window.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/player/player.dart';
@@ -173,6 +174,15 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
     // finished leaving stops being shown.
     if (!mounted || _sheet.value > 0) return;
     setState(() => _shownSheet = _DockSheet.none);
+  }
+
+  /// The floating lyrics open where the user parked them in settings.
+  void _toggleDesktopLyrics() {
+    unawaited(
+      toggleDesktopLyrics(
+        alignment: ref.read(desktopLyricsPlacementProvider).alignment,
+      ),
+    );
   }
 
   /// Height the lyric sheet asks for, capped to a share of the window so the
@@ -530,9 +540,8 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                                   visualDensity:
                                                       VisualDensity.compact,
                                                   isSelected: open,
-                                                  onPressed: () => unawaited(
-                                                    toggleDesktopLyrics(),
-                                                  ),
+                                                  onPressed:
+                                                      _toggleDesktopLyrics,
                                                   icon: const Icon(
                                                     Symbols.subtitles_rounded,
                                                   ),

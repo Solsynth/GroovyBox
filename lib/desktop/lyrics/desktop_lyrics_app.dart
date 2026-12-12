@@ -64,10 +64,23 @@ class _DesktopLyricsHomeState extends ConsumerState<DesktopLyricsHome> {
       window
         ..setHasShadow(false)
         ..setMaximizable(false)
-        ..setMinimizable(false);
+        ..setMinimizable(false)
+        // A frameless overlay has no resize affordance, so an OS resize mode
+        // only leaves dead space around the lyric line.
+        ..setResizable(false)
+        // An overlay is a backdrop, not a second app window: keep it out of
+        // the taskbar.
+        ..hideCurrentAppTabFromTaskbar(true);
       if (!kIsWeb && Platform.isMacOS) {
-        window.macos.setVisibleOnAllWorkspaces(true);
+        // Every Space, full-screen ones included, and out of Mission Control:
+        // the lyrics follow the music rather than a single desktop.
+        window.macos
+          ..setVisibleOnAllWorkspaces(true, visibleOnFullScreen: true)
+          ..hideFromCollection(true);
       }
+      // A saved lock is applied before the first pointer can land on the
+      // window, not after a click has already been swallowed.
+      setDesktopLyricsClickThrough(ref.read(desktopLyricsLockedProvider));
       if (!kIsWeb &&
           Platform.isLinux &&
           Platform.environment.containsKey('WAYLAND_DISPLAY')) {
@@ -103,8 +116,12 @@ class _DesktopLyricsHomeState extends ConsumerState<DesktopLyricsHome> {
 /// current lyric line (plus optional translation/pronunciation) is rendered with
 /// readable drop shadows. Hovering reveals a translucent backdrop, the track
 /// title/artwork, and quick playback controls (previous, play/pause, next,
-/// favourite, translation toggle, and close), while allowing the user to drag
-/// the window.
+/// favourite, translation toggle, lock, and close), while allowing the user to
+/// drag the window.
+///
+/// Locking makes the whole window click-through: the native side ignores mouse
+/// events and the hover chrome is suppressed, so clicks and hovers reach the
+/// app underneath. Only the main app's settings unlock it again.
 class DesktopLyricsView extends ConsumerStatefulWidget {
   /// Optional override for closing the view (useful in widget tests).
   final VoidCallback? onClose;
@@ -234,6 +251,22 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
     final showPronunciation = ref.watch(lyricsPronunciationEnabledProvider);
     final showTranslation = ref.watch(lyricsTranslationEnabledProvider);
     final style = ref.watch(desktopLyricsStyleProvider);
+    final locked = ref.watch(desktopLyricsLockedProvider);
+    ref.listen<bool>(desktopLyricsLockedProvider, (_, next) {
+      setDesktopLyricsClickThrough(next);
+      if (next && _hovered) setState(() => _hovered = false);
+    });
+    // A placement picked in settings while this window is open moves it now;
+    // the same choice is the window's opening alignment next time.
+    ref.listen<DesktopLyricsPlacement>(
+      desktopLyricsPlacementProvider,
+      (_, next) {
+        unawaited(moveDesktopLyrics(next));
+      },
+    );
+    // Locked lyrics have no controls to reveal: the pointer belongs to the
+    // app underneath, and any chrome left from before the lock falls away.
+    final chromeVisible = _hovered && !locked;
 
     Lyrics? resolvedLyrics;
     if (song != null) {
@@ -257,7 +290,7 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
 
     return MouseRegion(
       onEnter: (_) {
-        if (!_hovered) setState(() => _hovered = true);
+        if (!locked && !_hovered) setState(() => _hovered = true);
       },
       onExit: (_) {
         if (_hovered) setState(() => _hovered = false);
@@ -266,10 +299,10 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: _hovered ? const Color(0xB8141418) : Colors.transparent,
+          color: chromeVisible ? const Color(0xB8141418) : Colors.transparent,
           borderRadius: BorderRadius.circular(SolRadius.lg),
           border: Border.all(
-            color: _hovered
+            color: chromeVisible
                 ? Colors.white.withValues(alpha: 0.14)
                 : Colors.transparent,
           ),
@@ -287,9 +320,9 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 160),
                     curve: Curves.easeOutCubic,
-                    opacity: _hovered ? 1 : 0,
+                    opacity: chromeVisible ? 1 : 0,
                     child: IgnorePointer(
-                      ignoring: !_hovered,
+                      ignoring: !chromeVisible,
                       child: _HoverControlBar(
                         song: song,
                         playing: playing,
@@ -300,6 +333,11 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
                           ref
                               .read(lyricsTranslationEnabledProvider.notifier)
                               .set(!showTranslation),
+                        ),
+                        onLock: () => unawaited(
+                          ref
+                              .read(desktopLyricsLockedProvider.notifier)
+                              .set(true),
                         ),
                         onClose: _handleClose,
                       ),
@@ -342,6 +380,7 @@ class _HoverControlBar extends ConsumerWidget {
   final ValueListenable<Duration> positionListenable;
   final bool showTranslation;
   final VoidCallback onToggleTranslation;
+  final VoidCallback onLock;
   final VoidCallback onClose;
 
   const _HoverControlBar({
@@ -351,6 +390,7 @@ class _HoverControlBar extends ConsumerWidget {
     required this.positionListenable,
     required this.showTranslation,
     required this.onToggleTranslation,
+    required this.onLock,
     required this.onClose,
   });
 
@@ -453,6 +493,12 @@ class _HoverControlBar extends ConsumerWidget {
           color: showTranslation ? accent : Colors.white70,
           icon: const Icon(Symbols.translate_rounded, size: 15),
           onPressed: onToggleTranslation,
+        ),
+        _HoverIconButton(
+          tooltip: 'playerDesktopLyricsLock'.tr(),
+          color: Colors.white70,
+          icon: const Icon(Symbols.lock_rounded, size: 15),
+          onPressed: onLock,
         ),
         _HoverIconButton(
           tooltip: 'playerDesktopLyricsClose'.tr(),
@@ -628,8 +674,12 @@ class _CurrentLyricDisplay extends StatelessWidget {
               isActive: true,
               progress: progress,
               dotColor: dotColor,
+              shadows: style.shadow.secondaryBoxShadows,
               alignment: dotAlignment,
-              padding: const EdgeInsets.symmetric(vertical: 4),
+              // The collapse clip ends at this widget's box, so the vertical
+              // padding is the only room the dots' drop shadow has. Four
+              // points clipped it; fourteen clears the strongest preset.
+              padding: const EdgeInsets.symmetric(vertical: 14),
             );
           case LyricLineEntry(:final line):
             String? secondary;

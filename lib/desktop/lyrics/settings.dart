@@ -56,25 +56,25 @@ enum DesktopLyricsShadow {
   List<Shadow> get primaryShadows => switch (this) {
     DesktopLyricsShadow.none => const [],
     DesktopLyricsShadow.soft => const [
-      Shadow(color: Color(0xCC000000), blurRadius: 4, offset: Offset(0, 1)),
-      Shadow(color: Color(0x80000000), blurRadius: 10, offset: Offset(0, 2)),
+      Shadow(color: Color(0x99000000), blurRadius: 4, offset: Offset(0, 1)),
+      Shadow(color: Color(0x59000000), blurRadius: 10, offset: Offset(0, 2)),
     ],
     DesktopLyricsShadow.strong => const [
-      Shadow(color: Color(0xF2000000), blurRadius: 3, offset: Offset(0, 1)),
-      Shadow(color: Color(0xD9000000), blurRadius: 10, offset: Offset(0, 2)),
-      Shadow(color: Color(0xB3000000), blurRadius: 20, offset: Offset(0, 3)),
+      Shadow(color: Color(0xCC000000), blurRadius: 3, offset: Offset(0, 1)),
+      Shadow(color: Color(0x99000000), blurRadius: 10, offset: Offset(0, 2)),
+      Shadow(color: Color(0x73000000), blurRadius: 20, offset: Offset(0, 3)),
     ],
   };
 
   List<Shadow> get secondaryShadows => switch (this) {
     DesktopLyricsShadow.none => const [],
     DesktopLyricsShadow.soft => const [
-      Shadow(color: Color(0xBF000000), blurRadius: 3, offset: Offset(0, 1)),
-      Shadow(color: Color(0x73000000), blurRadius: 8, offset: Offset(0, 1.5)),
+      Shadow(color: Color(0x8C000000), blurRadius: 3, offset: Offset(0, 1)),
+      Shadow(color: Color(0x4D000000), blurRadius: 8, offset: Offset(0, 1.5)),
     ],
     DesktopLyricsShadow.strong => const [
-      Shadow(color: Color(0xE6000000), blurRadius: 3, offset: Offset(0, 1)),
-      Shadow(color: Color(0xCC000000), blurRadius: 12, offset: Offset(0, 2)),
+      Shadow(color: Color(0xBF000000), blurRadius: 3, offset: Offset(0, 1)),
+      Shadow(color: Color(0x99000000), blurRadius: 12, offset: Offset(0, 2)),
     ],
   };
 
@@ -91,6 +91,25 @@ enum DesktopLyricsShadow {
         offset: shadow.offset,
       ),
   ];
+}
+
+/// The resting place of the floating lyrics when no preset was chosen.
+const kDesktopLyricsDefaultAlignment = Alignment(0, 0.85);
+
+/// Where a newly opened desktop lyrics window parks itself on the display.
+///
+/// The handful of places a floating line actually belongs: the top edge, the
+/// middle, or just above the bottom edge. Values are alignments, so a window
+/// that is dragged afterwards is not fought by a later frame — the preset is
+/// only applied when the user picks it or the window opens.
+enum DesktopLyricsPlacement {
+  top(Alignment(0, -0.85)),
+  center(Alignment.center),
+  bottom(kDesktopLyricsDefaultAlignment);
+
+  final Alignment alignment;
+
+  const DesktopLyricsPlacement(this.alignment);
 }
 
 /// Curated text color presets for desktop lyrics.
@@ -251,4 +270,63 @@ class DesktopLyricsStyleNotifier extends Notifier<DesktopLyricsStyle> {
 final desktopLyricsStyleProvider =
     NotifierProvider<DesktopLyricsStyleNotifier, DesktopLyricsStyle>(
       DesktopLyricsStyleNotifier.new,
+    );
+
+const _kLockedKey = 'desktop_lyrics_locked';
+
+/// Whether the floating lyrics window lets clicks pass through it.
+///
+/// A locked window ignores pointer events entirely, so the app underneath
+/// receives every click and hover. It cannot unlock itself — there is nothing
+/// left to click — which is why the main app's settings own this switch. Both
+/// windows share one isolate, so the same provider is what moves the live
+/// window between the two states.
+class DesktopLyricsLockNotifier extends Notifier<bool> {
+  @override
+  bool build() =>
+      ref.watch(sharedPreferencesProvider).getBool(_kLockedKey) ?? false;
+
+  Future<void> set(bool locked) async {
+    if (state == locked) return;
+    state = locked;
+    await ref.read(sharedPreferencesProvider).setBool(_kLockedKey, locked);
+  }
+
+  Future<void> toggle() => set(!state);
+}
+
+final desktopLyricsLockedProvider =
+    NotifierProvider<DesktopLyricsLockNotifier, bool>(
+      DesktopLyricsLockNotifier.new,
+    );
+
+const _kPlacementKey = 'desktop_lyrics_placement';
+
+/// Where the next desktop lyrics window opens, and where the live one moves
+/// when the choice changes.
+class DesktopLyricsPlacementNotifier
+    extends Notifier<DesktopLyricsPlacement> {
+  @override
+  DesktopLyricsPlacement build() {
+    final saved = ref
+        .watch(sharedPreferencesProvider)
+        .getString(_kPlacementKey);
+    return DesktopLyricsPlacement.values.firstWhere(
+      (placement) => placement.name == saved,
+      orElse: () => DesktopLyricsPlacement.bottom,
+    );
+  }
+
+  Future<void> set(DesktopLyricsPlacement placement) async {
+    if (state == placement) return;
+    state = placement;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setString(_kPlacementKey, placement.name);
+  }
+}
+
+final desktopLyricsPlacementProvider =
+    NotifierProvider<DesktopLyricsPlacementNotifier, DesktopLyricsPlacement>(
+      DesktopLyricsPlacementNotifier.new,
     );

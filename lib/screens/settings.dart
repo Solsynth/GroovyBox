@@ -1097,6 +1097,8 @@ class _DesktopLyricsSection extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final style = ref.watch(desktopLyricsStyleProvider);
     final notifier = ref.read(desktopLyricsStyleProvider.notifier);
+    final locked = ref.watch(desktopLyricsLockedProvider);
+    final placement = ref.watch(desktopLyricsPlacementProvider);
 
     return _SettingsSection(
       title: 'settingsSectionDesktopLyrics'.tr(),
@@ -1152,6 +1154,61 @@ class _DesktopLyricsSection extends ConsumerWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            secondary: Icon(
+              locked ? Symbols.lock_rounded : Symbols.lock_open_rounded,
+            ),
+            value: locked,
+            onChanged: (value) =>
+                ref.read(desktopLyricsLockedProvider.notifier).set(value),
+            title: Text('settingsDesktopLyricsLock'.tr()),
+            subtitle: Text('settingsDesktopLyricsLockHint'.tr()),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SolSpace.lg,
+              SolSpace.xs,
+              SolSpace.lg,
+              SolSpace.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'settingsDesktopLyricsPlacement'.tr(),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: SolSpace.sm),
+                SegmentedButton<DesktopLyricsPlacement>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: DesktopLyricsPlacement.top,
+                      icon: const Icon(Symbols.vertical_align_top_rounded),
+                      label: Text('settingsDesktopLyricsPlacementTop'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsPlacement.center,
+                      icon: const Icon(Symbols.vertical_align_center_rounded),
+                      label: Text('settingsDesktopLyricsPlacementCenter'.tr()),
+                    ),
+                    ButtonSegment(
+                      value: DesktopLyricsPlacement.bottom,
+                      icon: const Icon(Symbols.vertical_align_bottom_rounded),
+                      label: Text('settingsDesktopLyricsPlacementBottom'.tr()),
+                    ),
+                  ],
+                  selected: {placement},
+                  onSelectionChanged: (selection) => ref
+                      .read(desktopLyricsPlacementProvider.notifier)
+                      .set(selection.first),
+                ),
+              ],
             ),
           ),
           ListTile(

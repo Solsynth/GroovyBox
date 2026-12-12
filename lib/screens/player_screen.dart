@@ -11,6 +11,7 @@ import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/router.gr.dart';
+import 'package:groovy_box/desktop/lyrics/settings.dart';
 import 'package:groovy_box/desktop/lyrics/window.dart';
 import 'package:groovy_box/desktop/mini_player/window.dart';
 import 'package:groovy_box/library/models.dart';
@@ -878,6 +879,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return KeyEventResult.handled;
   }
 
+  /// The floating lyrics open where the user parked them in settings.
+  void _toggleDesktopLyrics() {
+    unawaited(
+      toggleDesktopLyrics(
+        alignment: ref.read(desktopLyricsPlacementProvider).alignment,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // The song, not the transport: a position tick arrives once a second and
@@ -1106,8 +1116,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                         ? 'playerDesktopLyricsClose'.tr()
                                         : 'playerDesktopLyricsShow'.tr(),
                                     isSelected: open,
-                                    onPressed: () =>
-                                        unawaited(toggleDesktopLyrics()),
+                                    onPressed: _toggleDesktopLyrics,
                                     icon: const Icon(Symbols.subtitles_rounded),
                                   ),
                                 ),
@@ -1194,8 +1203,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                             ? 'playerDesktopLyricsClose'.tr()
                                             : 'playerDesktopLyricsShow'.tr(),
                                         isSelected: open,
-                                        onPressed: () =>
-                                            unawaited(toggleDesktopLyrics()),
+                                        onPressed: _toggleDesktopLyrics,
                                         icon: const Icon(
                                           Symbols.subtitles_rounded,
                                         ),
