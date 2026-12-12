@@ -29,6 +29,14 @@ bool get pluginRuntimeSupported =>
         Platform.isWindows ||
         Platform.isLinux);
 
+/// Whether the folder picker hands back a path the installer can copy from.
+///
+/// Android's SAF gives a tree URI that `dart:io` cannot write through, and iOS
+/// has no folder picker at all: both install from a ZIP instead. The desktop
+/// platforms expose a real path, so the folder route is offered there only.
+bool get pluginFolderInstallSupported =>
+    !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+
 /// Owns the JS plugin runtime and drives its call contract.
 ///
 /// Process-wide because the foundation's `PluginManager` and `JsBridge` are:

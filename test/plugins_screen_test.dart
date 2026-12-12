@@ -94,11 +94,16 @@ void main() {
 
     expect(find.text('Plugins'), findsWidgets);
     if (pluginRuntimeSupported) {
-      expect(find.text('Install from folder…'), findsOneWidget);
+      expect(
+        find.text('Install from folder…'),
+        pluginFolderInstallSupported ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Install from ZIP…'), findsOneWidget);
       expect(find.text('Reload'), findsOneWidget);
     } else {
       expect(find.textContaining('This build cannot run them'), findsOneWidget);
       expect(find.text('Install from folder…'), findsNothing);
+      expect(find.text('Install from ZIP…'), findsNothing);
     }
     expect(tester.takeException(), isNull);
   });

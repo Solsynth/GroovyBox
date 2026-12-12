@@ -853,6 +853,8 @@
   "settingsPluginsEmpty": "尚未安装插件。插件可以为应用添加它本身并不内置的曲库。",
   "settingsPluginsInstall": "从文件夹安装…",
   "settingsPluginsInstallFailed": "该文件夹里没有 manifest.json，未安装任何插件。",
+  "settingsPluginsInstallZip": "从 ZIP 安装…",
+  "settingsPluginsInstallZipFailed": "该 ZIP 中没有可安装的插件，未安装任何内容。",
   "settingsPluginsUninstall": "卸载",
   "settingsPluginsUninstallTitle": "卸载此插件？",
   "settingsPluginsUninstallMessage": "将从本设备移除 {}。使用它的曲库会停止工作，直到重新安装该插件。",

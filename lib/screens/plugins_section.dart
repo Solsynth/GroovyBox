@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import '../library/plugins/marketplace.dart';
 import '../library/plugins/plugin_host.dart';
 import '../widgets/common.dart';
 import 'plugin_marketplace_sheet.dart';
@@ -15,9 +16,12 @@ import 'plugin_marketplace_sheet.dart';
 /// A plugin is a folder with a `manifest.json` and a `main.js`, installed by
 /// copying it into the app's own plugins directory. The app ships none: the
 /// resolvers a user wants are theirs to install, from a folder they already
-/// have or from the marketplace, which downloads a package and hands it to the
-/// same installer. Both routes end in one registry, so the rows below are the
-/// whole truth either way.
+/// have, from a ZIP package they already have, or from the marketplace, which
+/// downloads a package and hands it to the same installer. Every route ends in
+/// one registry, so the rows below are the whole truth either way.
+///
+/// The folder route is desktop-only: a mobile picker returns a URI rather than
+/// a path the copy can use, so phones install from a ZIP instead.
 class PluginsSection extends ConsumerStatefulWidget {
   const PluginsSection({super.key});
 
@@ -118,20 +122,30 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                     ? null
                     : () => PluginMarketplaceSheet.show(context),
               ),
+              if (pluginFolderInstallSupported)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: SolSpace.lg,
+                  ),
+                  enabled: !_busy && host != null,
+                  leading: _busy
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Symbols.create_new_folder_rounded),
+                  title: Text('settingsPluginsInstall'.tr()),
+                  onTap: host == null ? null : () => _install(host),
+                ),
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: SolSpace.lg,
                 ),
                 enabled: !_busy && host != null,
-                leading: _busy
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Symbols.create_new_folder_rounded),
-                title: Text('settingsPluginsInstall'.tr()),
-                onTap: host == null ? null : () => _install(host),
+                leading: const Icon(Symbols.folder_zip_rounded),
+                title: Text('settingsPluginsInstallZip'.tr()),
+                onTap: host == null ? null : () => _installFromZip(host),
               ),
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(
@@ -204,6 +218,37 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
     if (!installed) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('settingsPluginsInstallFailed'.tr())),
+      );
+    }
+  }
+
+  /// Installs a plugin from a ZIP package the user already has.
+  ///
+  /// The archive is unpacked by the same extractor the marketplace uses, so a
+  /// `manifest.json` at the root and one wrapped in a single folder both
+  /// install, and an entry that tries to leave the extraction folder is
+  /// refused there rather than written.
+  Future<void> _installFromZip(PluginHost host) async {
+    final picked = await FilePicker.pickFile(
+      dialogTitle: 'settingsPluginsInstallZip'.tr(),
+      type: FileType.custom,
+      allowedExtensions: const ['zip'],
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _busy = true);
+    var installed = false;
+    try {
+      // The picker's own bytes reader: a platform that hands back a blob or a
+      // temporary copy has no `path` to open.
+      installed = await installPackageZip(await picked.readAsBytes(), host);
+    } catch (error) {
+      debugPrint('[Plugin] ZIP install failed: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!installed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('settingsPluginsInstallZipFailed'.tr())),
       );
     }
   }

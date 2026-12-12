@@ -854,6 +854,8 @@
   "settingsPluginsEmpty": "No plugins installed. A plugin adds a library the app itself does not ship.",
   "settingsPluginsInstall": "Install from folder…",
   "settingsPluginsInstallFailed": "That folder has no manifest.json, so nothing was installed.",
+  "settingsPluginsInstallZip": "Install from ZIP…",
+  "settingsPluginsInstallZipFailed": "That ZIP holds no installable plugin, so nothing was installed.",
   "settingsPluginsUninstall": "Uninstall",
   "settingsPluginsUninstallTitle": "Uninstall this plugin?",
   "settingsPluginsUninstallMessage": "{} is removed from this device. Any library that uses it stops working until you install it again.",

@@ -4,7 +4,7 @@
 /// The same network that serves the release feed (`lib/core/updates.dart`)
 /// also hosts a marketplace of child products. A GroovyBox mod *is* a plugin
 /// package — a ZIP whose root holds a `manifest.json` and a `main.js`, the
-/// same shape **Settings → Plugins → Install from folder…** copies into the
+/// same shape **Settings → Plugins → Install from ZIP…** unpacks into the
 /// app's plugins directory — so installing from the marketplace is downloading
 /// the ZIP, checking its checksum when the feed publishes one, and handing the
 /// extracted folder to [PluginHost.installFromFolder]. A DLC is not a plugin:
@@ -397,10 +397,12 @@ class MarketplaceChecksumException implements Exception {
       'Marketplace checksum mismatch: expected $expected, got $actual';
 }
 
-/// Installs a marketplace package ZIP into the app's plugin registry.
+/// Installs a plugin package ZIP into the app's plugin registry.
 ///
-/// A GroovyBox mod package is a plugin package: the ZIP is extracted to a
-/// temporary folder (the ZIP may wrap everything in one folder — both a root
+/// The marketplace hands over a downloaded package, and **Settings → Plugins →
+/// Install from ZIP…** hands over one the user already has; both arrive as
+/// bytes. A GroovyBox mod package is a plugin package: the ZIP is extracted to
+/// a temporary folder (the ZIP may wrap everything in one folder — both a root
 /// and a single wrapped `manifest.json` are accepted), checked for a
 /// `manifest.json`, and handed to [PluginHost.installFromFolder], which copies
 /// it into `{appSupport}/plugins/<id>` and reloads. Paths that leave the
