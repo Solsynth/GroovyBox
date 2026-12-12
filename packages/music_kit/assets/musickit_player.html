@@ -73,10 +73,18 @@
       const native = navigator.requestMediaKeySystemAccess;
       if (typeof native !== 'function') return;
 
+      window.__mkEmeLog = [];
+      function recordEme(keySystem, status) {
+        try {
+          window.__mkEmeLog.push(keySystem + ':' + status);
+          if (window.__mkEmeLog.length > 8) window.__mkEmeLog.shift();
+        } catch (_) {}
+      }
+
       function relax(configurations) {
         let relaxed = false;
         const next = (configurations || []).map(function (configuration) {
-          if (!configuration || configuration.persistentState !== 'required') {
+          if (!configuration || (configuration.persistentState !== 'required' && configuration.distinctiveIdentifier !== 'required')) {
             return configuration;
           }
           relaxed = true;
@@ -84,7 +92,8 @@
           Object.keys(configuration).forEach(function (key) {
             copy[key] = configuration[key];
           });
-          copy.persistentState = 'optional';
+          if (copy.persistentState === 'required') copy.persistentState = 'optional';
+          if (copy.distinctiveIdentifier === 'required') copy.distinctiveIdentifier = 'optional';
           return copy;
         });
         return relaxed ? next : null;
@@ -92,11 +101,29 @@
 
       navigator.requestMediaKeySystemAccess = function (keySystem, configurations) {
         const navigatorObject = this;
-        return native.call(navigatorObject, keySystem, configurations).catch(function (error) {
-          const next = relax(configurations);
-          if (!next) throw error;
-          return native.call(navigatorObject, keySystem, next);
-        });
+        return native.call(navigatorObject, keySystem, configurations).then(
+          function (access) {
+            recordEme(keySystem, 'ok');
+            return access;
+          },
+          function (error) {
+            const next = relax(configurations);
+            if (!next) {
+              recordEme(keySystem, 'err:' + ((error && error.name) || 'fail'));
+              throw error;
+            }
+            return native.call(navigatorObject, keySystem, next).then(
+              function (access) {
+                recordEme(keySystem, 'relaxed-ok');
+                return access;
+              },
+              function (err2) {
+                recordEme(keySystem, 'relaxed-err:' + ((err2 && err2.name) || 'fail'));
+                throw err2;
+              }
+            );
+          }
+        );
       };
     })();
   </script>
@@ -302,17 +329,57 @@
         ]);
       }
 
+      function mediaElementDiagnostics() {
+        try {
+          const els = document.querySelectorAll('audio,video');
+          if (!els || els.length === 0) return 'none';
+          const parts = [];
+          for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            const errCode = el.error ? el.error.code : 0;
+            parts.push(
+              el.tagName.toLowerCase() +
+              '[paused=' + el.paused +
+              ',muted=' + el.muted +
+              ',vol=' + el.volume +
+              ',rs=' + el.readyState +
+              ',ns=' + el.networkState +
+              ',t=' + Number(el.currentTime || 0).toFixed(1) +
+              '/' + (isFinite(el.duration) ? Number(el.duration).toFixed(1) : String(el.duration)) +
+              (errCode ? ',err=' + errCode : '') +
+              ']'
+            );
+          }
+          return parts.join(';');
+        } catch (_) {
+          return 'err';
+        }
+      }
+
       // The facts that decide full playback versus a preview, in one string, so
       // a failure log says why instead of only that nothing started.
       function playbackDiagnostics() {
         let drm = {};
         try { drm = drmCapabilities || {}; } catch (_) {}
+        const now = musicInstance && musicInstance.nowPlayingItem;
+        const itemMs = now && now.attributes ? Number(now.attributes.durationInMillis || 0) : 0;
+        const dur = musicInstance ? Number(musicInstance.currentPlaybackDuration || 0) : 0;
+        const time = musicInstance ? Number(musicInstance.currentPlaybackTime || 0) : 0;
+        const vol = musicInstance ? musicInstance.volume : 'none';
+        const eme = Array.isArray(window.__mkEmeLog) && window.__mkEmeLog.length > 0
+          ? ', eme=' + window.__mkEmeLog.join(',')
+          : '';
         return 'state=' + (musicInstance ? musicInstance.playbackState : 'none') +
+          ', time=' + time.toFixed(1) + '/' + dur.toFixed(1) + 's' +
+          ', itemMs=' + itemMs +
+          ', vol=' + vol +
           ', authorized=' + Boolean(musicInstance && musicInstance.isAuthorized) +
           ', subscribed=' + (lastSubscription === null ? 'unknown' : lastSubscription) +
           ', previewOnly=' + Boolean(musicInstance && musicInstance.previewOnly) +
           ', storefront=' + ((musicInstance && musicInstance.storefrontId) || 'unknown') +
-          ', drm=' + JSON.stringify(drm);
+          ', drm=' + JSON.stringify(drm) +
+          ', media=' + mediaElementDiagnostics() +
+          eme;
       }
 
       async function authSnapshot(music) {
@@ -399,10 +466,16 @@
       function noticePreviewPlayback(music) {
         const now = music.nowPlayingItem;
         if (!now) return;
+        const MK = window.MusicKit;
+        if (MK && MK.PlaybackStates && music.playbackState === MK.PlaybackStates.none) {
+          return;
+        }
         const attrs = now.attributes || {};
         const itemMs = Number(attrs.durationInMillis || 0);
+        // `currentPlaybackDuration` is in seconds (whereas `durationInMillis`
+        // is in milliseconds), so a 30-second preview is <= 32 seconds.
         const duration = Number(music.currentPlaybackDuration || 0);
-        if (!itemMs || itemMs < 45000 || !duration || duration > 32000) return;
+        if (!itemMs || itemMs < 45000 || !duration || duration > 32) return;
         const key = String(now.id || '') + ':' + Math.round(duration);
         if (previewNoticeKey === key) return;
         previewNoticeKey = key;
@@ -418,8 +491,21 @@
         if (listenersAttached) return;
         listenersAttached = true;
 
-        music.addEventListener('playbackStateDidChange', function () {
+        window.addEventListener('unhandledrejection', function (ev) {
+          const reason = ev && ev.reason;
+          const msg = reason && (reason.message || reason.name) ? String(reason.message || reason.name) : String(reason || 'unknown');
+          emitEvent('ERROR', {
+            code: 'DIAGNOSTIC',
+            message: 'unhandledrejection: ' + msg + ' (' + playbackDiagnostics() + ')',
+          });
+        });
+
+        music.addEventListener('playbackStateDidChange', function (ev) {
           emitEvent('STATE_CHANGED', serializePlayerState(music));
+          emitEvent('ERROR', {
+            code: 'DIAGNOSTIC',
+            message: 'stateChange old=' + (ev ? ev.oldState : '?') + ' new=' + (ev ? ev.state : music.playbackState) + ' ' + playbackDiagnostics(),
+          });
         });
 
         music.addEventListener('playbackTimeDidChange', function (ev) {
@@ -612,6 +698,7 @@
                 if (params && params.catalogId) {
                   // The store resolves the catalog recording; the library id
                   // and its marker are not part of a catalog playback request.
+                  resource.id = String(params.catalogId);
                   resource.attributes.playParams = {
                     id: String(params.catalogId),
                     kind: params.kind || 'song',
@@ -679,6 +766,10 @@
                 message: (err && (err.message || err.name)) || String(err),
               };
             }
+            emitEvent('ERROR', {
+              code: 'DIAGNOSTIC',
+              message: 'playResolved ' + playbackDiagnostics(),
+            });
             return { ok: true };
           }
           case 'PAUSE': {

@@ -420,6 +420,34 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
                             COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
                       }
 
+                      EventRegistrationToken perm_token = {};
+                      webview_->add_PermissionRequested(
+                          Microsoft::WRL::Callback<
+                              ICoreWebView2PermissionRequestedEventHandler>(
+                              [](ICoreWebView2*,
+                                 ICoreWebView2PermissionRequestedEventArgs*
+                                     args) -> HRESULT {
+                                COREWEBVIEW2_PERMISSION_KIND kind =
+                                    COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                                if (SUCCEEDED(args->get_PermissionKind(&kind)) &&
+                                    kind !=
+                                        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE &&
+                                    kind !=
+                                        COREWEBVIEW2_PERMISSION_KIND_CAMERA &&
+                                    kind !=
+                                        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION &&
+                                    kind !=
+                                        COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS &&
+                                    kind !=
+                                        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ) {
+                                  args->put_State(
+                                      COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                                }
+                                return S_OK;
+                              })
+                              .Get(),
+                          &perm_token);
+
                       EventRegistrationToken msg_token = {};
                       webview_->add_WebMessageReceived(
                           Microsoft::WRL::Callback<
