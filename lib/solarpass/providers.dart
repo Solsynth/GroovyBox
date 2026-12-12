@@ -3,12 +3,12 @@ import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app.dart';
 import '../core/connectivity.dart';
+import '../core/lifecycle.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
 import '../library/source.dart';
@@ -362,7 +362,7 @@ class SolarpassScrobbler {
   bool _presenceActive = false;
   bool _disposed = false;
   bool _flushing = false;
-  AppLifecycleListener? _lifecycle;
+  AppResumeListener? _lifecycle;
 
   late final PendingScrobbleStore _pending = PendingScrobbleStore(
     _ref.read(sharedPreferencesProvider),
@@ -419,12 +419,10 @@ class SolarpassScrobbler {
     // announce what is playing rather than waiting for an event the platform
     // may have delivered while the engine was asleep.
     try {
-      _lifecycle = AppLifecycleListener(
-        onResume: () {
-          unawaited(_flushPendingScrobbles());
-          _schedulePresence();
-        },
-      );
+      _lifecycle = AppResumeListener(() {
+        unawaited(_flushPendingScrobbles());
+        _schedulePresence();
+      });
     } catch (_) {
       // A test or a headless build has no widget binding; the queue still
       // flushes on the connectivity stream and on the next launch.

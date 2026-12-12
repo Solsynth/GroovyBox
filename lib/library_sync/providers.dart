@@ -4,13 +4,13 @@ library;
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/activity.dart';
 import '../core/app.dart';
 import '../core/connectivity.dart';
+import '../core/lifecycle.dart';
 import '../library/providers.dart';
 import '../library/store.dart';
 import '../library/sync_identity.dart';
@@ -208,8 +208,7 @@ class LibrarySyncStatusViewState {
   );
 }
 
-/// Runs a sync when the window gains focus and the last push is stale, and
-/// when a track ends.
+/// Runs a sync when the app returns to the foreground, and when a track ends.
 ///
 /// Wired from `ShellScreen`, beside the scrobbler: both are session-level
 /// listeners that must survive tab switches.
@@ -227,7 +226,7 @@ class LibrarySyncAuto {
 
   final Ref _ref;
   bool _disposed = false;
-  AppLifecycleListener? _lifecycle;
+  AppResumeListener? _lifecycle;
 
   void init() {
     _ref.listen<PlaybackState>(playbackProvider, (previous, next) {
@@ -235,10 +234,13 @@ class LibrarySyncAuto {
       // A track ended: the play row's final progress is worth pushing now.
       if (previous?.playing == true && !next.playing) _run('track-ended');
     });
-    // Coming back to the window is the moment a device is most likely to be
-    // behind: the other one played something while this one was in the
-    // background. Launch is the same question asked once more.
-    _lifecycle = AppLifecycleListener(onResume: () => _run('focus'));
+    // Mobile resumption is the moment a device is most likely to be behind:
+    // the other one played something while this one was in the background.
+    // Desktop focus is not that: clicking between windows is reported through
+    // the same lifecycle states, and syncing on every click would be noise.
+    if (!isDesktopPlatform) {
+      _lifecycle = AppResumeListener(() => _run('focus'));
+    }
     _run('focus');
   }
 
@@ -256,7 +258,7 @@ class LibrarySyncAuto {
     await _ref.read(librarySyncStatusViewProvider.notifier).run();
   }
 
-  /// The window gained focus, or a sync was asked for explicitly.
+  /// The app returned to the foreground, or a sync was asked for explicitly.
   Future<void> onFocus() => _run('focus');
 
   void dispose() {

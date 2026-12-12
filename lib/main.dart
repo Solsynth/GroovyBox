@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/image_cache.dart';
+import 'package:groovy_box/core/lifecycle.dart';
 import 'package:groovy_box/core/update_preferences.dart';
 import 'package:groovy_box/core/router.dart';
 import 'package:groovy_box/data/local/library_database.dart';
@@ -44,7 +45,10 @@ const kDefaultWindowSize = Size(420, 760);
 const kMinimumWindowSize = Size(380, 620);
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  // The desktop shell re-dispatches a nested lifecycle state (see
+  // [GroovyBoxBinding]); the binding delivers it after the outer state instead
+  // of in the middle of it.
+  GroovyBoxBinding();
 
   // A platform-channel failure (Apple Music auth is the current one) arrives
   // as an async error, and a release build otherwise dies with no trace. Log

@@ -13,13 +13,14 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/activity.dart';
 import '../core/app.dart';
 import '../core/connectivity.dart';
+import '../core/lifecycle.dart';
 import '../library/catalog.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
@@ -772,14 +773,14 @@ class SolarFavouritesAuto {
 
   final Ref _ref;
   bool _disposed = false;
-  AppLifecycleListener? _lifecycle;
+  AppResumeListener? _lifecycle;
 
   /// The minimum gap between two automatic runs; a manual run is never
   /// throttled. In one place so the throttle has one meaning.
   static const minInterval = Duration(minutes: 15);
 
   void init() {
-    _lifecycle = AppLifecycleListener(onResume: () => run('resume'));
+    _lifecycle = AppResumeListener(() => run('resume'));
     _ref.listen<PlaybackState>(playbackProvider, (previous, next) {
       if (_disposed) return;
       if (previous?.playing == true && !next.playing) run('track-ended');
