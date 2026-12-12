@@ -30,6 +30,26 @@ start using the plugin.
 A service that changes its API breaks its plugin, not the app: the row shows
 the plugin's own failure and every other library keeps working.
 
+## Packaging
+
+The app installs a ZIP whose root holds `manifest.json`, so a folder that runs
+from disk can be handed to someone as one file. `tool/bundle_plugin.dart`
+validates the manifest and the files it names, then writes that ZIP:
+
+```sh
+dart run tool/bundle_plugin.dart plugins/kugou
+# dist/dev.groovybox.kugou-1.0.0.zip
+```
+
+It refuses what the installer would refuse — a malformed `id`, a missing
+entry, an icon outside the folder, an unknown permission — and warns about a
+non-reverse-domain `id`, a contract function the app never calls, a translation
+key no `i18n/` table defines, a name Windows cannot store, or a `.env` it
+skipped as a likely secret. `--check` validates without writing, `--strict`
+turns warnings into failures, `--checksum` writes `<zip>.sha256` to publish
+beside the release, and `SOURCE_DATE_EPOCH` makes an unchanged folder build
+byte-identically.
+
 ## Writing your own
 
 ### manifest.json
