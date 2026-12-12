@@ -582,9 +582,19 @@
             const itemType = String(payload.itemType || 'songs').toLowerCase();
             const items = Array.isArray(payload.items) ? payload.items : [];
             const ids = [];
+            // Song entries travel as full resources, not bare ids. MusicKit
+            // re-resolving an id can come back without `playParams`, and an
+            // item without them keeps the plural type "songs", which is not a
+            // playable media type — it then streams the preview even for a
+            // subscribed account. The source already built the resource with
+            // the play parameters the native player uses, so hand that over.
+            const songItems = [];
             items.forEach(function (entry) {
               if (typeof entry === 'string') {
                 ids.push(entry);
+                // A bare id is not a URL, and `items` only accepts URLs,
+                // resources or descriptors.
+                songItems.push({ id: String(entry), kind: 'song' });
                 return;
               }
               if (!entry) return;
@@ -595,6 +605,24 @@
               // back to the item id only when there is nothing else.
               const id = playParams.catalogId || entry.id;
               if (id) ids.push(String(id));
+              const unmatchedLibrary = Boolean(playParams.isLibrary) && !playParams.catalogId;
+              if (entry.id && entry.type && attrs && !unmatchedLibrary) {
+                const resource = JSON.parse(JSON.stringify(entry));
+                const params = resource.attributes.playParams;
+                if (params && params.catalogId) {
+                  // The store resolves the catalog recording; the library id
+                  // and its marker are not part of a catalog playback request.
+                  resource.attributes.playParams = {
+                    id: String(params.catalogId),
+                    kind: params.kind || 'song',
+                  };
+                }
+                songItems.push(resource);
+              } else if (id) {
+                // A library-only copy: let MusicKit resolve it from the
+                // account's own library, which is the only place it exists.
+                songItems.push({ id: String(entry.id || id), kind: 'song' });
+              }
             });
             const startWith = typeof payload.startingAt === 'number' ? payload.startingAt : 0;
 
@@ -615,7 +643,7 @@
             } else if (itemType === 'playlists' || itemType === 'playlist') {
               descriptor.playlist = ids[0];
             } else {
-              descriptor.songs = ids;
+              descriptor.items = songItems;
             }
             try {
               await musicInstance.setQueue(descriptor);
