@@ -7,7 +7,6 @@
 library;
 
 import 'models.dart';
-import 'plugins/plugin_host.dart';
 import 'source.dart';
 
 /// The Library Sync identity of [config]'s links.
@@ -24,13 +23,8 @@ import 'source.dart';
 ///   number their items independently.
 String syncIdOfConfig(SourceConfig config) {
   if (config.kind == LibraryKind.plugin) {
-    final providerId = config.auth['providerId'] ?? '';
-    final builtin =
-        builtinStreamingProviderKeys['${config.baseUrl}/$providerId'];
-    if (builtin != null) return builtin;
-    if (config.streaming || _declaresStreaming(config, providerId)) {
-      return PluginHost.syncSourceIdFor(config.baseUrl, providerId);
-    }
+    final service = streamingServiceKeyOfConfig(config);
+    if (service != null) return service;
   }
   return syncSourceIdOf(config.id);
 }
@@ -44,19 +38,4 @@ String syncIdOfSource(String sourceId, Iterable<SourceConfig> sources) {
     if (config.id == sourceId) return syncIdOfConfig(config);
   }
   return syncSourceIdOf(sourceId);
-}
-
-/// Whether an installed plugin still declares [config]'s provider as a
-/// streaming catalog.
-bool _declaresStreaming(SourceConfig config, String providerId) {
-  final providers = PluginHost.instance?.providers;
-  if (providers == null) return false;
-  for (final provider in providers) {
-    if (provider.pluginId != config.baseUrl ||
-        provider.providerId != providerId) {
-      continue;
-    }
-    return provider.streaming;
-  }
-  return false;
 }

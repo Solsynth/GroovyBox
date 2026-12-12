@@ -160,6 +160,23 @@ void main() {
     expect(held.map((song) => song.id), ['holdings-hit']);
   });
 
+  test('a streaming scope keeps the wide search inside one service', () async {
+    final netease = _WideSource('n');
+    final apple = _WideSource('a', kind: LibraryKind.appleMusic);
+    final server = _WideSource('s', kind: LibraryKind.subsonic);
+    final aggregator = LibraryAggregator([netease, apple, server]);
+
+    final scoped = await aggregator.searchCatalogue(
+      'Song',
+      streamingScope: 'netease',
+    );
+
+    expect(netease.asked, ['catalogue:Song']);
+    expect(apple.asked, isEmpty);
+    expect(server.asked, isEmpty);
+    expect(scoped.map((song) => song.sourceId), ['n']);
+  });
+
   /// One song per read, so a test can tell which read adopted what.
   ({LibrarySong album, LibrarySong playlist, LibrarySong search, LibrarySong random})
   oneOfEach(String sourceId) => (
@@ -326,17 +343,20 @@ class _CountingSource extends LibrarySource {
 /// A source whose two searches answer differently, and which records which
 /// one was asked: the whole point of the holdings/catalogue split.
 class _WideSource extends LibrarySource implements CatalogueSource {
-  _WideSource(this.id);
+  _WideSource(this.id, {this.kind = LibraryKind.netease});
 
   @override
   final String id;
+
+  @override
+  final LibraryKind kind;
 
   final List<String> asked = [];
 
   @override
   SourceConfig get config => SourceConfig(
     id: id,
-    kind: LibraryKind.netease,
+    kind: kind,
     baseUrl: 'https://$id.example.com',
     displayName: id,
   );

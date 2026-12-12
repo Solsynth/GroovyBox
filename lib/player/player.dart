@@ -849,6 +849,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         song,
         source: preferred,
         catalog: ref.read(libraryCatalogProvider),
+        sources: sources,
       );
       if (here != null) {
         final attempt = await trySource(preferred, here);
@@ -1840,6 +1841,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         song,
         source: preferred,
         catalog: ref.read(libraryCatalogProvider),
+        sources: sources,
       );
       if (_superseded(ticket)) return false;
       if (here != null) {

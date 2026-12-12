@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'catalog.dart';
 import 'models.dart';
 import 'source.dart';
+import 'source_identity.dart';
 import 'track_identity.dart';
 
 /// Every connected library's copy of [song], the song's own source first.
@@ -13,9 +14,13 @@ import 'track_identity.dart';
 /// Two sources of truth, merged. The catalog knows the copies the app has
 /// already seen — instant, offline, and the only way to find a local file. The
 /// other libraries are *asked*, because a song this library has but another
-/// does not yet show in a browse is exactly the case a lookup is for: a
-/// provider that only sells a trial excerpt of a track may well have a
-/// neighbour that streams the whole thing.
+/// does not yet show in a browse is exactly the case a lookup is for.
+///
+/// This is an automatic lookup, so it stays inside the streaming service the
+/// song's metadata came from: a NetEase row is not silently replaced by an
+/// Apple Music one, and vice versa. A server or local song has no service to
+/// stay inside and may ask every connected library. The user can still search
+/// the versions sheet by hand to choose a copy from another provider.
 ///
 /// A library that cannot be reached contributes nothing instead of failing the
 /// answer, and a copy is only adopted when it could be the same recording
@@ -33,6 +38,10 @@ Future<List<TrackCopy>> findCopies(
           song,
           connectedSourceIds: sources.keys.toSet(),
         );
+  // An automatic lookup stays inside the service the song's metadata came
+  // from. A server or local library has no such service and may look
+  // everywhere; the manual search in the versions sheet is not filtered.
+  final scope = lookupStreamingScope(song.sourceId, sources);
   // The track the user is looking at is always one of the answers, even when
   // the catalog has never seen it: it is the copy they currently have.
   final bySource = {
@@ -43,12 +52,16 @@ Future<List<TrackCopy>> findCopies(
       playable: sources.containsKey(song.sourceId),
     ),
     for (final copy in known)
-      if (copy.playable) copy.sourceId: copy,
+      if (copy.playable)
+        if (sources[copy.sourceId] case final copySource?)
+          if (lookupAllowsSource(copySource, scope: scope)) copy.sourceId: copy,
   };
 
   final others = [
     for (final source in sources.values)
-      if (source.id != song.sourceId) source,
+      if (source.id != song.sourceId &&
+          lookupAllowsSource(source, scope: scope))
+        source,
   ];
   if (others.isEmpty) return bySource.values.toList();
 
@@ -168,9 +181,18 @@ Future<LibrarySong?> findCopyIn(
   LibrarySong song, {
   required LibrarySource source,
   LibraryCatalog? catalog,
+  Map<String, LibrarySource> sources = const {},
 }) async {
   if (source.id == song.sourceId) return song;
   if (source is PlatformPlayedSource) return null;
+  // The same service rule as [findCopies]: a preferred library in another
+  // streaming service does not stand in for this song automatically.
+  if (!lookupAllowsSource(
+    source,
+    scope: lookupStreamingScope(song.sourceId, sources),
+  )) {
+    return null;
+  }
   if (catalog != null) {
     final known = await catalog.copiesOfSong(
       song,
@@ -191,6 +213,38 @@ Future<LibrarySong?> findCopyIn(
       song.title,
   ];
   return _findForSource(source, TrackIdentity.of(song), queries);
+}
+
+/// The streaming service a fleet `provider_key` names, or null.
+///
+/// A key is `<library identity>:<item id>`, where the identity comes from
+/// [libraryIdentityKey]. Only an identity that names a streaming service
+/// restricts the lookup; a server or local scope stays open. A connected
+/// source answers for its own identity first, so a plugin's declaration is
+/// read from the source rather than guessed from the key.
+String? streamingScopeOfProviderKey(
+  String? providerKey,
+  Map<String, LibrarySource> sources,
+) {
+  if (providerKey == null || providerKey.isEmpty) return null;
+  for (final source in sources.values) {
+    final identity = libraryIdentityKey(source.config);
+    if (providerKey.startsWith('$identity:')) {
+      return streamingServiceKeyOfSource(source);
+    }
+  }
+  // The streaming library that minted the key is no longer connected. The
+  // built-in identities still spell their service; a plugin identity does not
+  // carry enough to know whether it was streaming, so it stays open.
+  final identity = providerKey.startsWith('plugin:')
+      ? providerKey.split(':').take(2).join(':')
+      : providerKey.split(':').first;
+  return switch (identity) {
+    'apple' => 'appleMusic',
+    'netease' => 'netease',
+    'ytmusic' => 'youtubeMusic',
+    _ => null,
+  };
 }
 
 /// A library's search for **this recording**, with a failure (thrown now or

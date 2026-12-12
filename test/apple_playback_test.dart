@@ -113,16 +113,23 @@ class _PlatformSource extends Fake
 /// described without credits; nothing about it is playable in these tests,
 /// only *knowable*.
 class _NamedSource extends Fake implements LibrarySource {
-  _NamedSource({required this.id, required this.songs});
+  _NamedSource({
+    required this.id,
+    required this.songs,
+    this.kind = LibraryKind.subsonic,
+  });
 
   @override
   final String id;
   final List<LibrarySong> songs;
 
   @override
+  final LibraryKind kind;
+
+  @override
   SourceConfig get config => SourceConfig(
     id: id,
-    kind: LibraryKind.subsonic,
+    kind: kind,
     baseUrl: 'https://$id.example.com',
     displayName: id,
   );
@@ -683,14 +690,16 @@ void main() {
   });
 
   test(
-    'a station track Apple cannot name borrows another library credits',
+    'a station track Apple cannot name borrows its service\'s credits',
     () async {
       // Apple reported the track with a title and an id, and the store has no
       // row for it — the case that left the dock, the player page and the
-      // scrobbler saying "Unknown artist". A neighbour holds the same
-      // recording, and its credits name it.
+      // scrobbler saying "Unknown artist". Another account of the same
+      // service holds the recording, and its credits name it. Automatic
+      // lookup stays inside that service; a server's copy would not be asked.
       final neighbour = _NamedSource(
         id: 'jam-1',
+        kind: LibraryKind.appleMusic,
         songs: const [
           LibrarySong(
             sourceId: 'jam-1',

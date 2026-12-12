@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/catalog.dart';
+import 'package:groovy_box/library/lookup.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
@@ -13,18 +14,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// One source whose answer can be flipped between success and failure.
 class _FlakySource extends LibrarySource {
-  _FlakySource(this.id);
+  _FlakySource(
+    this.id, {
+    this.kind = LibraryKind.subsonic,
+    this.streaming = false,
+  });
 
   @override
   final String id;
+
+  @override
+  final LibraryKind kind;
+
+  final bool streaming;
   bool failing = false;
 
   @override
   SourceConfig get config => SourceConfig(
     id: id,
-    kind: LibraryKind.subsonic,
+    kind: kind,
     baseUrl: 'https://$id.example.com',
     displayName: id,
+    streaming: streaming,
   );
 
   @override
@@ -79,6 +90,15 @@ class _FlakySource extends LibrarySource {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
+
+/// A playable copy of the lookup tests' "Yellow", filed under [sourceId].
+LibrarySong _yellowIn(String sourceId) => LibrarySong(
+  sourceId: sourceId,
+  id: 'copy-1',
+  title: 'Yellow',
+  artist: 'Coldplay',
+  duration: const Duration(milliseconds: 266000),
+);
 
 /// A source whose answer is held until the test lets it through, so a fan-out
 /// can be kept in flight while the provider graph changes under it.
@@ -276,6 +296,98 @@ void main() {
       expect(copies.last.externalId, 'studio');
     });
 
+    test(
+      'a streaming song only looks up its own service automatically',
+      () async {
+        const streaming = LibrarySong(
+          sourceId: 'appleMusic-1',
+          id: 'apple-1',
+          title: 'Yellow',
+          artist: 'Coldplay',
+          duration: Duration(milliseconds: 266000),
+        );
+        final apple = _FlakySource(
+          'appleMusic-1',
+          kind: LibraryKind.appleMusic,
+        );
+        final secondApple = _FlakySource(
+          'appleMusic-2',
+          kind: LibraryKind.appleMusic,
+        )..catalogue = [_yellowIn('appleMusic-2')];
+        final netease = _FlakySource('netease-1', kind: LibraryKind.netease)
+          ..catalogue = [_yellowIn('netease-1')];
+        final jellyfin = _FlakySource('jellyfin-1', kind: LibraryKind.jellyfin)
+          ..catalogue = [_yellowIn('jellyfin-1')];
+        final container = await _container([
+          apple,
+          secondApple,
+          netease,
+          jellyfin,
+        ]);
+
+        final copies = await container.read(
+          songCopiesProvider(const TrackLookup(streaming)).future,
+        );
+
+        // Another account of the same service is the same catalogue; another
+        // streaming service and a self-hosted server are not automatic copies.
+        expect(copies.map((entry) => entry.sourceId), [
+          'appleMusic-1',
+          'appleMusic-2',
+        ]);
+      },
+    );
+
+    test('a server song may still look up every other library', () async {
+      const serverSong = LibrarySong(
+        sourceId: 'jellyfin-1',
+        id: 'server-1',
+        title: 'Yellow',
+        artist: 'Coldplay',
+        duration: Duration(milliseconds: 266000),
+      );
+      final server = _FlakySource('jellyfin-1', kind: LibraryKind.jellyfin);
+      final apple = _FlakySource('appleMusic-1', kind: LibraryKind.appleMusic)
+        ..catalogue = [_yellowIn('appleMusic-1')];
+      final netease = _FlakySource('netease-1', kind: LibraryKind.netease)
+        ..catalogue = [_yellowIn('netease-1')];
+      final container = await _container([server, apple, netease]);
+
+      final copies = await container.read(
+        songCopiesProvider(const TrackLookup(serverSong)).future,
+      );
+
+      expect(copies.map((entry) => entry.sourceId), [
+        'jellyfin-1',
+        'appleMusic-1',
+        'netease-1',
+      ]);
+    });
+
+    test('a streaming plugin does not cross to another provider', () async {
+      const pluginSong = LibrarySong(
+        sourceId: 'plugin-1',
+        id: 'plugin-track',
+        title: 'Yellow',
+        artist: 'Coldplay',
+        duration: Duration(milliseconds: 266000),
+      );
+      final plugin = _FlakySource(
+        'plugin-1',
+        kind: LibraryKind.plugin,
+        streaming: true,
+      );
+      final server = _FlakySource('jellyfin-1', kind: LibraryKind.jellyfin)
+        ..catalogue = [_yellowIn('jellyfin-1')];
+      final container = await _container([plugin, server]);
+
+      final copies = await container.read(
+        songCopiesProvider(const TrackLookup(pluginSong)).future,
+      );
+
+      expect(copies.map((entry) => entry.sourceId), ['plugin-1']);
+    });
+
     test('a different recording of the same title is not a copy', () async {
       final first = _FlakySource('first');
       final second = _FlakySource('second')
@@ -297,6 +409,27 @@ void main() {
 
       expect(copies.map((copy) => copy.sourceId), ['first']);
     });
+  });
+
+  test('a fleet provider key scopes an automatic lookup to its service', () {
+    final apple = _FlakySource('appleMusic-1', kind: LibraryKind.appleMusic);
+    final netease = _FlakySource('netease-1', kind: LibraryKind.netease);
+    final sources = {
+      for (final source in [apple, netease]) source.id: source,
+    };
+
+    final scope = streamingScopeOfProviderKey('apple:123', sources);
+    expect(scope, 'appleMusic');
+    expect(lookupAllowsSource(apple, scope: scope), isTrue);
+    expect(lookupAllowsSource(netease, scope: scope), isFalse);
+
+    // A self-hosted key is not a streaming service, so it stays open.
+    expect(
+      streamingScopeOfProviderKey('subsonic:music.example.com:42', sources),
+      isNull,
+    );
+    // A disconnected Apple library still spells its service in the key.
+    expect(streamingScopeOfProviderKey('apple:123', const {}), 'appleMusic');
   });
 
   test('an album is read from its own source only', () async {

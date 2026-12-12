@@ -118,6 +118,14 @@ class _Source extends Fake implements LibrarySource {
   String get displayName => 'Home';
 
   @override
+  SourceConfig get config => SourceConfig(
+    id: id,
+    kind: kind,
+    baseUrl: 'https://music.example.com',
+    displayName: displayName,
+  );
+
+  @override
   Uri streamUri(LibrarySong song) =>
       Uri.parse('https://music.example.com/${song.id}');
 

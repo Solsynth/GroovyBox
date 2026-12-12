@@ -22,6 +22,7 @@ import '../core/app.dart';
 import '../core/connectivity.dart';
 import '../core/lifecycle.dart';
 import '../library/catalog.dart';
+import '../library/lookup.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
 import '../library/source_identity.dart';
@@ -179,6 +180,8 @@ class SolarFavouriteResolver {
   /// [search] spends a library request; the caller budgets how many of those
   /// one build may spend.
   Future<LibrarySong?> resolve(CatalogItem item, {bool search = false}) async {
+    final sources = _ref.read(librarySourceByIdProvider);
+    final scope = streamingScopeOfProviderKey(item.providerKey, sources);
     final key = item.providerKey;
     if (key != null && key.isNotEmpty) {
       final byKey = await songForKey(key);
@@ -186,13 +189,20 @@ class SolarFavouriteResolver {
     }
     final catalog = _ref.read(libraryCatalogProvider);
     if (catalog != null) {
+      final allowedIds = scope == null
+          ? sources.keys.toSet()
+          : {
+              for (final entry in sources.entries)
+                if (streamingServiceKeyOfSource(entry.value) == scope)
+                  entry.key,
+            };
       final byIdentity = await catalog.songForIdentity(
         TrackIdentity(
           title: item.title,
           artist: item.subtitle,
           duration: Duration(seconds: item.durationSeconds ?? 0),
         ),
-        connectedSourceIds: _ref.read(librarySourceByIdProvider).keys.toSet(),
+        connectedSourceIds: allowedIds,
       );
       if (byIdentity != null) return byIdentity;
     }
@@ -212,10 +222,16 @@ class SolarFavouriteResolver {
     try {
       // A favourited entry from another device names a track that may not be
       // in any connected library's holdings: the wide search is what turns it
-      // into one this device can play.
+      // into one this device can play. The entry's own service is the only
+      // automatic scope: a streaming favourite does not become another
+      // service's row, while a server favourite may match anywhere.
+      final scope = streamingScopeOfProviderKey(
+        item.providerKey,
+        _ref.read(librarySourceByIdProvider),
+      );
       final matches = await _ref
           .read(libraryAggregatorProvider)
-          .searchCatalogue(query, limit: 5);
+          .searchCatalogue(query, limit: 5, streamingScope: scope);
       if (matches.isEmpty) return null;
       final target = TrackIdentity(
         title: item.title,

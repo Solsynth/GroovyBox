@@ -83,6 +83,14 @@ class _FakeSource extends Fake implements LibrarySource {  _FakeSource(this.id, 
   String get displayName => 'Fake Source';
 
   @override
+  SourceConfig get config => SourceConfig(
+    id: id,
+    kind: kind,
+    baseUrl: 'https://fake.example.com',
+    displayName: displayName,
+  );
+
+  @override
   Future<List<LibrarySong>> randomSongs({int size = 40}) async => _songs;
 
   @override

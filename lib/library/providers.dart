@@ -762,10 +762,14 @@ Future<List<LibrarySong>> albumTracks(Ref ref, AlbumTracksTarget target) async {
   final title = name.toLowerCase();
   final artist = (info?.artist ?? matchedAlbum?.artist)?.trim().toLowerCase();
   // The wide question: the copy may live in a store the account never added,
-  // and a server's holdings are its catalogue anyway.
+  // and a server's holdings are its catalogue anyway. An automatic fallback
+  // stays inside the album's own service; a server album may look anywhere.
   final found = await ref
       .watch(libraryAggregatorProvider)
-      .searchCatalogue([info?.artist, name].whereType<String>().join(' '));
+      .searchCatalogue(
+        [info?.artist, name].whereType<String>().join(' '),
+        streamingScope: lookupStreamingScope(album.sourceId, sources),
+      );
   return resolveOverrides([
     for (final song in found)
       if (song.sourceId != album.sourceId &&

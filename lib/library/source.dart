@@ -202,6 +202,78 @@ class SourceConfig {
   }
 }
 
+/// Whether [config] reaches a streaming service with one global catalogue.
+///
+/// Built-in account-backed kinds are streaming by kind. A plugin provider
+/// declares it in its manifest, and [SourceConfig.streaming] keeps that
+/// declaration even when the plugin is not installed; the live provider is
+/// the fallback for configs written before the flag was stored. A self-hosted
+/// server or local folder is not streaming: its catalogue is what it owns.
+bool isStreamingConfig(SourceConfig config) {
+  if (config.streaming) return true;
+  if (kStreamingSourceKinds.contains(config.kind.name)) return true;
+  if (config.kind != LibraryKind.plugin) return false;
+  final providerId = config.auth['providerId'] ?? '';
+  // The app's own plugin-shaped declarations are streaming even when the
+  // stored flag predates the field or the plugin is not installed.
+  if (builtinStreamingProviderKeys.containsKey(
+    '${config.baseUrl}/$providerId',
+  )) {
+    return true;
+  }
+  final providers = PluginHost.instance?.providers;
+  if (providers == null) return false;
+  for (final provider in providers) {
+    if (provider.pluginId == config.baseUrl &&
+        provider.providerId == providerId) {
+      return provider.streaming;
+    }
+  }
+  return false;
+}
+
+/// The streaming service [config] belongs to, or null for a server/local.
+///
+/// Every account of one service shares its catalogue, so it shares this key;
+/// two different services never do. An automatic lookup uses it to stay
+/// inside the service its metadata came from.
+String? streamingServiceKeyOfConfig(SourceConfig config) {
+  if (!isStreamingConfig(config)) return null;
+  if (config.kind != LibraryKind.plugin) return config.kind.name;
+  final providerId = config.auth['providerId'] ?? '';
+  return builtinStreamingProviderKeys['${config.baseUrl}/$providerId'] ??
+      PluginHost.syncSourceIdFor(config.baseUrl, providerId);
+}
+
+/// The streaming service [source] belongs to, or null for a server/local.
+String? streamingServiceKeyOfSource(LibrarySource source) =>
+    streamingServiceKeyOfConfig(source.config);
+
+/// The streaming service a lookup started from [sourceId] must stay inside.
+///
+/// Null means the origin is a self-hosted server, a local library, or a
+/// source this build cannot identify: those may look anywhere. A streaming
+/// service whose connection is gone is still recognised by the built-in
+/// prefix, because its ids stay global.
+String? lookupStreamingScope(
+  String sourceId,
+  Map<String, LibrarySource> sources,
+) {
+  final source = sources[sourceId];
+  if (source != null) return streamingServiceKeyOfSource(source);
+  return isStreamingSourceId(sourceId) ? syncSourceIdOf(sourceId) : null;
+}
+
+/// Whether an automatic lookup in [scope] may ask [candidate].
+///
+/// A streaming origin only asks its own service: another service's row is not
+/// a copy of the same recording, and auto-matching across them picked the
+/// wrong master (or a cover) as "the same song". A server/local origin has no
+/// service to stay inside and may ask everything. The user can still choose a
+/// copy from anywhere by hand.
+bool lookupAllowsSource(LibrarySource candidate, {String? scope}) =>
+    scope == null || streamingServiceKeyOfSource(candidate) == scope;
+
 /// One connected library: every read the app performs, in neutral models.
 ///
 /// An abstract class rather than a pure interface so [id], [kind] and

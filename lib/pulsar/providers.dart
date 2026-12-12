@@ -21,6 +21,7 @@ import '../library/manual_matches.dart';
 import '../library/apple_catalog_metadata.dart';
 import '../library/apple_kit.dart';
 import '../library/catalog.dart';
+import '../library/lookup.dart';
 import '../library/models.dart';
 import '../library/providers.dart';
 import '../library/source.dart';
@@ -453,6 +454,7 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
     Set<String> connectedIds,
   ) async {
     final aggregator = _aggregator!;
+    final sources = ref.read(librarySourceByIdProvider);
     final songs = <LibrarySong?>[];
     for (final item in playlist.items) {
       final manual = _manualMatchFor(playlist, item, overrides, connectedIds);
@@ -475,6 +477,7 @@ class PulsarPlaylistSongs extends _$PulsarPlaylistSongs {
           if (artist != null && artist.isNotEmpty) artist,
         ].join(' '),
         limit: 5,
+        streamingScope: streamingScopeOfProviderKey(track.providerKey, sources),
       );
       songs.add(matches.firstOrNull);
     }

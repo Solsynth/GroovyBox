@@ -279,11 +279,22 @@ class LibraryAggregator {
   Future<List<LibrarySong>> searchCatalogue(
     String query, {
     int limit = 40,
+    String? streamingScope,
   }) async {
+    // An automatic lookup that names a streaming scope only asks that service.
+    // A null scope (a server/local origin, or a caller that already filtered)
+    // asks every library.
+    final reachable = streamingScope == null
+        ? null
+        : [
+            for (final source in sources)
+              if (lookupAllowsSource(source, scope: streamingScope)) source,
+          ];
     final songs = await _fanOut(
       (source) => source is CatalogueSource
           ? source.searchCatalogue(query, limit: limit)
           : source.search(query, limit: limit),
+      overrides: reachable,
     );
     return _deduplicateSongs(songs);
   }
