@@ -1,9 +1,9 @@
 {
   "id": "dev.groovybox.youtube-music",
-  "name": "YouTube Music",
+  "name": "plugin.name",
   "version": "1.0.0",
   "author": "GroovyBox",
-  "description": "YouTube Music through InnerTube: catalog search, albums, artists, playlists, radio, audio and video streams, and caption lyrics. Works as a guest, or sign in with a music.youtube.com cookie for the personal library.",
+  "description": "plugin.description",
   "entry": "main.js",
   "permissions": [
     "networkInternet"
@@ -11,7 +11,7 @@
   "providers": [
     {
       "id": "youtube-music",
-      "name": "YouTube Music",
+      "name": "provider.name",
       "streaming": true,
       "icon": "icon.svg",
       "functions": [
@@ -50,12 +50,12 @@
           "__Secure-3PAPISID"
         ],
         "cookieName": "cookie",
-        "note": "Sign in through the page for the personal library, or paste a Cookie header from music.youtube.com. Leave both blank to browse as a guest.",
+        "note": "auth.note",
         "fields": [
           {
             "key": "cookie",
-            "label": "Cookie header",
-            "hint": "Optional: the full Cookie header from a signed-in music.youtube.com request",
+            "label": "auth.fields.cookie.label",
+            "hint": "auth.fields.cookie.hint",
             "secret": false,
             "required": false
           }

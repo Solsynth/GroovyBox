@@ -1,0 +1,26 @@
+{
+  "plugin": {
+    "name": "Bilibili",
+    "description": "Searches Bilibili video uploads, streams their DASH audio track, and can open the muxed video in the player's video mode. Videos labelled as music uploads are the practical way to hear a track Bilibili itself does not licence as music."
+  },
+  "provider": {
+    "name": "Bilibili"
+  },
+  "what": {
+    "search": "the search",
+    "video": "the video",
+    "audio": "the audio"
+  },
+  "error": {
+    "signingKeys": "Bilibili did not return its signing keys.",
+    "http": "Bilibili returned HTTP {status} for {what}.",
+    "unreadable": "Bilibili returned an unreadable answer for {what}.",
+    "refused": "Bilibili said: {message}.",
+    "unexpectedSearch": "Bilibili answered a request this search did not make.",
+    "unexpectedStream": "Bilibili answered a request this stream did not make.",
+    "missingId": "This copy has no Bilibili video id.",
+    "noPart": "This video has no playable part.",
+    "noAudio": "Bilibili offers this video without a streamable audio track.",
+    "noVideo": "Bilibili offers this video without a playable stream."
+  }
+}

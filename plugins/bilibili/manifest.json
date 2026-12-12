@@ -1,15 +1,15 @@
 {
   "id": "dev.groovybox.bilibili",
-  "name": "Bilibili",
+  "name": "plugin.name",
   "version": "1.0.0",
   "author": "GroovyBox",
-  "description": "Searches Bilibili video uploads, streams their DASH audio track, and can open the muxed video in the player's video mode. Videos labelled as music uploads are the practical way to hear a track Bilibili itself does not licence as music.",
+  "description": "plugin.description",
   "entry": "main.js",
   "permissions": ["networkInternet"],
   "providers": [
     {
       "id": "bilibili",
-      "name": "Bilibili",
+      "name": "provider.name",
       "requiresAuth": false,
       "streaming": true,
       "functions": ["search", "streamUri", "videoUri"],

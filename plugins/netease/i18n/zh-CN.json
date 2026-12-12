@@ -1,0 +1,43 @@
+{
+  "plugin": {
+    "name": "网易云音乐",
+    "description": "通过你自建的 NeteaseCloudMusicApi 桥接服务使用网易云音乐：扫码登录、云端搜索、歌单、专辑、订阅歌手、播放地址与歌词。"
+  },
+  "provider": {
+    "name": "网易云音乐"
+  },
+  "auth": {
+    "address": {
+      "label": "桥接地址",
+      "hint": "https://your-bridge.example.com"
+    },
+    "note": "填写你自建的 NeteaseCloudMusicApi 桥接地址，然后用网易云音乐 App 扫码。",
+    "prompt": "用网易云音乐 App 扫码登录。"
+  },
+  "shelf": {
+    "daily": "每日推荐",
+    "playlists": "推荐歌单",
+    "fm": "私人漫游",
+    "newAlbums": "新碟上架",
+    "charts": "排行榜"
+  },
+  "label": {
+    "untitled": "未命名",
+    "unknownArtist": "未知歌手",
+    "untitledPlaylist": "未命名歌单"
+  },
+  "error": {
+    "bridgeMissing": "缺少桥接地址。",
+    "noUnikey": "桥接服务没有生成登录码。",
+    "noQrImage": "桥接服务没有渲染登录码。",
+    "qrNotPrepared": "登录码尚未准备好，请重新开始。",
+    "unreadable": "网易云音乐返回了无法解析的响应。",
+    "noScanState": "网易云音乐没有报告扫码状态。",
+    "searchLost": "网易云音乐丢失了搜索请求。",
+    "noAccount": "网易云音乐没有返回已登录账号。",
+    "refused": "网易云音乐拒绝了请求。",
+    "missingTrackId": "缺少网易云音乐歌曲 ID。",
+    "unplayable": "当前账号无法播放这首歌曲。",
+    "notSignedIn": "这个网易云音乐账号未登录，请在设置中重新连接。"
+  }
+}

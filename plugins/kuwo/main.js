@@ -18,6 +18,16 @@
 //   lyrics     https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=<numeric>
 //              -> data.lrclist[] {time (seconds, string float), lineLyric}.
 
+// ---- localization ---------------------------------------------------------
+
+// The host publishes the app's locale and this plugin's own translation table
+// before every call; a missing key falls back to the English text here.
+function T(key, fallback) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var value = table ? table[key] : null;
+  return typeof value === 'string' && value ? value : fallback;
+}
+
 // Numeric id: 'MUSIC_228908' -> '228908'; a bare '228908' passes through.
 function numericId(song) {
   var raw = song && song.id != null ? String(song.id) : '';
@@ -91,7 +101,7 @@ function search(args) {
   try {
     data = parseLoose(body);
   } catch (e) {
-    return {ok: false, error: 'Kuwo search returned an unexpected body.'};
+    return {ok: false, error: T('error.unreadable', 'Kuwo search returned an unexpected body.')};
   }
   var pages = data && data.content;
   var page = null;
@@ -124,7 +134,7 @@ function streamUri(args) {
   var id = rid(song);
   if (!args.__response) {
     pendingStreamUrl = null;
-    if (!id || id === 'MUSIC_') return {ok: false, error: 'Kuwo track id is missing.'};
+    if (!id || id === 'MUSIC_') return {ok: false, error: T('error.missingId', 'Kuwo track id is missing.')};
     return {http: {
       method: 'GET',
       url: 'https://antiserver.kuwo.cn/anti.s?type=convert_url&format=mp3' +
@@ -135,7 +145,7 @@ function streamUri(args) {
     var body = (args.__response.body || '').replace(/^\s+|\s+$/g, '');
     // Misses answer an empty body (or an error sentence), never a URL.
     if (body.indexOf('http') !== 0) {
-      return {ok: false, error: 'Kuwo has no stream for this track.'};
+      return {ok: false, error: T('error.noStream', 'Kuwo has no stream for this track.')};
     }
     pendingStreamUrl = body;
     return {http: {method: 'HEAD', url: body}};

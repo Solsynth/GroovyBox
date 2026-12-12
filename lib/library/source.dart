@@ -948,7 +948,7 @@ class PluginOption extends SetupOption {
   final PluginProvider provider;
 
   @override
-  String get label => provider.name;
+  String get label => provider.displayName;
 
   @override
   IconData get icon => Symbols.extension_rounded;

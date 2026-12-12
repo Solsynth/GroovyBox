@@ -113,6 +113,14 @@ var STREAM_CACHE = {};
 
 // ---- host helpers ---------------------------------------------------------
 
+// The host publishes the app's locale and this plugin's own translation table
+// before every call; a missing key falls back to the English text here.
+function T(key, fallback) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var value = table ? table[key] : null;
+  return typeof value === 'string' && value ? value : fallback;
+}
+
 function sha1(value) {
   return sendMessage('api:groovybox:sha1', JSON.stringify({value: value}));
 }
@@ -267,7 +275,7 @@ function perform(args, spec) {
     FLOW.stage = 'call';
     return spec.http ? spec : postRequest(spec);
   }
-  if (!FLOW) return {ok: false, error: 'YouTube Music lost its request.'};
+  if (!FLOW) return {ok: false, error: T('error.lostRequest', 'YouTube Music lost its request.')};
   if (FLOW.stage === 'visitor') {
     absorbVisitor(args);
     FLOW.stage = 'call';
@@ -283,7 +291,7 @@ function perform(args, spec) {
   if (current.parse !== 'text' && !body) {
     FLOW = null;
     CONNECT_COOKIE = null;
-    return {ok: false, error: 'YouTube Music returned an unreadable answer.'};
+    return {ok: false, error: T('error.unreadable', 'YouTube Music returned an unreadable answer.')};
   }
   var next = current.onBody(body, args);
   if (next && (next.http || next.endpoint)) {
@@ -714,8 +722,7 @@ function connect(args) {
     if (!sapisidOf(cookie)) {
       return {
         ok: false,
-        error: 'The cookie does not contain SAPISID. Copy the full Cookie ' +
-          'header from a signed-in music.youtube.com request.',
+        error: T('error.cookieNoSapisid', 'The cookie does not contain SAPISID. Copy the full Cookie header from a signed-in music.youtube.com request.'),
       };
     }
     CONNECT_COOKIE = cookie;
@@ -731,8 +738,7 @@ function connect(args) {
         if (!name) {
           return {
             ok: false,
-            error: 'YouTube Music did not accept that cookie. Sign in again ' +
-              'and copy a fresh Cookie header.',
+            error: T('error.cookieRefused', 'YouTube Music did not accept that cookie. Sign in again and copy a fresh Cookie header.'),
           };
         }
         return {ok: true, auth: {cookie: cookie}};
@@ -1001,7 +1007,7 @@ function isFavourite(args) {
 function setFavourite(args) {
   var song = args.song || {};
   if (!signedIn()) {
-    return {ok: false, error: 'Sign in to YouTube Music to change favourites.'};
+    return {ok: false, error: T('error.signInFavourites', 'Sign in to YouTube Music to change favourites.')};
   }
   if (!args.__response) {
     return postRequest({
@@ -1012,7 +1018,7 @@ function setFavourite(args) {
     });
   }
   if (args.__response.status >= 400) {
-    return {ok: false, error: 'YouTube Music refused the change.'};
+    return {ok: false, error: T('error.refusedChange', 'YouTube Music refused the change.')};
   }
   clearLiked();
   return {ok: true};
@@ -1204,7 +1210,7 @@ function addToLibrary(args) {
   var kind = text(args.kind);
   var ids = args.ids || [];
   if (!signedIn()) {
-    return {ok: false, error: 'Sign in to YouTube Music to add to the library.'};
+    return {ok: false, error: T('error.signInLibrary', 'Sign in to YouTube Music to add to the library.')};
   }
   if (!args.__response) {
     if (!ids.length) return {ok: true, added: 0};
@@ -1217,7 +1223,7 @@ function addToLibrary(args) {
   if (status >= 400) {
     if (LIBRARY.kind === 'songs') {
       LIBRARY = null;
-      return {ok: false, error: 'YouTube Music refused the request.'};
+      return {ok: false, error: T('error.refusedRequest', 'YouTube Music refused the request.')};
     }
   } else if (LIBRARY.stage === 'album') {
     var playlistId = findFirstString(parse(args) || {}, 'playlistId');
@@ -1241,7 +1247,7 @@ function addToLibrary(args) {
 
 function addToPlaylist(args) {
   if (!signedIn()) {
-    return {ok: false, error: 'Sign in to YouTube Music to edit playlists.'};
+    return {ok: false, error: T('error.signInPlaylists', 'Sign in to YouTube Music to edit playlists.')};
   }
   var playlist = args.playlist || {};
   var song = args.song || {};
@@ -1259,7 +1265,7 @@ function addToPlaylist(args) {
     });
   }
   if (args.__response.status >= 400) {
-    return {ok: false, error: 'YouTube Music refused to edit the playlist.'};
+    return {ok: false, error: T('error.refusedPlaylist', 'YouTube Music refused to edit the playlist.')};
   }
   return {ok: true};
 }
@@ -1382,7 +1388,7 @@ function streamUri(args) {
   var song = args.song || {};
   var id = text(song.id);
   if (!args.__response) {
-    if (!id) return {ok: false, error: 'YouTube Music track id is missing.'};
+    if (!id) return {ok: false, error: T('error.missingTrackId', 'YouTube Music track id is missing.')};
     var cached = cachedStream(id);
     if (cached) return {ok: true, url: cached.url, headers: cached.headers};
     STREAM = {index: 0, song: song};
@@ -1399,7 +1405,7 @@ function streamUri(args) {
     });
   }
 
-  if (!STREAM) return {ok: false, error: 'YouTube Music lost its request.'};
+  if (!STREAM) return {ok: false, error: T('error.lostRequest', 'YouTube Music lost its request.')};
   if (STREAM.stage === 'visitor') {
     absorbVisitor(args);
     STREAM.stage = 'player';

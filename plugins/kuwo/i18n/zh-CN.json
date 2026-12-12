@@ -1,0 +1,14 @@
+{
+  "plugin": {
+    "name": "酷我",
+    "description": "搜索、播放并查看酷我音乐的歌词（search.kuwo.cn / antiserver.kuwo.cn）。"
+  },
+  "provider": {
+    "name": "酷我音乐"
+  },
+  "error": {
+    "unreadable": "酷我搜索返回了无法解析的响应。",
+    "missingId": "缺少酷我歌曲 ID。",
+    "noStream": "酷我没有可播放的音频。"
+  }
+}

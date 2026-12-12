@@ -7,16 +7,9 @@ import '../player/audio_tuning.dart';
 import 'dynamic_color.dart';
 import 'theme.dart';
 
-part 'app.g.dart';
+export 'locale.dart';
 
-/// Translations live in `assets/i18n/<language>-<COUNTRY>.json`, one file per
-/// locale, matching the path declared under `flutter.assets` in pubspec.yaml.
-///
-/// Declared here rather than beside `main()`'s window setup because the mini
-/// window boots its own engine and must be configured identically.
-const kTranslationsPath = 'assets/i18n';
-const kSupportedLocales = [Locale('en', 'US'), Locale('zh', 'CN')];
-const kFallbackLocale = Locale('en', 'US');
+part 'app.g.dart';
 
 /// The compact bar's default geometry.
 ///

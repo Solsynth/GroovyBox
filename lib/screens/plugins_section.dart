@@ -5,11 +5,12 @@ import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/theme.dart';
-import '../library/plugins/marketplace.dart';
-import '../library/plugins/plugin_host.dart';
-import '../widgets/common.dart';
-import 'plugin_marketplace_sheet.dart';
+import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/plugins/marketplace.dart';
+import 'package:groovy_box/library/plugins/plugin_host.dart';
+import 'package:groovy_box/screens/plugin_marketplace_sheet.dart';
+import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 
 /// Settings → Plugins: what is installed, and the actions that change it.
 ///
@@ -91,18 +92,18 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: SolSpace.lg,
                   ),
-                  leading: const Icon(Symbols.extension_rounded),
-                  title: Text(plugin.manifest.name),
+                  leading: LibraryIcon(
+                    svg: _pluginIconSvg(host, plugin.manifest.id),
+                    fallback: Symbols.extension_rounded,
+                  ),
+                  title: Text(
+                    host?.displayNameOf(plugin) ?? plugin.manifest.name,
+                  ),
                   subtitle: Text(
-                    [
-                      plugin.manifest.version,
-                      _stateLabel(plugin),
-                      if (plugin.directoryPath.isNotEmpty) plugin.directoryPath,
-                    ].join(' · '),
-                    maxLines: 2,
+                    [plugin.manifest.version, _stateLabel(plugin)].join(' · '),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  isThreeLine: plugin.directoryPath.isNotEmpty,
                   trailing: IconButton(
                     tooltip: 'settingsPluginsUninstall'.tr(),
                     onPressed: _busy || host == null
@@ -163,6 +164,20 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
     );
   }
 
+  /// The first mark a plugin's providers declare, for its settings row.
+  ///
+  /// A plugin may contribute several libraries with their own icons; the row
+  /// speaks for the plugin, so the first declared mark stands for it. A
+  /// plugin without one keeps the extension fallback.
+  String? _pluginIconSvg(PluginHost? host, String pluginId) {
+    for (final provider in host?.providers ?? const []) {
+      if (provider.pluginId == pluginId && provider.iconSvg != null) {
+        return provider.iconSvg;
+      }
+    }
+    return null;
+  }
+
   /// The plugin's own state, in the user's language.
   String _stateLabel(PluginInstance plugin) => switch (plugin.state) {
     PluginState.active ||
@@ -178,7 +193,9 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
       builder: (dialogContext) => AlertDialog(
         title: Text('settingsPluginsUninstallTitle'.tr()),
         content: Text(
-          'settingsPluginsUninstallMessage'.tr(args: [plugin.manifest.name]),
+          'settingsPluginsUninstallMessage'.tr(
+            args: [host.displayNameOf(plugin)],
+          ),
         ),
         actions: [
           TextButton(

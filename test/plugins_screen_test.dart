@@ -13,6 +13,7 @@ import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/plugins_section.dart';
 import 'package:groovy_box/screens/setup.dart';
+import 'package:groovy_box/widgets/library_icon.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -158,6 +159,35 @@ void main() {
       expect(find.text('Install from folder…'), findsNothing);
       expect(find.text('Install from ZIP…'), findsNothing);
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an installed plugin row draws its mark, not its folder', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final host = (await tester.runAsync(_bootWithKugou))!;
+    final plugin = host.installed.single;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: PluginsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final mark = tester.widget<LibraryIcon>(find.byType(LibraryIcon));
+    expect(mark.svg, isNotNull);
+    expect(mark.svg, contains('<svg'));
+    expect(find.textContaining(plugin.directoryPath), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

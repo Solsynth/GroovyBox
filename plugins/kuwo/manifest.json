@@ -1,15 +1,15 @@
 {
   "id": "dev.groovybox.kuwo",
-  "name": "Kuwo",
+  "name": "plugin.name",
   "version": "1.0.0",
   "author": "GroovyBox",
-  "description": "Search, stream and lyric lookup for Kuwo Music (search.kuwo.cn / antiserver.kuwo.cn).",
+  "description": "plugin.description",
   "entry": "main.js",
   "permissions": ["networkInternet"],
   "providers": [
     {
       "id": "kuwo",
-      "name": "Kuwo Music",
+      "name": "provider.name",
       "requiresAuth": false,
       "streaming": true,
       "functions": ["search", "streamUri", "lyrics"],

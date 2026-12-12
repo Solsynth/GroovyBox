@@ -8,11 +8,13 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/locale.dart';
 import '../http.dart';
 import '../http_cache.dart';
 import '../models.dart';
 import '../source.dart';
 import 'plugin_api.dart';
+import 'plugin_i18n.dart';
 import 'plugin_schema.dart';
 
 /// Whether this build can execute plugin JS at all.
@@ -86,6 +88,14 @@ class PluginHost extends ChangeNotifier {
   /// Providers discovered so far, in manifest order.
   List<PluginProvider> _providers = const [];
 
+  /// Each installed plugin's own translation tables, read at discovery.
+  final Map<String, PluginTranslations> _translations = {};
+
+  /// The raw manifest name and description of each plugin, before the
+  /// plugin's translation table is applied.
+  final Map<String, String> _manifestNames = {};
+  final Map<String, String> _manifestDescriptions = {};
+
   /// One lock per plugin: a call sets the plugin's own globals before it
   /// invokes a function, so two providers of one plugin must not interleave
   /// across an awaited request.
@@ -98,6 +108,24 @@ class PluginHost extends ChangeNotifier {
 
   /// Every discovered plugin, loaded or not, for the settings rows.
   List<PluginInstance> get installed => controller.pluginList;
+
+  /// A plugin's own name in the locale the app is rendering now.
+  String displayNameOf(PluginInstance plugin) {
+    final raw = _manifestNames[plugin.manifest.id];
+    if (raw == null) return plugin.manifest.name;
+    final translations = _translations[plugin.manifest.id];
+    if (translations == null || translations.isEmpty) return raw;
+    return translations.resolve(raw);
+  }
+
+  /// A plugin's own description in the current locale, or empty.
+  String descriptionOf(PluginInstance plugin) {
+    final raw = _manifestDescriptions[plugin.manifest.id];
+    if (raw == null) return '';
+    final translations = _translations[plugin.manifest.id];
+    if (translations == null || translations.isEmpty) return raw;
+    return translations.resolve(raw);
+  }
 
   /// Whether the plugin a stored config names is installed.
   bool knows(String pluginId) => controller.plugins.containsKey(pluginId);
@@ -228,7 +256,7 @@ class PluginHost extends ChangeNotifier {
     String baseUrl = '',
   }) async {
     final auth = <String, String>{};
-    var displayName = provider.name;
+    var displayName = provider.displayName;
     if (provider.declares('connect')) {
       final answer = await call(
         pluginId: provider.pluginId,
@@ -306,6 +334,22 @@ class PluginHost extends ChangeNotifier {
       'baseUrl': baseUrl,
       'options': options,
     });
+    // The two globals a plugin uses to speak the user's language: the locale
+    // it is answering for, and its own `i18n/<locale>.json` table merged over
+    // the app's fallback language.
+    final localeTag = currentAppLocaleTag;
+    final localeParts = localeTag.split(RegExp('[-_]'));
+    runtime.setGlobal('__groovybox_locale__', {
+      'tag': localeTag,
+      'language': localeParts.first,
+      'country': localeParts.length > 1 ? localeParts[1] : '',
+    });
+    runtime.setGlobal(
+      '__groovybox_i18n__',
+      (_translations[pluginId] ?? const PluginTranslations.empty()).forLocale(
+        localeTag,
+      ),
+    );
 
     var payload = <String, dynamic>{...args};
     var roundTrips = 0;
@@ -542,18 +586,145 @@ class PluginHost extends ChangeNotifier {
   /// business, not the library list's.
   Future<void> _refresh() async {
     final providers = <PluginProvider>[];
+    _translations.clear();
+    _manifestNames.clear();
+    _manifestDescriptions.clear();
     for (final instance in controller.pluginList) {
       final manifest = await _rawManifest(instance);
       if (manifest == null) continue;
+      final id = instance.manifest.id;
+      final translations = await _readTranslations(instance);
+      _translations[id] = translations;
+      final rawName = manifest['name'];
+      if (rawName is String && rawName.isNotEmpty) _manifestNames[id] = rawName;
+      final rawDescription = manifest['description'];
+      if (rawDescription is String && rawDescription.isNotEmpty) {
+        _manifestDescriptions[id] = rawDescription;
+      }
       for (final provider in providersFromManifest(
-        pluginId: instance.manifest.id,
+        pluginId: id,
         version: instance.manifest.version,
         manifest: manifest,
+        translations: translations,
       )) {
         providers.add(await _withIcon(instance, provider));
       }
     }
     _providers = providers;
+  }
+
+  /// Reads every locale a plugin ships under `i18n/`.
+  ///
+  /// The convention is one JSON file per locale, named like the app's own
+  /// assets (`i18n/zh-CN.json`) or by language alone (`i18n/zh.json`). A
+  /// region file is merged over the language file so a plugin can translate
+  /// most keys once. A plugin with no folder, no `i18n/` directory, or a
+  /// malformed file simply has no translations and falls back to its
+  /// manifest's literal text.
+  Future<PluginTranslations> _readTranslations(PluginInstance instance) async {
+    final byLocale = <String, Map<String, String>>{};
+    for (final locale in kSupportedLocales) {
+      final tag = locale.toLanguageTag();
+      final language = locale.languageCode;
+      final languageMessages = await _readMessages(instance, language);
+      final regionMessages = await _readMessages(instance, tag);
+      final merged = <String, String>{...?languageMessages, ...?regionMessages};
+      if (merged.isNotEmpty) byLocale[tag] = merged;
+      if (languageMessages != null && !byLocale.containsKey(language)) {
+        byLocale[language] = languageMessages;
+      }
+    }
+    return PluginTranslations(byLocale);
+  }
+
+  Future<Map<String, String>?> _readMessages(
+    PluginInstance instance,
+    String name,
+  ) async {
+    final text = await _readPluginText(instance, 'i18n/$name.json');
+    if (text == null) return null;
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return null;
+      return _flattenMessages(decoded);
+    } catch (error) {
+      debugPrint(
+        '[Plugin] ${instance.manifest.id}: could not read i18n/$name.json: $error',
+      );
+      return null;
+    }
+  }
+
+  /// Flattens nested JSON into the dotted keys a manifest and a plugin's JS
+  /// both use (`auth.note`, `option.quality.label`).
+  static Map<String, String> _flattenMessages(Map raw) {
+    final messages = <String, String>{};
+    void walk(String prefix, Map map) {
+      for (final entry in map.entries) {
+        final key = prefix.isEmpty ? '${entry.key}' : '$prefix.${entry.key}';
+        final value = entry.value;
+        if (value is Map) {
+          walk(key, value);
+        } else if (value is String) {
+          messages[key] = value;
+        } else if (value != null) {
+          messages[key] = '$value';
+        }
+      }
+    }
+
+    walk('', raw);
+    return messages;
+  }
+
+  /// One text file inside a plugin's folder, read the same way as its icon.
+  Future<String?> _readPluginText(
+    PluginInstance instance,
+    String declared, {
+    int maxBytes = 256 * 1024,
+  }) async {
+    final relative = p.normalize(declared);
+    if (p.isAbsolute(relative) ||
+        relative == '..' ||
+        relative.startsWith('..${p.separator}')) {
+      debugPrint(
+        '[Plugin] ${instance.manifest.id}: ignoring file outside its folder: $declared',
+      );
+      return null;
+    }
+
+    try {
+      final directory = instance.directoryPath;
+      if (directory.startsWith('asset:')) {
+        return await rootBundle.loadString(
+          '${directory.substring(6)}/${p.split(relative).join('/')}',
+        );
+      }
+      if (directory.isEmpty) return null;
+      final file = File(p.join(directory, relative));
+      // A plugin without an `i18n/` folder is the normal case, not a fault.
+      if (!await file.exists()) return null;
+      final root = await Directory(directory).resolveSymbolicLinks();
+      final resolved = await file.resolveSymbolicLinks();
+      if (!p.isWithin(root, resolved)) {
+        debugPrint(
+          '[Plugin] ${instance.manifest.id}: ignoring file linked outside its folder: $declared',
+        );
+        return null;
+      }
+      if (await file.length() > maxBytes) {
+        debugPrint(
+          '[Plugin] ${instance.manifest.id}: file is too large: $declared',
+        );
+        return null;
+      }
+      return await file.readAsString();
+    } catch (error) {
+      debugPrint(
+        '[Plugin] ${instance.manifest.id}: could not read $declared: $error',
+      );
+      return null;
+    }
   }
 
   /// The provider with its manifest icon read into [PluginProvider.iconSvg].

@@ -1,0 +1,31 @@
+{
+  "plugin": {
+    "name": "YouTube Music",
+    "description": "YouTube Music through InnerTube: catalog search, albums, artists, playlists, radio, audio and video streams, and caption lyrics. Works as a guest, or sign in with a music.youtube.com cookie for the personal library."
+  },
+  "provider": {
+    "name": "YouTube Music"
+  },
+  "auth": {
+    "note": "Sign in through the page for the personal library, or paste a Cookie header from music.youtube.com. Leave both blank to browse as a guest.",
+    "fields": {
+      "cookie": {
+        "label": "Cookie header",
+        "hint": "Optional: the full Cookie header from a signed-in music.youtube.com request"
+      }
+    }
+  },
+  "error": {
+    "lostRequest": "YouTube Music lost its request.",
+    "unreadable": "YouTube Music returned an unreadable answer.",
+    "cookieNoSapisid": "The cookie does not contain SAPISID. Copy the full Cookie header from a signed-in music.youtube.com request.",
+    "cookieRefused": "YouTube Music did not accept that cookie. Sign in again and copy a fresh Cookie header.",
+    "signInFavourites": "Sign in to YouTube Music to change favourites.",
+    "refusedChange": "YouTube Music refused the change.",
+    "signInLibrary": "Sign in to YouTube Music to add to the library.",
+    "refusedRequest": "YouTube Music refused the request.",
+    "signInPlaylists": "Sign in to YouTube Music to edit playlists.",
+    "refusedPlaylist": "YouTube Music refused to edit the playlist.",
+    "missingTrackId": "YouTube Music track id is missing."
+  }
+}

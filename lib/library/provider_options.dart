@@ -1,4 +1,4 @@
-import 'package:easy_localization/easy_localization.dart';
+import 'plugins/plugin_i18n.dart';
 
 /// The shape a provider option takes in the UI.
 enum ProviderOptionType { choice, toggle, text }
@@ -11,16 +11,17 @@ class ProviderOptionChoice {
   /// A translation key or an already-localized label.
   final String label;
 
-  const ProviderOptionChoice(this.value, this.label);
+  /// The plugin's own table, when this choice came from a manifest.
+  final PluginTranslations translations;
 
-  String get displayLabel => _localized(label);
+  const ProviderOptionChoice(
+    this.value,
+    this.label, {
+    this.translations = const PluginTranslations.empty(),
+  });
+
+  String get displayLabel => translations.resolve(label);
 }
-
-/// A translation key is one token; prose is already the label.
-///
-/// Plugin authors can write either, and a literal label must not be sent
-/// through the translator (it would be logged as a missing key).
-String _localized(String value) => value.contains(' ') ? value : value.tr();
 
 /// How a provider signs a connection in.
 ///
@@ -68,22 +69,27 @@ class ProviderAuthField {
   /// Whether the form refuses to submit with this field empty.
   final bool required;
 
+  /// The plugin's own table, when this field came from a manifest.
+  final PluginTranslations translations;
+
   const ProviderAuthField({
     required this.key,
     required this.label,
     this.hint,
     this.secret = false,
     this.required = false,
+    this.translations = const PluginTranslations.empty(),
   });
 
-  String get displayLabel => _localized(label);
-  String? get displayHint => hint == null ? null : _localized(hint!);
+  String get displayLabel => translations.resolve(label);
+  String? get displayHint => hint == null ? null : translations.resolve(hint!);
 
   /// Reads a manifest's `fields` array, falling back to [fallback] when the
   /// declaration has none. A malformed entry is skipped rather than thrown.
   static List<ProviderAuthField> listFromManifest(
     Object? raw, {
     List<ProviderAuthField> fallback = const [],
+    PluginTranslations translations = const PluginTranslations.empty(),
   }) {
     if (raw is! List) return fallback;
     final fields = <ProviderAuthField>[];
@@ -101,6 +107,7 @@ class ProviderAuthField {
           hint: entry['hint'] is String ? entry['hint'] as String : null,
           secret: entry['secret'] == true,
           required: entry['required'] == true,
+          translations: translations,
         ),
       );
     }
@@ -149,6 +156,9 @@ class ProviderOption {
   /// The options for [ProviderOptionType.choice], in display order.
   final List<ProviderOptionChoice> choices;
 
+  /// The plugin's own table, when this option came from a manifest.
+  final PluginTranslations translations;
+
   const ProviderOption({
     required this.key,
     required this.label,
@@ -156,11 +166,12 @@ class ProviderOption {
     this.type = ProviderOptionType.choice,
     required this.defaultValue,
     this.choices = const [],
+    this.translations = const PluginTranslations.empty(),
   });
 
-  String get displayLabel => _localized(label);
+  String get displayLabel => translations.resolve(label);
   String? get displayDescription =>
-      description == null ? null : _localized(description!);
+      description == null ? null : translations.resolve(description!);
 
   bool get isToggle => type == ProviderOptionType.toggle;
   bool get isText => type == ProviderOptionType.text;
@@ -185,7 +196,10 @@ class ProviderOption {
 
   /// Reads a manifest's `options` array. Never throws: a malformed entry is
   /// skipped so one bad option cannot hide the rest of the provider.
-  static List<ProviderOption> listFromManifest(Object? raw) {
+  static List<ProviderOption> listFromManifest(
+    Object? raw, {
+    PluginTranslations translations = const PluginTranslations.empty(),
+  }) {
     if (raw is! List) return const [];
     final options = <ProviderOption>[];
     final seen = <String>{};
@@ -208,7 +222,11 @@ class ProviderOption {
             if (choice is Map &&
                 choice['value'] is String &&
                 choice['label'] is String)
-              ProviderOptionChoice('${choice['value']}', '${choice['label']}'),
+              ProviderOptionChoice(
+                '${choice['value']}',
+                '${choice['label']}',
+                translations: translations,
+              ),
       ];
       final rawDefault = entry['default'];
       final defaultValue = switch (rawDefault) {
@@ -227,6 +245,7 @@ class ProviderOption {
           type: type,
           defaultValue: defaultValue,
           choices: choices,
+          translations: translations,
         ),
       );
     }

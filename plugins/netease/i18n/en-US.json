@@ -1,0 +1,43 @@
+{
+  "plugin": {
+    "name": "NetEase Cloud Music",
+    "description": "NetEase Cloud Music through your own NeteaseCloudMusicApi bridge: QR sign-in, cloud search, playlists, albums, subscribed artists, streaming URLs and lyrics."
+  },
+  "provider": {
+    "name": "NetEase Cloud Music"
+  },
+  "auth": {
+    "address": {
+      "label": "Bridge address",
+      "hint": "https://your-bridge.example.com"
+    },
+    "note": "Point at your own NeteaseCloudMusicApi bridge, then scan the code with the NetEase Cloud Music app.",
+    "prompt": "Scan the code with the NetEase Cloud Music app to sign in."
+  },
+  "shelf": {
+    "daily": "Daily recommendations",
+    "playlists": "Recommended playlists",
+    "fm": "Personal FM",
+    "newAlbums": "New albums",
+    "charts": "Charts"
+  },
+  "label": {
+    "untitled": "Untitled",
+    "unknownArtist": "Unknown artist",
+    "untitledPlaylist": "Untitled playlist"
+  },
+  "error": {
+    "bridgeMissing": "The bridge address is missing.",
+    "noUnikey": "The bridge did not mint a sign-in code.",
+    "noQrImage": "The bridge did not render a sign-in code.",
+    "qrNotPrepared": "The sign-in code was not prepared. Start again.",
+    "unreadable": "NetEase returned an unreadable answer.",
+    "noScanState": "NetEase did not report the scan state.",
+    "searchLost": "NetEase lost its search.",
+    "noAccount": "NetEase did not name the signed-in account.",
+    "refused": "NetEase refused the request.",
+    "missingTrackId": "NetEase track id is missing.",
+    "unplayable": "This track cannot be played with the current account.",
+    "notSignedIn": "This NetEase account is not signed in. Connect it again from Settings."
+  }
+}

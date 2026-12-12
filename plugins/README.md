@@ -172,6 +172,57 @@ the provider entry with the SVG markup itself:
 Use `currentColor` for parts that should follow the app's theme. SVG scripts
 and external resources are not run; the markup is only drawn.
 
+### Localization
+
+A plugin may ship `i18n/<locale>.json` beside `main.js`, one file per language,
+named like the app's own assets (`i18n/zh-CN.json`) or by language alone
+(`i18n/zh.json`). Nested objects become dotted keys, so this file:
+
+```json
+{
+  "provider": { "name": "Kugou Music" },
+  "error": { "noStream": "Kugou has no stream for this track." }
+}
+```
+
+gives the keys `provider.name` and `error.noStream`. The host reads every
+supported locale at discovery and resolves any manifest string against the
+table for the language the app is rendering. Write the manifest values as keys:
+
+```json
+{
+  "name": "plugin.name",
+  "description": "plugin.description",
+  "providers": [{ "id": "myprovider", "name": "provider.name" }]
+}
+```
+
+A value with no translation falls back to the app's own translation key (when
+it is one token) and then to the literal text, so an untranslated plugin still
+reads. The same rule applies to `auth.note`, `auth.prompt`, address labels,
+field labels and option labels, descriptions and choices.
+
+Inside `main.js`, two globals are published before every call:
+
+- `__groovybox_locale__` — `{tag, language, country}` for the current UI
+  language (`zh-CN`, `zh`, `CN`).
+- `__groovybox_i18n__` — the plugin's flat message table for that language,
+  merged over the app's fallback language.
+
+```js
+function T(key, fallback) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var value = table ? table[key] : null;
+  return typeof value === 'string' && value ? value : fallback;
+}
+
+return {ok: false, error: T('error.noStream', 'No stream for this track.')};
+```
+
+Use `__groovybox_locale__.language` for anything that needs the language code
+itself, and keep service content (titles, artist names) as the service sends
+it.
+
 ### Provider options
 
 A provider can expose per-connection settings. The host renders them in the
@@ -322,10 +373,12 @@ returns, and the sandbox has no crypto. Kugou uses md5 for
 `md5(hash + 'kgcloudv2')`, Bilibili for its `w_rid`, and YouTube Music for the
 SHA-1 `SAPISIDHASH` every authenticated InnerTube call carries.
 
-Two globals are set before every call: `__groovybox_auth__` (the auth map the
+Four globals are set before every call: `__groovybox_auth__` (the auth map the
 app persisted — from `connect`, a WebView cookie, a QR authorization or the
-typed fields themselves) and `__groovybox_config__` (`{baseUrl, options}`). A
-plugin that needs a cookie or a token keeps it there:
+typed fields themselves), `__groovybox_config__` (`{baseUrl, options}`),
+`__groovybox_locale__` (the current UI language) and `__groovybox_i18n__` (the
+plugin's own message table for it). A plugin that needs a cookie or a token
+keeps it there:
 
 ```js
 function connect(args) {

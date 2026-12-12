@@ -191,7 +191,7 @@ class PluginAdapter
             url: auth.webUrl!,
             targetHost: auth.targetHost!,
             requiredCookieNames: auth.requiredCookies,
-            title: 'libraryPluginWebViewTitle'.tr(args: [provider.name]),
+            title: 'libraryPluginWebViewTitle'.tr(args: [provider.displayName]),
           );
     if (cookie == null || cookie.trim().isEmpty) return null;
     final trimmed = cookie.trim();
@@ -306,7 +306,7 @@ class PluginAdapter
         id: newSourceId(LibraryKind.plugin),
         kind: LibraryKind.plugin,
         baseUrl: provider.pluginId,
-        displayName: _qrName ?? provider.name,
+        displayName: _qrName ?? provider.displayName,
         auth: collected,
       ),
       address: baseUrl,
@@ -323,7 +323,7 @@ class PluginAdapter
       kind: LibraryKind.plugin,
       baseUrl: provider.pluginId,
       displayName: fresh.displayName.isEmpty
-          ? provider.name
+          ? provider.displayName
           : fresh.displayName,
       auth: {
         ...fresh.auth,

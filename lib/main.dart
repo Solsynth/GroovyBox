@@ -33,12 +33,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// Translations live in `assets/i18n/<language>-<COUNTRY>.json`, one file per
-/// locale, matching the path declared under `flutter.assets` in pubspec.yaml.
-const kTranslationsPath = 'assets/i18n';
-const kSupportedLocales = [Locale('en', 'US'), Locale('zh', 'CN')];
-const kFallbackLocale = Locale('en', 'US');
-
 /// Window size on first launch. A player is a tall column — cover, title,
 /// scrubber, controls — so the default leans narrow rather than wide.
 const kDefaultWindowSize = Size(420, 760);
@@ -139,6 +133,11 @@ Future<void> main() async {
     library = null;
   }
   final prefs = await SharedPreferences.getInstance();
+
+  // The plugin runtime resolves its own translation tables before the first
+  // frame, so the saved language has to be known here rather than only once
+  // the widget tree mounts.
+  currentAppLocaleTag = _startupLocaleTag(prefs);
 
   // Imported files live in the app's own support directory. Resolving it
   // before the first frame keeps the local library synchronous to read, like
@@ -289,11 +288,34 @@ Future<void> _migrateLegacyLocalLibrary(
   }
 }
 
+/// The language the first frame will render, read the way easy_localization
+/// picks it: a saved choice wins, otherwise the device's language, otherwise
+/// the app's fallback.
+String _startupLocaleTag(SharedPreferences prefs) {
+  final saved = prefs.getString('locale')?.replaceAll('_', '-');
+  if (saved != null) {
+    final language = saved.contains('-') ? saved.split('-').first : saved;
+    for (final locale in kSupportedLocales) {
+      if (locale.toLanguageTag() == saved || locale.languageCode == language) {
+        return locale.toLanguageTag();
+      }
+    }
+  }
+  final device = WidgetsBinding.instance.platformDispatcher.locale;
+  for (final locale in kSupportedLocales) {
+    if (locale.languageCode == device.languageCode) {
+      return locale.toLanguageTag();
+    }
+  }
+  return kFallbackLocale.toLanguageTag();
+}
+
 class GroovyBoxApp extends ConsumerWidget {
   const GroovyBoxApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    currentAppLocaleTag = context.locale.toLanguageTag();
     final themes = ref.watch(appThemeProvider);
     final themeMode = ref.watch(themeModeProvider);
     final router = ref.watch(routerProvider);

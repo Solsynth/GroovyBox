@@ -1,0 +1,15 @@
+{
+  "plugin": {
+    "name": "Kugou",
+    "description": "Search Kugou Music and stream its tracks without an account. Tracks that Kugou only sells return the 60-second trial, so playback can fall back to another connected library."
+  },
+  "provider": {
+    "name": "Kugou Music"
+  },
+  "error": {
+    "unreadable": "Kugou returned an unreadable answer.",
+    "noHash": "This Kugou track has no hash.",
+    "unexpected": "Kugou answered a request this stream did not make.",
+    "noStream": "Kugou has no stream for this track."
+  }
+}

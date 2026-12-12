@@ -1,0 +1,14 @@
+{
+  "plugin": {
+    "name": "Kuwo",
+    "description": "Search, stream and lyric lookup for Kuwo Music (search.kuwo.cn / antiserver.kuwo.cn)."
+  },
+  "provider": {
+    "name": "Kuwo Music"
+  },
+  "error": {
+    "unreadable": "Kuwo search returned an unexpected body.",
+    "missingId": "Kuwo track id is missing.",
+    "noStream": "Kuwo has no stream for this track."
+  }
+}

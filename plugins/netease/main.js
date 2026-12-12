@@ -40,6 +40,14 @@ var ACCOUNTS = {};
 
 // ---- plumbing -------------------------------------------------------------
 
+// The host publishes the app's locale and this plugin's own translation table
+// before every call; a missing key falls back to the English text here.
+function T(key, fallback) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var value = table ? table[key] : null;
+  return typeof value === 'string' && value ? value : fallback;
+}
+
 function now() {
   return Date.now();
 }
@@ -74,7 +82,7 @@ function rememberUid(uid) {
 
 function request(path, params, method) {
   var b = base();
-  if (!b) return {ok: false, error: 'The bridge address is missing.'};
+  if (!b) return {ok: false, error: T('error.bridgeMissing', 'The bridge address is missing.')};
   var all = {};
   var key;
   for (key in params) {
@@ -107,15 +115,15 @@ function parse(args) {
 // NetEase answers code 200 for success. A bridge that is signed out says 301
 // rather than an HTTP status, so it has to be read from the body.
 function failure(body) {
-  if (!body) return 'NetEase returned an unreadable answer.';
+  if (!body) return T('error.unreadable', 'NetEase returned an unreadable answer.');
   var code = body.code;
   if (code === undefined || code === null || code === 200 || code === 0) {
     return null;
   }
   if (code === 301) {
-    return 'This NetEase account is not signed in. Connect it again from Settings.';
+    return T('error.notSignedIn', 'This NetEase account is not signed in. Connect it again from Settings.');
   }
-  return body.msg || body.message || 'NetEase refused the request.';
+  return body.msg || body.message || T('error.refused', 'NetEase refused the request.');
 }
 
 function setCookies(headers) {
@@ -175,7 +183,7 @@ function toSong(json) {
   var album = json.al || json.album;
   var song = {
     id: id,
-    title: text(json.name) || 'Untitled',
+    title: text(json.name) || T('label.untitled', 'Untitled'),
   };
   if (first) {
     if (first.name) song.artist = text(first.name);
@@ -215,7 +223,7 @@ function toAlbum(json) {
   var artist = json.artist || json.ar;
   var album = {
     id: id,
-    name: text(json.name) || 'Untitled',
+    name: text(json.name) || T('label.untitled', 'Untitled'),
   };
   if (artist && artist.name) album.artist = text(artist.name);
   if (artist && artist.id !== undefined && artist.id !== null) {
@@ -243,7 +251,7 @@ function toArtist(json) {
   if (!json) return null;
   var id = json.id !== undefined && json.id !== null ? text(json.id) : '';
   if (!id) return null;
-  var artist = {id: id, name: text(json.name) || 'Unknown artist'};
+  var artist = {id: id, name: text(json.name) || T('label.unknownArtist', 'Unknown artist')};
   var art = picUrl(json);
   if (art) artist.artId = art;
   return artist;
@@ -267,7 +275,7 @@ function toPlaylist(json) {
   var owner = text(creator.nickname);
   if (!owner) owner = text(json.updateFrequency);
   if (!owner) owner = text(json.copywriter);
-  var playlist = {id: id, name: text(json.name) || 'Untitled playlist'};
+  var playlist = {id: id, name: text(json.name) || T('label.untitledPlaylist', 'Untitled playlist')};
   if (owner) playlist.owner = owner;
   if (typeof json.trackCount === 'number') playlist.songCount = json.trackCount;
   var art = picUrl(json);
@@ -301,7 +309,7 @@ function qrPrepare(args) {
   if (error) return {ok: false, error: error};
   var data = body.data || {};
   if (qrStage === 0) {
-    if (!data.unikey) return {ok: false, error: 'The bridge did not mint a sign-in code.'};
+    if (!data.unikey) return {ok: false, error: T('error.noUnikey', 'The bridge did not mint a sign-in code.')};
     qrKey = text(data.unikey);
     qrStage = 1;
     return request('/login/qr/create', {
@@ -310,18 +318,18 @@ function qrPrepare(args) {
       timestamp: now(),
     });
   }
-  if (!data.qrimg) return {ok: false, error: 'The bridge did not render a sign-in code.'};
+  if (!data.qrimg) return {ok: false, error: T('error.noQrImage', 'The bridge did not render a sign-in code.')};
   return {ok: true, image: text(data.qrimg), session: qrKey};
 }
 
 function qrPoll(args) {
   var key = text(args.session) || text(qrKey);
-  if (!key) return {ok: false, error: 'The sign-in code was not prepared. Start again.'};
+  if (!key) return {ok: false, error: T('error.qrNotPrepared', 'The sign-in code was not prepared. Start again.')};
   if (!args.__response) {
     return request('/login/qr/check', {key: key, timestamp: now()});
   }
   var body = parse(args);
-  if (!body) return {ok: false, error: 'NetEase returned an unreadable answer.'};
+  if (!body) return {ok: false, error: T('error.unreadable', 'NetEase returned an unreadable answer.')};
   var state = typeof body.code === 'number' ? body.code : parseInt(body.code, 10);
   if (state === 803) {
     var session = text(body.cookie) || setCookies(args.__response.headers);
@@ -330,7 +338,7 @@ function qrPoll(args) {
     if (base()) auth.bridge = base();
     return {ok: true, state: 803, auth: auth};
   }
-  if (isNaN(state)) return {ok: false, error: 'NetEase did not report the scan state.'};
+  if (isNaN(state)) return {ok: false, error: T('error.noScanState', 'NetEase did not report the scan state.')};
   return {ok: true, state: state};
 }
 
@@ -390,7 +398,7 @@ function search(args) {
       limit: limit * 4,
     });
   }
-  if (!SEARCH) return {ok: false, error: 'NetEase lost its search.'};
+  if (!SEARCH) return {ok: false, error: T('error.searchLost', 'NetEase lost its search.')};
   var body = parse(args);
   var error = failure(body);
   if (error) {
@@ -421,7 +429,7 @@ function search(args) {
     var profile = body.profile || body.account || {};
     if (profile.userId === undefined || profile.userId === null) {
       SEARCH = null;
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     SEARCH.uid = profile.userId;
     rememberUid(profile.userId);
@@ -568,7 +576,7 @@ function playlists(args) {
     var profile = body.profile || body.account || {};
     var id = profile.userId;
     if (id === undefined || id === null) {
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     rememberUid(id);
     PLAYLIST_FLOW.stage = 'list';
@@ -642,7 +650,7 @@ function isFavourite(args) {
     var profile = body.profile || body.account || {};
     if (profile.userId === undefined || profile.userId === null) {
       FAV_CHECK = null;
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     FAV_CHECK.uid = profile.userId;
     rememberUid(profile.userId);
@@ -698,7 +706,7 @@ function favouriteSongs(args) {
     var profile = body.profile || body.account || {};
     if (profile.userId === undefined || profile.userId === null) {
       FAVOURITES = null;
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     FAVOURITES.uid = profile.userId;
     rememberUid(profile.userId);
@@ -765,7 +773,7 @@ function landingShelves(args) {
       var songs = songsOf(data.dailySongs, 0);
       if (songs.length) {
         SHELVES.shelves.push({
-          title: 'Daily recommendations',
+          title: T('shelf.daily', 'Daily recommendations'),
           featured: true,
           songs: songs,
         });
@@ -782,7 +790,7 @@ function landingShelves(args) {
       return request('/personalized', {limit: 16});
     }
     SHELVES.shelves.push({
-      title: 'Recommended playlists',
+      title: T('shelf.playlists', 'Recommended playlists'),
       playlists: playlists.slice(0, 16),
     });
     SHELVES.step = 'fm';
@@ -794,7 +802,7 @@ function landingShelves(args) {
       var recommended = playlistsOf(body.result);
       if (recommended.length) {
         SHELVES.shelves.push({
-          title: 'Recommended playlists',
+          title: T('shelf.playlists', 'Recommended playlists'),
           playlists: recommended.slice(0, 16),
         });
       }
@@ -806,7 +814,7 @@ function landingShelves(args) {
   if (step === 'fm') {
     if (!error) {
       var fm = songsOf(body.data, 0);
-      if (fm.length) SHELVES.shelves.push({title: 'Personal FM', songs: fm});
+      if (fm.length) SHELVES.shelves.push({title: T('shelf.fm', 'Personal FM'), songs: fm});
     }
     SHELVES.step = 'newest';
     return request('/album/newest');
@@ -817,7 +825,7 @@ function landingShelves(args) {
       var albums = albumsOf(body.albums);
       if (albums.length) {
         SHELVES.shelves.push({
-          title: 'New albums',
+          title: T('shelf.newAlbums', 'New albums'),
           albums: albums.slice(0, 16),
         });
       }
@@ -829,7 +837,7 @@ function landingShelves(args) {
   if (!error) {
     var charts = playlistsOf(body.list);
     if (charts.length) {
-      SHELVES.shelves.push({title: 'Charts', playlists: charts.slice(0, 16)});
+      SHELVES.shelves.push({title: T('shelf.charts', 'Charts'), playlists: charts.slice(0, 16)});
     }
   }
   var shelves = SHELVES.shelves;
@@ -915,7 +923,7 @@ function addToLibrary(args) {
     var error = failure(body);
     LIBRARY = null;
     clearHoldings();
-    return {ok: false, error: error || 'NetEase refused the request.'};
+    return {ok: false, error: error || T('error.refused', 'NetEase refused the request.')};
   }
   LIBRARY.index++;
   if (LIBRARY.index < LIBRARY.ids.length) {
@@ -949,7 +957,7 @@ function editablePlaylists(args) {
     var profile = body.profile || body.account || {};
     if (profile.userId === undefined || profile.userId === null) {
       EDITABLE = null;
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     EDITABLE.uid = profile.userId;
     rememberUid(profile.userId);
@@ -1033,7 +1041,7 @@ function isExcerpt(row, song) {
 function streamUri(args) {
   var song = args.song || {};
   if (!args.__response) {
-    if (!song.id) return {ok: false, error: 'NetEase track id is missing.'};
+    if (!song.id) return {ok: false, error: T('error.missingTrackId', 'NetEase track id is missing.')};
     STREAM = {index: 0, excerpt: null, song: song};
   } else {
     var body = parse(args);
@@ -1065,7 +1073,7 @@ function streamUri(args) {
     STREAM = null;
     return {
       ok: false,
-      error: 'This track cannot be played with the current account.',
+      error: T('error.unplayable', 'This track cannot be played with the current account.'),
     };
   }
   return request('/song/url/v1', {
@@ -1108,7 +1116,7 @@ function digest(args) {
   if (DIGEST_FLOW.stage === 'account') {
     var profile = body.profile || body.account || {};
     if (profile.userId === undefined || profile.userId === null) {
-      return {ok: false, error: 'NetEase did not name the signed-in account.'};
+      return {ok: false, error: T('error.noAccount', 'NetEase did not name the signed-in account.')};
     }
     rememberUid(profile.userId);
     DIGEST_FLOW.uid = profile.userId;

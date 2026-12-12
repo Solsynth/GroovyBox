@@ -70,13 +70,10 @@
 /// in its own JS globals: the host re-sends `args` fresh on every call.
 library;
 
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 
 import '../provider_options.dart';
-
-/// A translation key is one token; prose is already the label.
-String _localized(String value) => value.contains(' ') ? value : value.tr();
+import 'plugin_i18n.dart';
 
 /// How a plugin provider signs in, as its manifest declares it.
 ///
@@ -142,6 +139,9 @@ class PluginAuth {
   /// Optional placeholder for the address field.
   final String? addressHint;
 
+  /// The plugin's own table, when this block came from a manifest.
+  final PluginTranslations translations;
+
   const PluginAuth({
     this.type = ProviderAuthType.none,
     this.fields = const [],
@@ -156,19 +156,21 @@ class PluginAuth {
     this.addressKey,
     this.addressLabel,
     this.addressHint,
+    this.translations = const PluginTranslations.empty(),
   });
 
   const PluginAuth.none() : this();
 
-  String get displayNote => note == null ? '' : _localized(note!);
-  String get displayPrompt =>
-      prompt == null ? 'setupPluginQrPrompt'.tr() : _localized(prompt!);
+  String get displayNote => note == null ? '' : translations.resolve(note!);
+  String get displayPrompt => prompt == null
+      ? translations.resolve('setupPluginQrPrompt')
+      : translations.resolve(prompt!);
   String get displayAddressLabel => addressLabel == null
-      ? 'setupServerAddress'.tr()
-      : _localized(addressLabel!);
+      ? translations.resolve('setupServerAddress')
+      : translations.resolve(addressLabel!);
   String get displayAddressHint => addressHint == null
-      ? 'libraryAddressPlugin'.tr()
-      : _localized(addressHint!);
+      ? translations.resolve('libraryAddressPlugin')
+      : translations.resolve(addressHint!);
 
   /// Whether the provider declared enough to open a WebView at all.
   bool get canUseWebView =>
@@ -182,12 +184,20 @@ class PluginAuth {
   /// asked for credentials still does, and one that did not still needs
   /// nothing. A webview declaration without a URL falls back to a cookie field
   /// so a typo in a manifest cannot make the provider impossible to connect.
-  static PluginAuth fromManifest(Object? raw, {required bool requiresAuth}) {
+  static PluginAuth fromManifest(
+    Object? raw, {
+    required bool requiresAuth,
+    PluginTranslations translations = const PluginTranslations.empty(),
+  }) {
     final fallback = requiresAuth
         ? ProviderAuthType.credentials
         : ProviderAuthType.none;
     if (raw is! Map) {
-      return PluginAuth(type: fallback, fields: _defaultFields(fallback));
+      return PluginAuth(
+        type: fallback,
+        fields: _defaultFields(fallback, const {}, translations),
+        translations: translations,
+      );
     }
     final declared = '${raw['type'] ?? ''}'.toLowerCase();
     var type = switch (declared) {
@@ -217,7 +227,8 @@ class PluginAuth {
     final declaredFields = raw['fields'];
     final fields = ProviderAuthField.listFromManifest(
       declaredFields,
-      fallback: _defaultFields(type, raw),
+      fallback: _defaultFields(type, raw, translations),
+      translations: translations,
     );
 
     final cookies = raw['requiredCookies'] ?? raw['cookies'];
@@ -249,24 +260,28 @@ class PluginAuth {
       addressKey: addressKey,
       addressLabel: address is Map ? _nonEmptyString(address['label']) : null,
       addressHint: address is Map ? _nonEmptyString(address['hint']) : null,
+      translations: translations,
     );
   }
 
   static List<ProviderAuthField> _defaultFields(
     ProviderAuthType type, [
     Map raw = const {},
+    PluginTranslations translations = const PluginTranslations.empty(),
   ]) => switch (type) {
-    ProviderAuthType.credentials => const [
+    ProviderAuthType.credentials => [
       ProviderAuthField(
         key: 'username',
         label: 'setupUsername',
         required: true,
+        translations: translations,
       ),
       ProviderAuthField(
         key: 'password',
         label: 'setupPassword',
         secret: true,
         required: true,
+        translations: translations,
       ),
     ],
     ProviderAuthType.token => [
@@ -278,6 +293,7 @@ class PluginAuth {
         hint: _nonEmptyString(raw['hint']),
         secret: raw['secret'] != false,
         required: raw['required'] != false,
+        translations: translations,
       ),
     ],
     ProviderAuthType.cookie => [
@@ -287,6 +303,7 @@ class PluginAuth {
         hint: _nonEmptyString(raw['hint']),
         secret: false,
         required: raw['required'] != false,
+        translations: translations,
       ),
     ],
     _ => const [],
@@ -303,8 +320,14 @@ class PluginProvider {
   /// [SourceConfig.auth] under `providerId`.
   final String providerId;
 
-  /// The library's default display name.
+  /// The library's default display name, as the manifest declares it.
+  ///
+  /// A plugin may write a key here; [displayName] resolves it through the
+  /// plugin's own translation table.
   final String name;
+
+  /// The plugin's own translation table, read from its `i18n/` folder.
+  final PluginTranslations translations;
 
   /// Whether connecting asks for an address, a username and a password.
   final bool requiresAuth;
@@ -378,7 +401,16 @@ class PluginProvider {
     this.lyricsWeight,
     this.lyricsOrigin,
     this.builtinKind,
+    this.translations = const PluginTranslations.empty(),
   });
+
+  /// The name to draw, resolved in the locale the app is rendering now.
+  ///
+  /// A declaration without a table (the app's own built-in migrations, or a
+  /// plugin that ships no `i18n/`) is already the label its adapter chose, so
+  /// it is drawn as written rather than sent through the translator.
+  String get displayName =>
+      translations.isEmpty ? name : translations.resolve(name);
 
   /// Whether [fn] is implemented, and therefore safe to call.
   bool declares(String fn) => functions.isEmpty || functions.contains(fn);
@@ -399,6 +431,7 @@ class PluginProvider {
     lyricsWeight: lyricsWeight,
     lyricsOrigin: lyricsOrigin,
     builtinKind: builtinKind,
+    translations: translations,
   );
 
   /// Whether two providers name the same library.
@@ -429,6 +462,7 @@ List<PluginProvider> providersFromManifest({
   required String pluginId,
   required String version,
   required Map<String, dynamic> manifest,
+  PluginTranslations translations = const PluginTranslations.empty(),
 }) {
   final raw = manifest['providers'];
   if (raw is! List) return const [];
@@ -470,15 +504,20 @@ List<PluginProvider> providersFromManifest({
         streaming: entry['streaming'] == true,
         iconPath: _nonEmptyString(entry['icon']),
         iconSvg: _nonEmptyString(entry['iconSvg']),
-        options: ProviderOption.listFromManifest(entry['options']),
+        options: ProviderOption.listFromManifest(
+          entry['options'],
+          translations: translations,
+        ),
         auth: PluginAuth.fromManifest(
           entry['auth'],
           requiresAuth: requiresAuth,
+          translations: translations,
         ),
         lyricsWeight: entry['lyricsWeight'] is num
             ? (entry['lyricsWeight'] as num).toDouble()
             : null,
         lyricsOrigin: _nonEmptyString(entry['lyricsOrigin']),
+        translations: translations,
       ),
     );
   }

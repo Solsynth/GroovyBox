@@ -52,6 +52,20 @@ var MIXIN_TABLE = [
 
 // ---- host helpers ----------------------------------------------------------
 
+// The host publishes the app's locale and this plugin's own translation table
+// before every call; a missing key falls back to the English text here. A
+// message may carry `{name}` placeholders for the values that vary per call.
+function T(key, fallback, vars) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var text = table && table[key] ? table[key] : fallback;
+  if (vars) {
+    for (var name in vars) {
+      text = text.split('{' + name + '}').join(String(vars[name]));
+    }
+  }
+  return text;
+}
+
 // md5 is computed in Dart: the sandbox has no crypto, and the digest must be
 // available before the JS call returns.
 function md5(value) {
@@ -130,11 +144,11 @@ function readKeys(body) {
   try {
     json = JSON.parse(body);
   } catch (error) {
-    return {ok: false, error: 'Bilibili did not return its signing keys.'};
+    return {ok: false, error: T('error.signingKeys', 'Bilibili did not return its signing keys.')};
   }
   var img = json.data && json.data.wbi_img ? json.data.wbi_img : null;
   if (!img || !img.img_url || !img.sub_url) {
-    return {ok: false, error: 'Bilibili did not return its signing keys.'};
+    return {ok: false, error: T('error.signingKeys', 'Bilibili did not return its signing keys.')};
   }
   KEY_CACHE = {key: mixinKey(img.img_url, img.sub_url), at: Date.now()};
   return {ok: true};
@@ -150,16 +164,16 @@ function hasKey() {
 function decode(answer, what) {
   var status = answer && answer.status ? answer.status : 0;
   if (status >= 400) {
-    return {ok: false, error: 'Bilibili returned HTTP ' + status + ' for ' + what + '.'};
+    return {ok: false, error: T('error.http', 'Bilibili returned HTTP {status} for {what}.', {status: status, what: what})};
   }
   var json;
   try {
     json = JSON.parse(answer ? answer.body : '');
   } catch (error) {
-    return {ok: false, error: 'Bilibili returned an unreadable answer for ' + what + '.'};
+    return {ok: false, error: T('error.unreadable', 'Bilibili returned an unreadable answer for {what}.', {what: what})};
   }
   if (json.code !== 0) {
-    return {ok: false, error: 'Bilibili said: ' + (json.message || ('code ' + json.code)) + '.'};
+    return {ok: false, error: T('error.refused', 'Bilibili said: {message}.', {message: json.message || ('code ' + json.code)})};
   }
   return {ok: true, data: json.data || {}};
 }
@@ -254,10 +268,10 @@ function search(args) {
     return searchRequest(query);
   }
   if (PENDING !== 'search') {
-    return {ok: false, error: 'Bilibili answered a request this search did not make.'};
+    return {ok: false, error: T('error.unexpectedSearch', 'Bilibili answered a request this search did not make.')};
   }
 
-  var answer = decode(args.__response, 'the search');
+  var answer = decode(args.__response, T('what.search', 'the search'));
   if (!answer.ok) return answer;
   var rows = answer.data.result || [];
   var songs = [];
@@ -340,7 +354,7 @@ function resolveStream(args, video) {
   if (!args.__response) {
     PENDING = null;
     VIDEO_ASPECT = null;
-    if (!bvid) return {ok: false, error: 'This copy has no Bilibili video id.'};
+    if (!bvid) return {ok: false, error: T('error.missingId', 'This copy has no Bilibili video id.')};
     if (!hasKey()) return navRequest();
     return viewRequest(bvid);
   }
@@ -351,7 +365,7 @@ function resolveStream(args, video) {
     return viewRequest(bvid);
   }
   if (PENDING === 'view') {
-    var view = decode(args.__response, 'the video');
+    var view = decode(args.__response, T('what.video', 'the video'));
     if (!view.ok) return view;
     var dimension = view.data.dimension || {};
     if (dimension.width > 0 && dimension.height > 0) {
@@ -359,24 +373,24 @@ function resolveStream(args, video) {
     }
     var pages = view.data.pages || [];
     var cid = view.data.cid || (pages.length ? pages[0].cid : null);
-    if (!cid) return {ok: false, error: 'This video has no playable part.'};
+    if (!cid) return {ok: false, error: T('error.noPart', 'This video has no playable part.')};
     return VIDEO_MODE
       ? videoPlayRequest(bvid, String(cid))
       : playRequest(bvid, String(cid));
   }
   if (PENDING === 'play') {
-    var play = decode(args.__response, 'the audio');
+    var play = decode(args.__response, T('what.audio', 'the audio'));
     if (!play.ok) return play;
     var url = audioUrl(play.data.dash);
     if (!url) {
-      return {ok: false, error: 'Bilibili offers this video without a streamable audio track.'};
+      return {ok: false, error: T('error.noAudio', 'Bilibili offers this video without a streamable audio track.')};
     }
     // The CDN answered 206 without these headers, but a bare request is the
     // shape that gets refused when Bilibili tightens its hotlink rules.
     return {ok: true, url: url, headers: {'Referer': REFERER, 'User-Agent': UA}};
   }
   if (PENDING === 'videoPlay') {
-    var media = decode(args.__response, 'the video');
+    var media = decode(args.__response, T('what.video', 'the video'));
     if (!media.ok) return media;
     var parts = media.data.durl || [];
     var part = parts.length ? parts[0] : null;
@@ -386,7 +400,7 @@ function resolveStream(args, video) {
       videoUrl = backups.length ? backups[0] : '';
     }
     if (!videoUrl) {
-      return {ok: false, error: 'Bilibili offers this video without a playable stream.'};
+      return {ok: false, error: T('error.noVideo', 'Bilibili offers this video without a playable stream.')};
     }
     var answer = {
       ok: true,
@@ -399,7 +413,7 @@ function resolveStream(args, video) {
     return answer;
   }
 
-  return {ok: false, error: 'Bilibili answered a request this stream did not make.'};
+  return {ok: false, error: T('error.unexpectedStream', 'Bilibili answered a request this stream did not make.')};
 }
 
 function streamUri(args) {

@@ -1,0 +1,31 @@
+{
+  "plugin": {
+    "name": "YouTube Music",
+    "description": "通过 InnerTube 使用 YouTube Music：目录搜索、专辑、歌手、歌单、电台、音频与视频流，以及字幕歌词。可以访客身份使用，或使用 music.youtube.com 的 Cookie 登录以访问个人音乐库。"
+  },
+  "provider": {
+    "name": "YouTube Music"
+  },
+  "auth": {
+    "note": "通过网页登录以使用个人音乐库，或粘贴 music.youtube.com 的 Cookie 头。两者都留空则以访客身份浏览。",
+    "fields": {
+      "cookie": {
+        "label": "Cookie 头",
+        "hint": "可选：已登录 music.youtube.com 请求中的完整 Cookie 头"
+      }
+    }
+  },
+  "error": {
+    "lostRequest": "YouTube Music 丢失了请求。",
+    "unreadable": "YouTube Music 返回了无法解析的响应。",
+    "cookieNoSapisid": "Cookie 中没有 SAPISID。请复制已登录 music.youtube.com 请求中的完整 Cookie 头。",
+    "cookieRefused": "YouTube Music 没有接受这个 Cookie。请重新登录并复制新的 Cookie 头。",
+    "signInFavourites": "请登录 YouTube Music 后再修改收藏。",
+    "refusedChange": "YouTube Music 拒绝了这次修改。",
+    "signInLibrary": "请登录 YouTube Music 后再添加到音乐库。",
+    "refusedRequest": "YouTube Music 拒绝了请求。",
+    "signInPlaylists": "请登录 YouTube Music 后再编辑歌单。",
+    "refusedPlaylist": "YouTube Music 拒绝编辑这个歌单。",
+    "missingTrackId": "缺少 YouTube Music 歌曲 ID。"
+  }
+}

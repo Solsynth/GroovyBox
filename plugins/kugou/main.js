@@ -36,6 +36,14 @@ var STREAM = null;
 
 // ---- host helpers ----------------------------------------------------------
 
+// The host publishes the app's locale and this plugin's own translation table
+// before every call; a missing key falls back to the English text here.
+function T(key, fallback) {
+  var table = typeof __groovybox_i18n__ === 'object' ? __groovybox_i18n__ : null;
+  var value = table ? table[key] : null;
+  return typeof value === 'string' && value ? value : fallback;
+}
+
 function md5(value) {
   return sendMessage('api:groovybox:md5', JSON.stringify({value: value}));
 }
@@ -142,7 +150,7 @@ function songsOf(body, limit) {
   try {
     json = JSON.parse(body);
   } catch (error) {
-    return {ok: false, error: 'Kugou returned an unreadable answer.'};
+    return {ok: false, error: T('error.unreadable', 'Kugou returned an unreadable answer.')};
   }
   var rows = json && json.data && json.data.info ? json.data.info : [];
   var songs = [];
@@ -229,12 +237,12 @@ function streamUri(args) {
   if (!args.__response) {
     STREAM = null;
     var id = decodeId(song.id);
-    if (!id.hash && !id.clip) return {ok: false, error: 'This Kugou track has no hash.'};
+    if (!id.hash && !id.clip) return {ok: false, error: T('error.noHash', 'This Kugou track has no hash.')};
     STREAM = {song: id, queue: qualities(id), step: 'quality'};
     return nextStreamRequest();
   }
 
-  if (!STREAM) return {ok: false, error: 'Kugou answered a request this stream did not make.'};
+  if (!STREAM) return {ok: false, error: T('error.unexpected', 'Kugou answered a request this stream did not make.')};
   var url = urlOf(args.__response.body);
 
   if (STREAM.step === 'quality') {
@@ -250,7 +258,7 @@ function streamUri(args) {
   // past when another connected library has the whole recording.
   STREAM = null;
   if (url) return {ok: true, previewUrl: url};
-  return {ok: false, error: 'Kugou has no stream for this track.'};
+  return {ok: false, error: T('error.noStream', 'Kugou has no stream for this track.')};
 }
 
 // The next request the chain owes: the next untried quality, then the clip.
@@ -273,7 +281,7 @@ function nextStreamRequest() {
     }};
   }
   STREAM = null;
-  return {ok: false, error: 'Kugou has no stream for this track.'};
+  return {ok: false, error: T('error.noStream', 'Kugou has no stream for this track.')};
 }
 
 // ---- lyrics ----------------------------------------------------------------

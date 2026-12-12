@@ -1,0 +1,26 @@
+{
+  "plugin": {
+    "name": "哔哩哔哩",
+    "description": "搜索哔哩哔哩的视频投稿，播放其 DASH 音轨，并可在播放器的视频模式中打开合并视频。以音乐投稿标注的视频，是在哔哩哔哩未以音乐授权时收听一首歌的实际方式。"
+  },
+  "provider": {
+    "name": "哔哩哔哩"
+  },
+  "what": {
+    "search": "搜索",
+    "video": "视频",
+    "audio": "音频"
+  },
+  "error": {
+    "signingKeys": "哔哩哔哩没有返回签名密钥。",
+    "http": "哔哩哔哩在{what}时返回了 HTTP {status}。",
+    "unreadable": "哔哩哔哩返回了无法解析的{what}响应。",
+    "refused": "哔哩哔哩表示：{message}。",
+    "unexpectedSearch": "哔哩哔哩返回了与本次搜索请求不符的响应。",
+    "unexpectedStream": "哔哩哔哩返回了与本次播放请求不符的响应。",
+    "missingId": "这个条目没有哔哩哔哩视频 ID。",
+    "noPart": "这个视频没有可播放的分段。",
+    "noAudio": "哔哩哔哩没有为这个视频提供可播放的音频轨。",
+    "noVideo": "哔哩哔哩没有为这个视频提供可播放的视频流。"
+  }
+}
