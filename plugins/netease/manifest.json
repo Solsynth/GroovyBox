@@ -1,7 +1,7 @@
 {
   "id": "dev.groovybox.netease",
   "name": "plugin.name",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "GroovyBox",
   "description": "plugin.description",
   "entry": "main.js",
