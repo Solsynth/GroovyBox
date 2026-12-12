@@ -97,7 +97,7 @@ void OnCookiesReady(GObject* source_object, GAsyncResult* res, gpointer user_dat
     header += name + "=" + value;
   }
 
-  soup_cookies_free(cookies);
+  g_list_free_full(cookies, reinterpret_cast<GDestroyNotify>(soup_cookie_free));
 
   if (has_required && !header.empty()) {
     FinishSession(session, header.c_str());
