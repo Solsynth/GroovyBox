@@ -591,7 +591,7 @@ Future<void> _showSourcesSheet(
                 ),
               ),
               // The sheet runs under the shell's floating dock and tab
-              // capsule; keep the last source above that glass.
+              // capsule; keep the last source above that dock.
               SizedBox(height: solSheetBottomInset(sheetContext)),
             ],
           );

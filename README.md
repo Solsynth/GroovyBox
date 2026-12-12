@@ -73,7 +73,7 @@ Two servers carrying the same song are linked to a single canonical track—keep
 ### Design & Customization
 
 - **Dynamic Color**: Automatically extracts a seed color from the currently playing album cover to theme the entire interface
-- **Liquid Glass & Island Cards**: Floating Liquid Glass tab capsule and morphing now-playing dock paired with clean, legible tonal cards
+- **Island Cards**: Floating tab capsule and morphing now-playing dock paired with clean, legible tonal cards
 - **Customizable Explore & Stats**: Reorder or collapse Explore shelves, pin playlists, and view listening statistics (total plays, time listened, top tracks, and top artists)
 - **Bilingual**: Supports English and 简体中文
 
@@ -129,7 +129,7 @@ Release builds can be created with `flutter build <platform>`. In-app update che
 | **Navigation** | auto_route |
 | **Database** | Drift (SQLite) |
 | **Playback** | media_kit + audio_service + MusicKit |
-| **Styling** | liquid_glass_renderer + material_color_utilities |
+| **Styling** | material_color_utilities |
 | **Updates** | solsynth_express |
 | **Desktop** | multiview_desktop |
 | **Fonts** | Nunito (SIL OFL 1.1, see `assets/fonts/OFL.txt`) |

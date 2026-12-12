@@ -11,8 +11,8 @@ const double kWideScreenWidth = 768.0;
 
 /// Width of the floating navigation capsule on wide layouts.
 ///
-/// Content has to clear it: the capsule overlaps the page so the glass has
-/// something to refract, which means the gutter on wide windows is never
+/// Content has to clear it: the capsule overlaps the page, which means the
+/// gutter on wide windows is never
 /// narrower than the capsule plus its margins.
 const double kWideRailWidth = 88.0;
 
@@ -78,7 +78,7 @@ EdgeInsets solContentPadding(
 /// Bottom clearance a page needs to keep its last row tappable under the
 /// shell's floating chrome.
 ///
-/// The chrome floats *over* the page (so the glass has something to refract),
+/// The chrome floats *over* the page,
 /// so each page reserves the space at the end of its scroll. The shell
 /// publishes the measurement through [SolChromeInset] once, so a page cannot
 /// forget the dock, the tab capsule or the home indicator — every page reads
@@ -131,7 +131,7 @@ double solFloatingBarOffset(BuildContext context) {
 ///
 /// A sheet is pushed by a tab's navigator, which sits *under* the now-playing
 /// dock and the tab capsule: the sheet's own surface runs to the window's
-/// bottom edge, and the glass floats over it. Without this the last row of a
+/// bottom edge, and the dock floats over it. Without this the last row of a
 /// sheet — a playlist, a list of versions — is exactly what the dock hides.
 ///
 /// [includeSafeArea] is false for a sheet whose content is already inside a

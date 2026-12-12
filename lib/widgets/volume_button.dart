@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:groovy_box/core/app.dart';
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';

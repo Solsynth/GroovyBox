@@ -5,7 +5,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// The page's own scroll view is the only thing that consumes the published
-/// chrome measurement, so this is where "the last row clears the glass" is
+/// chrome measurement, so this is where "the last row clears the pill" is
 /// observable without standing up the router and its shell.
 void main() {
   testWidgets('PageListView reserves the clearance the shell publishes', (

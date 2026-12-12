@@ -53,7 +53,6 @@ dependencies:
   # folders, so the download is unpacked before it reaches the registry.
   archive: ^4.7.1
   cupertino_ui: ^1.1.8
-  liquid_glass_renderer: ^1.0.0-dev.3
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   path_provider: ^2.1.6

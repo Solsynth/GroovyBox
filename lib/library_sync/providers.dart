@@ -273,7 +273,6 @@ Map<String, dynamic> _readSettings(Ref ref) {
   return {
     'themeMode': ref.read(themeModeProvider).name,
     'volume': prefs.getDouble(_kVolumeKey) ?? 65,
-    'glassEffects': ref.read(glassEffectsEnabledProvider),
     'dynamicColor': ref.read(dynamicColorEnabledProvider),
     'lyricsPronunciation': ref.read(lyricsPronunciationEnabledProvider),
     'lyricsTranslation': ref.read(lyricsTranslationEnabledProvider),
@@ -302,10 +301,6 @@ Future<void> _applySettings(Ref ref, Map<String, dynamic> values) async {
   if (volume is num) {
     await prefs.setDouble(_kVolumeKey, volume.toDouble());
     ref.read(playbackProvider.notifier).setVolume(volume.toDouble());
-  }
-  final glass = values['glassEffects'];
-  if (glass is bool) {
-    await ref.read(glassEffectsEnabledProvider.notifier).set(glass);
   }
   final dynamicColor = values['dynamicColor'];
   if (dynamicColor is bool) {

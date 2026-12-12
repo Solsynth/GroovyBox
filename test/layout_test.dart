@@ -170,7 +170,6 @@ void main() {
       testWidgets('settings — $label', (tester) async {
         await _pump(tester, const SettingsScreen(), size: size, dock: true);
         expect(find.text('Settings'), findsOneWidget);
-        expect(find.text('Liquid glass'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

@@ -73,7 +73,7 @@ GroovyBox 是一款基于 Flutter 构建的音乐播放器，将你的 **OpenSub
 ### 界面设计与个性化
 
 - **动态取色**：自动从当前播放歌曲的专辑封面提取主题色，让整个界面随音乐变化
-- **Liquid Glass 与卡片语言**：悬浮的 Liquid Glass 底部导航胶囊与平滑展开的播放栏，搭配清晰易读的纯色卡片
+- **卡片语言**：悬浮的底部导航胶囊与平滑展开的播放栏，搭配清晰易读的纯色卡片
 - **可定制探索页与听歌统计**：自由折叠或排序探索页栏目、置顶歌单，并查看总播放次数、累计听歌时长、最常播放歌曲与歌手统计
 - **双语支持**：内置简体中文与 English
 
@@ -130,7 +130,7 @@ flutter run -d macos
 | **路由** | auto_route |
 | **数据库** | Drift (SQLite) |
 | **播放引擎** | media_kit + audio_service + MusicKit |
-| **界面与取色** | liquid_glass_renderer + material_color_utilities |
+| **界面与取色** | material_color_utilities |
 | **更新** | solsynth_express |
 | **桌面端** | multiview_desktop |
 | **字体** | Nunito（SIL OFL 1.1，详见 `assets/fonts/OFL.txt`） |

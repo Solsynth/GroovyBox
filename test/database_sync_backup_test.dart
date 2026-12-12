@@ -286,7 +286,6 @@ void main() {
     test('creates, inspects, and restores complete backup bundle', () async {
       SharedPreferences.setMockInitialValues({
         'app_theme_mode': 'dark',
-        'app_glass_effects': false,
         'app_lyrics_pronunciation': true,
         'app_lyrics_translation': true,
         'app_infinite_playback': true,
@@ -336,7 +335,6 @@ void main() {
       expect(backupData['app'], 'GroovyBox');
       expect(backupData['sources'], hasLength(1));
       expect(backupData['settings']['themeMode'], 'dark');
-      expect(backupData['settings']['glassEffects'], false);
       expect(backupData['settings']['volume'], 80.0);
 
       final summary = BackupService.inspectBackup(backupData);
@@ -364,7 +362,6 @@ void main() {
 
       // Verify destination settings
       expect(containerB.read(themeModeProvider), AppThemeMode.dark);
-      expect(containerB.read(glassEffectsEnabledProvider), false);
       expect(destPrefs.getDouble('app_volume'), 80.0);
 
       // Verify destination sources

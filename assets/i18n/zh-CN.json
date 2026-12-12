@@ -82,8 +82,6 @@
   "settingsEqualizerPresetClassical": "古典",
   "settingsEqualizerPresetElectronic": "电子",
   "settingsEqualizerPresetCustom": "自定义",
-  "settingsLiquidGlass": "液态玻璃",
-  "settingsLiquidGlassSubtitle": "悬浮的界面元素会折射其后的页面。关闭后同样的栏会以扁平表面绘制，在每一帧滚动中开销更低。",
   "settingsSectionPlayback": "播放",
   "playerVolume": "音量",
   "playerVolumeSystemHint": "当前曲目的音量由系统播放器控制",

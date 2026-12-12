@@ -257,7 +257,7 @@ class _PlaylistPickerState extends ConsumerState<_PlaylistPicker> {
           ..._cloudRows(theme, cloud, cloudSession),
           ..._accountRows(theme),
           // The sheet runs under the shell's floating dock and tab capsule;
-          // keep the last playlist above that glass.
+          // keep the last playlist above that dock.
           SizedBox(
             height: solSheetBottomInset(context, includeSafeArea: false),
           ),

@@ -189,7 +189,7 @@ class PulsarUploadButton extends ConsumerWidget {
               onTap: () => Navigator.of(sheetContext).pop(false),
             ),
             // The sheet sits under the shell's floating dock and tab capsule;
-            // keep the last row above that glass.
+            // keep the last row above that dock.
             SizedBox(
               height: solSheetBottomInset(sheetContext, includeSafeArea: false),
             ),

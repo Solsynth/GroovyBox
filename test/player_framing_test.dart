@@ -126,7 +126,7 @@ void main() {
 
     // The chrome floats over the body rather than sitting in a row above it,
     // and it keeps a small inset from the window edges so a button is not
-    // cropped by the glass. Both clusters share the inset, so the two ends
+    // cropped by the pill. Both clusters share the inset, so the two ends
     // of the bar read as one row. The left cluster leads with the mini
     // window's button on the desktop, so the *cluster's* left edge — not the
     // close button's — carries the inset.

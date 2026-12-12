@@ -466,7 +466,7 @@ ThemeData createAppTheme(Brightness brightness, Color seedColor) {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      // The tab bar floats inside a glass capsule (see `PillBottomNav`), so
+      // The tab bar floats inside a capsule (see `PillBottomNav`), so
       // the bar itself paints no surface of its own.
       backgroundColor: Colors.transparent,
       indicatorColor: colorScheme.secondaryContainer,

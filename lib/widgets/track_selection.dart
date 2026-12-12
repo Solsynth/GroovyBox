@@ -1,5 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -212,7 +212,7 @@ class SelectionLeading extends StatelessWidget {
 ///
 /// Play, shuffle, rename and delete stay where they always were: they are
 /// about the collection. A batch is about the rows, so its controls are a
-/// separate surface — the app's one glass pill, lifted above the now-playing
+/// separate surface — the app's one floating pill, lifted above the now-playing
 /// dock and the tab bar, and present only while the mode is on.
 class SelectionToolbar extends StatelessWidget {
   final TrackSelection selection;
@@ -381,8 +381,8 @@ class _BarAction extends StatelessWidget {
 /// and the way out is on screen the whole time.
 ///
 /// While the mode is off the bar is not built at all. Hiding it with zero
-/// opacity would keep a full glass layer in the tree, sampling the page
-/// behind it on every frame for something nobody can see.
+/// opacity would keep a full surface in the tree, painting every frame for
+/// something nobody can see.
 class SelectionBarOverlay extends StatelessWidget {
   final TrackSelection selection;
   final Widget bar;

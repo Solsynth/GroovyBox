@@ -7,7 +7,7 @@ import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:groovy_box/core/app.dart';
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/core/router.gr.dart';
@@ -42,7 +42,7 @@ import 'package:material_ui/material_ui.dart';
 /// Room the page keeps at the top and bottom of the window.
 ///
 /// Both arrangements are one full-bleed surface, so without it the cover sits
-/// on the window edge and the transport on the glass edge; the corner
+/// on the window edge and the transport on the pill edge; the corner
 /// controls also need somewhere to sit that is not on top of the artwork.
 /// Wider than the [SolSpace.xl] side gutters on purpose: the page is read
 /// top-to-bottom, so the breathing room belongs above and below.
@@ -51,7 +51,7 @@ const double _kPageMargin = SolSpace.xxxl;
 /// Clearance between the floating corner controls and the window edges.
 ///
 /// They are not in a bar: they sit on the page's field above the artwork. On
-/// the glass edge they read as cropped, so they keep their own inset — smaller
+/// the pill edge they read as cropped, so they keep their own inset — smaller
 /// than [_kPageMargin] because a button already carries its own tap padding.
 const double _kCornerInset = SolSpace.lg;
 
@@ -1019,7 +1019,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 ),
               ),
             ),
-            // A scrim so text and glass always have something even behind a
+            // A scrim so text and controls always have a backing even behind a
             // bright cover; without it the blurred art washes the labels out.
             Positioned.fill(
               child: IgnorePointer(
@@ -1072,7 +1072,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     children: [
                       Positioned.fill(child: body),
                       // Floated off the edges rather than flush with them: the
-                      // page is full-bleed, so a control on the glass edge
+                      // page is full-bleed, so a control on the pill edge
                       // reads as cropped instead of placed.
                       if (wide) ...[
                         Positioned(
@@ -1463,7 +1463,7 @@ class _CompactPlayerBody extends StatelessWidget {
                 SolSpace.xl,
                 // Clear of the phone's own bottom inset, which [SafeArea] has
                 // already applied, and of the window edge: the transport is
-                // the last thing on the page, and a button on the glass edge
+                // the last thing on the page, and a button on the pill edge
                 // reads as clipped rather than placed.
                 _kPageMargin + slack / 2,
               ),

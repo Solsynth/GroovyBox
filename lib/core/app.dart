@@ -89,7 +89,6 @@ enum AppThemeMode { system, light, dark }
 
 const _kThemeModeKey = 'app_theme_mode';
 const _kVolumeKey = 'app_volume';
-const _kGlassEffectsKey = 'app_glass_effects';
 const _kLyricsPronunciationKey = 'app_lyrics_pronunciation';
 const _kLyricsTranslationKey = 'app_lyrics_translation';
 const _kLyricsLlmModelKey = 'app_lyrics_llm_model';
@@ -189,23 +188,6 @@ double initialVolume(Ref ref) =>
 
 Future<void> saveVolume(WidgetRef ref, double volume) =>
     ref.read(sharedPreferencesProvider).setDouble(_kVolumeKey, volume);
-
-/// Whether chrome draws liquid glass. On by default: it is the app's look,
-/// and the flat fallback exists for machines where the shader pass is too
-/// expensive to pay on every scroll frame.
-@Riverpod(keepAlive: true)
-class GlassEffectsEnabled extends Notifier<bool> {
-  @override
-  bool build() =>
-      ref.watch(sharedPreferencesProvider).getBool(_kGlassEffectsKey) ?? true;
-
-  Future<void> set(bool enabled) async {
-    state = enabled;
-    await ref
-        .read(sharedPreferencesProvider)
-        .setBool(_kGlassEffectsKey, enabled);
-  }
-}
 
 /// Whether lyrics show pronunciation (Romanization / Romaji / Pinyin / Hangul).
 /// On by default.

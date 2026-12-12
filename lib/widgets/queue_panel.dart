@@ -32,7 +32,7 @@ const double _kQueuePanelWidth = 640;
 /// a page of its own.
 ///
 /// It paints no surface of its own — the capsule around it already is one, and
-/// a second glass panel inside it would sample an already-sampled backdrop.
+/// a second panel inside it would double the chrome.
 ///
 /// It fills the height the dock gives it. A list that measured itself would
 /// make the capsule's `AnimatedSize` chase its own output, so the header is

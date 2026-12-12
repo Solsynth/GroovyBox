@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
@@ -61,7 +61,7 @@ class _Playback extends Playback {
   void finishQueue() => state = const PlaybackState();
 }
 
-/// The capsule's collapsed height: the transport row plus the glass's own
+/// The capsule's collapsed height: the transport row plus the pill's own
 /// vertical padding.
 const _capsuleHeight = kNowPlayingDockHeight + SolSpace.sm * 2;
 

@@ -185,7 +185,7 @@ Future<bool> _confirmAction(
   return confirmed == true;
 }
 
-/// Theme, colour, glass and the interface language.
+/// Theme, colour and the interface language.
 class _AppearanceSection extends ConsumerWidget {
   const _AppearanceSection();
 
@@ -249,15 +249,6 @@ class _AppearanceSection extends ConsumerWidget {
             secondary: const Icon(Symbols.palette_rounded),
             title: Text('settingsDynamicColor'.tr()),
             subtitle: Text('settingsDynamicColorSubtitle'.tr()),
-          ),
-          SwitchListTile(
-            contentPadding: _rowPadding,
-            value: ref.watch(glassEffectsEnabledProvider),
-            onChanged: (value) =>
-                ref.read(glassEffectsEnabledProvider.notifier).set(value),
-            secondary: const Icon(Symbols.blur_on_rounded),
-            title: Text('settingsLiquidGlass'.tr()),
-            subtitle: Text('settingsLiquidGlassSubtitle'.tr()),
           ),
           const _LanguageTile(),
         ],

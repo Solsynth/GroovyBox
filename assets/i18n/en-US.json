@@ -83,8 +83,6 @@
   "settingsEqualizerPresetClassical": "Classical",
   "settingsEqualizerPresetElectronic": "Electronic",
   "settingsEqualizerPresetCustom": "Custom",
-  "settingsLiquidGlass": "Liquid glass",
-  "settingsLiquidGlassSubtitle": "Floating chrome refracts the page behind it. Turn off to paint the same bars as flat surfaces, which costs less on every scroll frame.",
   "settingsSectionPlayback": "Playback",
   "playerVolume": "Volume",
   "playerVolumeSystemHint": "The system player owns the level of this track",

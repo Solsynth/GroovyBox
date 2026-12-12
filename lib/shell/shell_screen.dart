@@ -2,7 +2,7 @@ import 'package:auto_route/auto_route.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -22,8 +22,8 @@ import 'package:groovy_box/widgets/now_playing_dock.dart';
 /// keeps its own navigation stack.
 ///
 /// Compact layout: navigation and the now-playing dock *float* over the page
-/// as glass capsules. The page scrolls underneath, which is what gives the
-/// glass something to refract; pages reserve clearance themselves via
+/// as capsules. The page scrolls underneath; pages reserve clearance
+/// themselves via
 /// `solBottomChromeInset`.
 ///
 /// Wide layout: the rail is a solid column beside the page, exactly like
@@ -203,9 +203,9 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
 ///
 /// Modelled on Solian's rail: a quiet column of the same paper as the page,
 /// separated from the content by tone rather than by a border or a shadow. It
-/// has no glass — a persistent, always-visible navigation surface is exactly
-/// where a sampled material is wasted work, and the page behind it is a flat
-/// fill anyway.
+/// draws no floating surface: a persistent, always-visible navigation column
+/// is exactly where a sampled material would be wasted work, and the page
+/// behind it is a flat fill anyway.
 ///
 /// It shows icons with small labels and stays that width: expansion was a
 /// second control duplicated across every page header, and the labels it
@@ -320,7 +320,7 @@ class _RailDestination extends StatelessWidget {
 ///
 /// Each side is inset from the viewport, and the home-indicator inset is spent
 /// below the capsule instead of inside it, so the bar floats clear of the
-/// system chrome and the page keeps scrolling underneath the glass.
+/// system chrome and the page keeps scrolling underneath the dock.
 ///
 /// It holds the tabs and nothing else. Settings is reached from the Browse
 /// header's gear, which is also where the wide layout offers it in the rail —

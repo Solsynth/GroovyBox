@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:groovy_box/core/glass.dart';
+import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
@@ -23,9 +23,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// The persistent transport strip under every tab.
 ///
-/// It floats over the page as a glass capsule rather than occupying a band, so
-/// the content keeps scrolling underneath and the glass has something to
-/// refract.
+/// It floats over the page as a capsule rather than occupying a band, so the content keeps
+/// scrolling underneath.
 ///
 /// The whole capsule is one target. It is the collapsed player, so tapping
 /// anywhere that is not a control grows it into the full player page
@@ -47,7 +46,7 @@ import 'package:material_ui/material_ui.dart';
 /// behind the tab pill when a song starts and folds back when the last one
 /// ends, and each sheet unrolls out of the transport row and retracts into it
 /// on the same curve — both driven by their own controller, so a closing
-/// panel has time to fade rather than disappearing a beat before the glass
+/// panel has time to fade rather than disappearing a beat before the capsule
 /// around it collapses.
 class NowPlayingDock extends ConsumerStatefulWidget {
   const NowPlayingDock({super.key});
@@ -71,7 +70,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
   ///
   /// [_openSheet] flips the moment its button is tapped; this one only
   /// follows once the fall has finished, so a closing panel stays mounted to
-  /// fade out of instead of vanishing a beat before the glass collapses.
+  /// fade out of instead of vanishing a beat before the capsule collapses.
   _DockSheet _shownSheet = _DockSheet.none;
 
   /// The song the capsule is dressed in, held while the dock folds away.
@@ -234,7 +233,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                 child: SizedBox(
                   height: _queueSheetHeight(),
                   // The capsule's own padding is the capsule's; a panel that
-                  // took the same edges put every row against the glass. Its
+                  // took the same edges put every row against the surface. Its
                   // list keeps no inset of its own, so this is the panel's.
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: SolSpace.md),
@@ -299,7 +298,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
           child: AnimatedBuilder(
             animation: _dockCurve,
             builder: (context, capsule) => ClipRect(
-              // Unclipped, so the glass keeps its shadow at rest; whatever
+              // Unclipped, so the surface keeps its shadow at rest; whatever
               // hangs below while it moves paints behind the tab pill,
               // which is where it came from.
               clipBehavior: Clip.none,

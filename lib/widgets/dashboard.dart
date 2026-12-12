@@ -1815,7 +1815,7 @@ class _PinPicker extends ConsumerWidget {
             ),
           ),
           // The sheet runs under the shell's floating dock and tab capsule;
-          // keep the last playlist above that glass.
+          // keep the last playlist above that dock.
           SizedBox(
             height: solSheetBottomInset(context, includeSafeArea: false),
           ),

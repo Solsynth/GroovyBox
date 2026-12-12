@@ -45,7 +45,7 @@ class ContentFrame extends StatelessWidget {
 /// [CustomScrollView]. The shell measures what the now-playing dock and the
 /// tab capsule cover — plus the device's home indicator — and publishes it
 /// through [SolChromeInset]; the scroll view reserves exactly that, so the
-/// last row always clears the glass.
+/// last row always clears the pill.
 ///
 /// Pages therefore never ask whether a song is playing to lay themselves
 /// out. Answering that in thirteen places is how a page ends up with its last
@@ -125,7 +125,7 @@ class PageListView extends StatelessWidget {
 }
 
 /// The card primitive: a tonal island of the same paper, no border, no
-/// glass. Same tone family as Solian's `ExploreCard`, so the two apps' cards
+/// blur. Same tone family as Solian's `ExploreCard`, so the two apps' cards
 /// read as one system.
 ///
 /// Cards sit *in* the scrolling plane, so they are deliberately opaque and

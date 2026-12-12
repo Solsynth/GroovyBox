@@ -65,7 +65,7 @@ class BackupService {
 
   /// Creates a complete JSON-encodable backup map containing:
   /// - Sources (connected libraries and auth)
-  /// - Settings (theme, dynamic color, glass, lyrics, infinite playback)
+  /// - Settings (theme, dynamic color, lyrics, infinite playback)
   /// - Local database (tracks metadata, links, cached lyrics, and play events)
   Future<Map<String, dynamic>> createBackupData() async {
     // A Local Files library points at a folder on *this* device; the folder
@@ -80,7 +80,6 @@ class BackupService {
     final settings = <String, dynamic>{
       'themeMode': _ref.read(themeModeProvider).name,
       'volume': prefs.getDouble('app_volume') ?? 65.0,
-      'glassEffects': _ref.read(glassEffectsEnabledProvider),
       'dynamicColor': _ref.read(dynamicColorEnabledProvider),
       'lyricsPronunciation': _ref.read(lyricsPronunciationEnabledProvider),
       'lyricsTranslation': _ref.read(lyricsTranslationEnabledProvider),
@@ -177,11 +176,6 @@ class BackupService {
       if (settings['volume'] is num) {
         final volume = (settings['volume'] as num).toDouble();
         await prefs.setDouble('app_volume', volume);
-      }
-      if (settings['glassEffects'] is bool) {
-        await _ref
-            .read(glassEffectsEnabledProvider.notifier)
-            .set(settings['glassEffects'] as bool);
       }
       if (settings['dynamicColor'] is bool) {
         await _ref

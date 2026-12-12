@@ -8,7 +8,6 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
-import 'package:groovy_box/core/glass.dart';
 import 'package:groovy_box/core/image_cache.dart';
 import 'package:groovy_box/core/update_preferences.dart';
 import 'package:groovy_box/core/router.dart';
@@ -294,7 +293,6 @@ class GroovyBoxApp extends ConsumerWidget {
     final themes = ref.watch(appThemeProvider);
     final themeMode = ref.watch(themeModeProvider);
     final router = ref.watch(routerProvider);
-    final glass = ref.watch(glassEffectsEnabledProvider);
 
     return MaterialApp.router(
       title: 'GroovyBox',
@@ -329,22 +327,17 @@ class GroovyBoxApp extends ConsumerWidget {
           key: ValueKey(context.locale),
           // The frame is created once, around the routed content: pages never
           // draw window chrome themselves.
-          // The glass scope wraps the frame, so every floating surface shares
-          // one setting and one paint switch.
-          child: GlassEffects(
-            enabled: glass,
-            child: DesktopWindowFrame(
-              isDesktopPlatform: DesktopWindowFrame.isPlatformDesktop,
-              title: const _WindowTitle(),
-              // Global rather than per page: a favourite write or a sync is
-              // the window's work, and the surface that started it may close
-              // before the network answers.
-              // The level pill joins the activity pill: both report window
-              // work over whatever page is on screen, and neither is a tap
-              // target.
-              overlays: const [GlobalActivityIndicator(), GlobalVolumeHud()],
-              child: child ?? const SizedBox.shrink(),
-            ),
+          child: DesktopWindowFrame(
+            isDesktopPlatform: DesktopWindowFrame.isPlatformDesktop,
+            title: const _WindowTitle(),
+            // Global rather than per page: a favourite write or a sync is
+            // the window's work, and the surface that started it may close
+            // before the network answers.
+            // The level pill joins the activity pill: both report window
+            // work over whatever page is on screen, and neither is a tap
+            // target.
+            overlays: const [GlobalActivityIndicator(), GlobalVolumeHud()],
+            child: child ?? const SizedBox.shrink(),
           ),
         );
       },
