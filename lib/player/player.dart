@@ -2174,9 +2174,11 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
           PlaybackRepeatMode.single => AudioServiceRepeatMode.one,
         },
         shuffle: state.shuffle,
-        // The system player publishes its own now-playing entry; sending ours
-        // as well is the duplicate the user sees in the system's media panel.
-        platformOwned: _appleMode,
+        // Native Apple Music (iOS/macOS/Android native SDK) publishes its own
+        // system now-playing entry, so the app stands down to avoid duplicates.
+        // MusicKit JS (Windows/Linux/Android web player) does not, so the app
+        // keeps publishing to the system media session.
+        platformOwned: _appleMode && !_appleOwnsVolume,
       ),
     );
   }

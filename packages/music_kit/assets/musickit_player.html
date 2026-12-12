@@ -148,6 +148,9 @@
     (function () {
       'use strict';
 
+      const DEBUG_DIAGNOSTICS = false;
+      window.__MK_DEBUG = DEBUG_DIAGNOSTICS;
+
       let musicInstance = null;
       let musicKitLoaded = typeof window.MusicKit !== 'undefined';
       let listenersAttached = false;
@@ -494,12 +497,17 @@
         });
       }
 
+      function emitDiagnostic(message) {
+        if (!DEBUG_DIAGNOSTICS) return;
+        emitEvent('ERROR', { code: 'DIAGNOSTIC', message: message });
+      }
+
       function attachDiagnostics() {
-        if (window.__mkDiagAttached) return;
+        if (!DEBUG_DIAGNOSTICS || window.__mkDiagAttached) return;
         window.__mkDiagAttached = true;
 
         function diag(msg) {
-          emitEvent('ERROR', { code: 'DIAGNOSTIC', message: msg });
+          emitDiagnostic(msg);
         }
 
         function shortUrl(raw) {
@@ -760,18 +768,12 @@
         window.addEventListener('unhandledrejection', function (ev) {
           const reason = ev && ev.reason;
           const msg = reason && (reason.message || reason.name) ? String(reason.message || reason.name) : String(reason || 'unknown');
-          emitEvent('ERROR', {
-            code: 'DIAGNOSTIC',
-            message: 'unhandledrejection: ' + msg + ' (' + playbackDiagnostics() + ')',
-          });
+          emitDiagnostic('unhandledrejection: ' + msg + ' (' + playbackDiagnostics() + ')');
         });
 
         music.addEventListener('playbackStateDidChange', function (ev) {
           emitEvent('STATE_CHANGED', serializePlayerState(music));
-          emitEvent('ERROR', {
-            code: 'DIAGNOSTIC',
-            message: 'stateChange old=' + (ev ? ev.oldState : '?') + ' new=' + (ev ? ev.state : music.playbackState) + ' ' + playbackDiagnostics(),
-          });
+          emitDiagnostic('stateChange old=' + (ev ? ev.oldState : '?') + ' new=' + (ev ? ev.state : music.playbackState) + ' ' + playbackDiagnostics());
         });
 
         music.addEventListener('playbackTimeDidChange', function (ev) {
@@ -849,10 +851,7 @@
             }
             const readyData = await authSnapshot(musicInstance);
             emitEvent('READY', readyData);
-            emitEvent('ERROR', {
-              code: 'DIAGNOSTIC',
-              message: 'ready ' + playbackDiagnostics(),
-            });
+            emitDiagnostic('ready ' + playbackDiagnostics());
             return readyData;
           }
           await waitForMusicKit();
@@ -885,10 +884,7 @@
           attachListeners(musicInstance);
           const readyData = await authSnapshot(musicInstance);
           emitEvent('READY', readyData);
-          emitEvent('ERROR', {
-            code: 'DIAGNOSTIC',
-            message: 'ready ' + playbackDiagnostics(),
-          });
+          emitDiagnostic('ready ' + playbackDiagnostics());
           return readyData;
         }
 
@@ -1032,10 +1028,7 @@
                 message: (err && (err.message || err.name)) || String(err),
               };
             }
-            emitEvent('ERROR', {
-              code: 'DIAGNOSTIC',
-              message: 'playResolved ' + playbackDiagnostics(),
-            });
+            emitDiagnostic('playResolved ' + playbackDiagnostics());
             return { ok: true };
           }
           case 'PAUSE': {

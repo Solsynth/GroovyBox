@@ -408,7 +408,7 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
       L"--disable-background-timer-throttling "
       L"--disable-renderer-backgrounding "
       L"--disable-backgrounding-occluded-windows "
-      L"--disable-features=CalculateNativeWinOcclusion");
+      L"--disable-features=CalculateNativeWinOcclusion,HardwareMediaKeyHandling");
 
   CreateCoreWebView2EnvironmentWithOptions(
       nullptr, user_data.c_str(), options.Get(),
