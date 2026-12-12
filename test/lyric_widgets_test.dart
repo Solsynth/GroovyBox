@@ -96,6 +96,36 @@ void main() {
   );
 
   testWidgets(
+    'InterludeDotsItem clip keeps the horizontal swell visible',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: InterludeDotsItem(isActive: true, progress: 1.0),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final clip = tester.widget<ClipRect>(
+        find.descendant(
+          of: find.byType(InterludeDotsItem),
+          matching: find.byType(ClipRect),
+        ),
+      );
+      final size = tester.getSize(find.byType(InterludeDotsItem));
+      final rect = clip.clipper!.getClip(size);
+
+      expect(rect.left, lessThan(0));
+      expect(rect.right, greaterThan(size.width));
+      expect(rect.top, 0);
+      expect(rect.bottom, size.height);
+    },
+  );
+
+  testWidgets(
     'LyricsView drives active karaoke/interlude via ValueNotifier without errors and seeks on tap',
     (tester) async {
       final position = ValueNotifier<Duration>(const Duration(seconds: 1));

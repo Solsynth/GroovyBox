@@ -365,6 +365,7 @@ class InterludeDotsItem extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: ClipRect(
+            clipper: const _InterludeVerticalClip(),
             child: Align(
               alignment: alignment,
               heightFactor: visibility,
@@ -443,6 +444,23 @@ class InterludeDotsItem extends StatelessWidget {
       },
     );
   }
+}
+
+/// Clips the interlude dots vertically only.
+///
+/// The collapse relies on clipping whatever [Align.heightFactor] hides, but a
+/// hard clip would also cut the horizontal swell: the dots' layout box is only
+/// as wide as the row, while the anticipation scale-up and each dot's pop paint
+/// past its edges. Letting the clip extend sideways keeps the swell whole.
+class _InterludeVerticalClip extends CustomClipper<Rect> {
+  const _InterludeVerticalClip();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-size.width, 0, size.width * 2, size.height);
+
+  @override
+  bool shouldReclip(covariant _InterludeVerticalClip oldClipper) => false;
 }
 
 /// Zero-reflow lyric block.
