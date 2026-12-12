@@ -96,6 +96,19 @@ class ApplePlayer {
   /// refuses to start it and the transport marks the row failed.
   bool _refused = false;
 
+  /// Bumped whenever the run the system player holds is replaced or retired.
+  ///
+  /// The end-of-run check reads `playbackTime` after a pause, and that read is
+  /// an await: a queue handed over meanwhile must not receive the old track's
+  /// final position as if it belonged to the new one.
+  int _run = 0;
+
+  /// The duration of the entry the system player reported last, when it stated
+  /// one. Native MusicKit ends the queue by going back to `.paused` (not
+  /// `.stopped`), so the end of the run is recognised by the playhead reaching
+  /// the end of this entry rather than by the status alone.
+  Duration _currentDuration = Duration.zero;
+
   bool get usesWebPlayer => _webPlayer;
 
   /// Whether a song is loaded in the system player.
@@ -122,14 +135,36 @@ class ApplePlayer {
       return;
     }
     _started = true;
-    await _client.play();
+    await _startPlayback();
     _startClock();
   }
 
   Future<void> play() async {
     if (!_started) return;
-    await _client.play();
+    await _startPlayback();
     _startClock();
+  }
+
+  /// Starts the loaded queue and reports a refusal as a failure.
+  ///
+  /// The JS hosts answer a blocked or stalled start with an error response
+  /// (`ERR_PLAYBACK`, `ERR_PLAYBACK_TIMEOUT`), which would otherwise only end
+  /// the spinner; the transport needs it as a failure so the row is not left
+  /// looking playable.
+  Future<void> _startPlayback() async {
+    try {
+      await _client.play();
+    } catch (error) {
+      _started = false;
+      _refused = true;
+      onError?.call(
+        MusicKitError(
+          code: 'ERR_PLAYBACK',
+          message: 'The platform player did not start: $error',
+        ),
+      );
+      rethrow;
+    }
   }
 
   Future<void> pause() async {
@@ -141,6 +176,7 @@ class ApplePlayer {
     _stopClock();
     _started = false;
     _wasPlaying = false;
+    _run++;
     await _client.stop();
   }
 
@@ -151,6 +187,7 @@ class ApplePlayer {
     _stopClock();
     _started = false;
     _wasPlaying = false;
+    _run++;
     await _client.clearQueue();
   }
 
@@ -229,6 +266,8 @@ class ApplePlayer {
     _playingSeen = false;
     _silentTicks = 0;
     _timeoutReported = false;
+    _currentDuration = Duration.zero;
+    _run++;
     _stopClock();
     // The *source* knows how its items are spelled for the platform player;
     // this bridge only knows it is talking to one.
@@ -284,6 +323,9 @@ class ApplePlayer {
     _base = startingAt;
     _systemIndex = 0;
     _length = run.length;
+    // The row's own length is the fallback for the end-of-run comparison; the
+    // entry the system reports later refines it.
+    _currentDuration = run.first.duration;
     await _client.setQueue(
       [for (final song in run) source.platformResource(song)],
       itemType: source.platformItemType(songs.first),
@@ -344,6 +386,17 @@ class ApplePlayer {
           _stopClock();
         }
         onStatus(status);
+        // Native MusicKit ends the last entry of its run by going back to
+        // `.paused`, not `.stopped`; the playhead is what tells that apart from
+        // a user pause. The final read is taken here, after the clock is
+        // stopped, and again on a stop (some hosts do report one) so the
+        // transport has the real end position to complete against.
+        if ((status == ApplePlayerStatus.paused ||
+                status == ApplePlayerStatus.stopped) &&
+            _length > 0 &&
+            _systemIndex >= _length - 1) {
+          _reportFinalPosition();
+        }
         // The system reports no completion of its own. A stop that follows
         // playback on the last entry of the run is the end of the run — the
         // only signal the transport gets that the next app row is due, and
@@ -362,6 +415,7 @@ class ApplePlayer {
     );
     _trackSub ??= _client.currentTrack.listen((entry) {
       if (!_started) return;
+      if (entry.duration > Duration.zero) _currentDuration = entry.duration;
       onTrack?.call(entry);
     }, onError: (Object error) => logAppleFailure(error));
     _wholeQueueSub ??= _client.queue.listen((queue) {
@@ -446,5 +500,36 @@ class ApplePlayer {
     _clockRun++;
     _clock?.cancel();
     _clock = null;
+  }
+
+  /// Reads the playhead once at the end of the run.
+  ///
+  /// The clock is already stopped by the time a pause arrives, so this is the
+  /// last position the transport will see for the track — and the one its
+  /// end-of-track check needs. The read is discarded if the queue was replaced
+  /// or the player was retired while it was in flight.
+  void _reportFinalPosition() {
+    if (!_started) return;
+    unawaited(_readFinalPosition(_run));
+  }
+
+  Future<void> _readFinalPosition(int run) async {
+    try {
+      final position = await _client.playbackTime();
+      if (run != _run || !_started) return;
+      onPosition(position);
+      // The transport may not know this row's length (a library item without
+      // duration metadata). The entry the system itself reported does, so the
+      // end of the run is recognised here as well; the transport ignores a
+      // second completion for the same track.
+      final duration = _currentDuration;
+      if (duration > Duration.zero &&
+          position >= duration - const Duration(milliseconds: 750) &&
+          _systemIndex >= _length - 1) {
+        onCompleted?.call();
+      }
+    } catch (error) {
+      logAppleFailure(error);
+    }
   }
 }

@@ -251,6 +251,9 @@
       // the value is reported alongside authorization to tell a real
       // "signed in" state from "will only stream clips".
       let drmCapabilities = null;
+      // Last answer from MusicKit's subscription check. `null` means it has
+      // not answered yet, which is different from "no subscription".
+      let lastSubscription = null;
 
       async function probeDrm() {
         if (drmCapabilities) return drmCapabilities;
@@ -299,6 +302,19 @@
         ]);
       }
 
+      // The facts that decide full playback versus a preview, in one string, so
+      // a failure log says why instead of only that nothing started.
+      function playbackDiagnostics() {
+        let drm = {};
+        try { drm = drmCapabilities || {}; } catch (_) {}
+        return 'state=' + (musicInstance ? musicInstance.playbackState : 'none') +
+          ', authorized=' + Boolean(musicInstance && musicInstance.isAuthorized) +
+          ', subscribed=' + (lastSubscription === null ? 'unknown' : lastSubscription) +
+          ', previewOnly=' + Boolean(musicInstance && musicInstance.previewOnly) +
+          ', storefront=' + ((musicInstance && musicInstance.storefrontId) || 'unknown') +
+          ', drm=' + JSON.stringify(drm);
+      }
+
       async function authSnapshot(music) {
         let subscribed = null;
         try {
@@ -311,6 +327,7 @@
           // An unavailable subscription check is reported as unknown, not as
           // "no subscription": the host decides what to tell the user.
         }
+        lastSubscription = subscribed;
         return {
           isAuthorized: Boolean(music.isAuthorized),
           musicUserToken: music.musicUserToken || '',
@@ -391,7 +408,9 @@
         previewNoticeKey = key;
         emitEvent('ERROR', {
           code: 'ERR_PREVIEW_ONLY',
-          message: 'Apple Music is streaming a 30-second preview. Full playback needs an Apple Music web sign-in on this device and a DRM-capable browser view.',
+          message: 'Apple Music is streaming a 30-second preview (' +
+            playbackDiagnostics() + '). Full playback needs an active Apple ' +
+            'Music subscription on this account and a DRM-capable browser view.',
         });
       }
 
@@ -612,10 +631,7 @@
                     reject({
                       code: 'ERR_PLAYBACK_TIMEOUT',
                       message: 'Apple Music did not start playback (' +
-                        'state=' + musicInstance.playbackState +
-                        ', authorized=' + Boolean(musicInstance.isAuthorized) +
-                        ', previewOnly=' + Boolean(musicInstance.previewOnly) +
-                        ', drm=' + JSON.stringify(drmCapabilities || {}) + ').',
+                        playbackDiagnostics() + ').',
                     });
                   }, 15000);
                 }),

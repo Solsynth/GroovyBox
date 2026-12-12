@@ -1318,7 +1318,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         if (!await _openCurrent()) return;
         if (resumePosition > Duration.zero) await _apple?.seek(resumePosition);
       } else {
-        await _apple?.play();
+        try {
+          await _apple?.play();
+        } catch (error) {
+          // The bridge already reported the failure; a resume that cannot
+          // start must not escape into the button handler.
+          logAppleFailure(error);
+        }
       }
       _publish();
       _saveSession();
@@ -2256,7 +2262,16 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     final index = state.currentIndex;
     if (index == null || index >= state.queue.length) return;
     final station = state.queue[index];
-    if (!station.isRadio) return;
+    if (!station.isRadio) {
+      // The system's own statement of the entry's length is what the
+      // end-of-track check reads off the paused clock. A library row that came
+      // without a duration would otherwise have nothing to compare against.
+      if (entry.duration > Duration.zero && entry.duration != state.duration) {
+        state = state.copyWith(duration: entry.duration);
+        _publish();
+      }
+      return;
+    }
     if (!entry.isTrack) return;
     final title = entry.title;
     if (title == null) return;

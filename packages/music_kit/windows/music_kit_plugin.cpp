@@ -319,10 +319,21 @@ std::wstring MusicKitPlugin::ResolvePlayerAssetDirectory() const {
 void MusicKitPlugin::ShowAuthWindow(bool show) {
   if (!host_hwnd_) return;
   if (show) {
+    const int width = 520;
+    const int height = 680;
+    const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+    const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+    SetWindowPos(host_hwnd_, nullptr, x, y, width, height,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(host_hwnd_, SW_SHOWNORMAL);
     SetForegroundWindow(host_hwnd_);
   } else {
-    ShowWindow(host_hwnd_, SW_HIDE);
+    // Park the player off-screen instead of hiding it. Chromium throttles and
+    // can stall media in a hidden page, and the audio element then sits in
+    // `loading` forever; an off-screen window keeps the document visible.
+    SetWindowPos(host_hwnd_, nullptr, -32000, -32000, 520, 680,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(host_hwnd_, SW_SHOWNOACTIVATE);
   }
 }
 
@@ -348,7 +359,7 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
   RegisterClassW(&wc);
 
   host_hwnd_ = CreateWindowExW(
-      0, kHostWindowClass, L"Apple Music Sign-In",
+      WS_EX_TOOLWINDOW, kHostWindowClass, L"Apple Music Sign-In",
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 520, 680, nullptr,
       nullptr, GetModuleHandleW(nullptr), nullptr);
 
@@ -364,6 +375,7 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
   auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
   options->put_AdditionalBrowserArguments(
       L"--autoplay-policy=no-user-gesture-required "
+      L"--disable-background-media-suspend "
       L"--disable-background-timer-throttling "
       L"--disable-renderer-backgrounding "
       L"--disable-backgrounding-occluded-windows "
