@@ -13,6 +13,11 @@ set(APPLICATION_ID "dev.solsynth.rhythmBox")
 # versions of CMake.
 cmake_policy(SET CMP0063 NEW)
 
+# Silence deprecation warnings emitted by third-party plugin CMake scripts
+# (e.g. media_kit_libs_linux still uses the deprecated `make_directory`
+# command). Equivalent to passing -Wno-dev on the cmake command line.
+set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS ON CACHE BOOL "" FORCE)
+
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
 
