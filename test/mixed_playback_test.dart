@@ -421,6 +421,55 @@ void main() {
     expect(player.opened, isEmpty);
   });
 
+  test('a MusicKit run that pauses at its end hands back to the native player', () async {
+    container = await boot();
+    final transport = container.read(playbackProvider.notifier);
+    await transport.playQueue([_apple, _native]);
+    await pumpEventQueue();
+
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+
+    // Native MusicKit ends the queue by returning to `.paused` with the
+    // playhead on the final frame, not by reporting `.stopped`. Without the
+    // final position the transport used to sit there, silently stopped, with
+    // the native row never opened.
+    kit.position = const Duration(minutes: 3);
+    kit.statuses.add(ApplePlayerStatus.paused);
+    for (var i = 0; i < 20; i++) {
+      await pumpEventQueue();
+    }
+
+    final state = container.read(playbackProvider);
+    expect(state.currentIndex, 1);
+    expect(state.current?.title, 'Native Song');
+    expect(player.opened, ['https://sub.example.com/s.1.mp3']);
+    expect(kit.calls, contains('stop'), reason: 'MusicKit is retired');
+  });
+
+  test('pausing the last MusicKit entry mid-track keeps playback there', () async {
+    container = await boot();
+    final transport = container.read(playbackProvider.notifier);
+    await transport.playQueue([_apple, _native]);
+    await pumpEventQueue();
+
+    kit.statuses.add(ApplePlayerStatus.playing);
+    await pumpEventQueue();
+
+    // A user pause on the last entry is just a pause: the playhead is nowhere
+    // near the end, so the final-position read must not advance the queue.
+    kit.position = const Duration(minutes: 1);
+    kit.statuses.add(ApplePlayerStatus.paused);
+    for (var i = 0; i < 20; i++) {
+      await pumpEventQueue();
+    }
+
+    final state = container.read(playbackProvider);
+    expect(state.currentIndex, 0);
+    expect(state.playing, isFalse);
+    expect(player.opened, isEmpty);
+  });
+
   test(
     'a platform row is never preloaded from another library',
     () async {
