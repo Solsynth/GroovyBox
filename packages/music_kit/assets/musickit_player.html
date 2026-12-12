@@ -376,6 +376,7 @@
           ? ', eme=' + window.__mkEmeLog.join(',')
           : '';
         return 'state=' + (musicInstance ? musicInstance.playbackState : 'none') +
+          ', vis=' + document.visibilityState +
           ', time=' + time.toFixed(1) + '/' + dur.toFixed(1) + 's' +
           ', itemMs=' + itemMs +
           ', vol=' + vol +
@@ -550,11 +551,18 @@
 
         if (typeof window.fetch === 'function') {
           const origFetch = window.fetch;
+          let assetFetchCount = 0;
           window.fetch = function (input, init) {
             const rawUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
             const method = (init && init.method) || (input && input.method) || 'GET';
             const url = shortUrl(rawUrl);
-            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl);
+            const isAsset = /itunes-assets|aod-ssl|audio-ssl/i.test(rawUrl);
+            const logAsset = isAsset && assetFetchCount < 4;
+            if (logAsset) {
+              assetFetchCount++;
+              diag('fetch START ' + method + ' ' + url);
+            }
+            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl) || logAsset;
             return origFetch.apply(this, arguments).then(function (res) {
               if (interesting || res.status >= 400) {
                 if (/webPlayback|acquireWebPlaybackLicense/i.test(rawUrl)) {
@@ -581,6 +589,7 @@
         if (typeof window.XMLHttpRequest === 'function') {
           const origOpen = XMLHttpRequest.prototype.open;
           const origSend = XMLHttpRequest.prototype.send;
+          let assetXhrCount = 0;
           XMLHttpRequest.prototype.open = function (method, url) {
             this.__mkMethod = method;
             this.__mkUrl = String(url || '');
@@ -589,7 +598,13 @@
           XMLHttpRequest.prototype.send = function () {
             const xhr = this;
             const rawUrl = xhr.__mkUrl || '';
-            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl);
+            const isAsset = /itunes-assets|aod-ssl|audio-ssl/i.test(rawUrl);
+            const logAsset = isAsset && assetXhrCount < 4;
+            if (logAsset) {
+              assetXhrCount++;
+              diag('xhr START ' + (xhr.__mkMethod || 'GET') + ' ' + shortUrl(rawUrl));
+            }
+            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl) || logAsset;
             if (interesting || isPlaybackUrl(rawUrl)) {
               xhr.addEventListener('loadend', function () {
                 if (interesting || xhr.status === 0 || xhr.status >= 400) {
@@ -601,6 +616,35 @@
               });
             }
             return origSend.apply(this, arguments);
+          };
+        }
+
+        if (typeof window.URL === 'function' && typeof URL.createObjectURL === 'function') {
+          const origCreateObj = URL.createObjectURL;
+          URL.createObjectURL = function (obj) {
+            const res = origCreateObj.apply(this, arguments);
+            if (window.MediaSource && obj instanceof MediaSource) {
+              diag('mse createObjectURL state=' + obj.readyState);
+              ['sourceopen', 'sourceended', 'sourceclose'].forEach(function (evName) {
+                obj.addEventListener(evName, function () {
+                  diag('mse event=' + evName + ' state=' + obj.readyState);
+                });
+              });
+            }
+            return res;
+          };
+        }
+
+        if (window.MediaSource && typeof MediaSource.isTypeSupported === 'function') {
+          const origSupported = MediaSource.isTypeSupported;
+          const seenMimes = {};
+          MediaSource.isTypeSupported = function (mime) {
+            const ok = origSupported.apply(this, arguments);
+            if (!seenMimes[mime]) {
+              seenMimes[mime] = true;
+              diag('mse isTypeSupported(' + mime + ') -> ' + ok);
+            }
+            return ok;
           };
         }
 
