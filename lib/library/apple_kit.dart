@@ -35,6 +35,7 @@ abstract interface class MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   });
 
   /// Signs out of the current Apple Music session on non-Apple platforms.
@@ -177,10 +178,12 @@ class PluginMusicKit implements MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   }) => _kit.configure(
     developerToken: developerToken,
     musicUserToken: musicUserToken,
     authMode: authMode,
+    storefrontId: storefrontId,
     appName: 'GroovyBox',
   );
 
@@ -415,6 +418,7 @@ class SilentMusicKit implements MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   }) async {}
 
   @override

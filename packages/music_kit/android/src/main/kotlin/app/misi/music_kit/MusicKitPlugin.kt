@@ -297,6 +297,7 @@ class MusicKitPlugin :
         webMusicUserToken = musicUserToken
         webAppName = call.argument<String>("appName") ?: "GroovyBox"
         webAppBuild = call.argument<String>("appBuild") ?: "1.0.0"
+        val storefrontId = call.argument<String>("storefrontId")?.trim().orEmpty()
         if (useWebPlayer) {
             // One backend owns the output: switching to the WebView must
             // silence the native controller, and vice versa.
@@ -305,7 +306,8 @@ class MusicKitPlugin :
                 webDeveloperToken,
                 webMusicUserToken,
                 webAppName,
-                webAppBuild
+                webAppBuild,
+                storefrontId
             )
         } else {
             releaseWebPlayer()

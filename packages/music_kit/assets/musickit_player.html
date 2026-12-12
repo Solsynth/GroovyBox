@@ -125,6 +125,11 @@
       let musicKitLoaded = typeof window.MusicKit !== 'undefined';
       let listenersAttached = false;
       const pendingInitResolvers = [];
+      // Commands arrive as separate bridge messages and several of them can be
+      // in flight at once (configure, then setQueue, then play). Running them
+      // concurrently lets SET_QUEUE resolve items before INIT has applied the
+      // token and storefront, which fails with "items could not be resolved".
+      let commandChain = Promise.resolve();
 
       function setStatus(text, isError) {
         const status = document.getElementById('status');
@@ -455,6 +460,11 @@
           // MusicKit.configure again; the instance is already live and
           // authorized. Just adopt the host's token and report readiness.
           if (musicInstance) {
+            if (payload.storefrontId) {
+              try {
+                musicInstance.storefrontId = String(payload.storefrontId).toLowerCase();
+              } catch (_) {}
+            }
             if (payload.musicUserToken) {
               try {
                 musicInstance.musicUserToken = payload.musicUserToken;
@@ -482,6 +492,9 @@
               build: payload.appBuild || '1.0.0',
             },
           };
+          if (payload.storefrontId) {
+            config.storefrontId = String(payload.storefrontId).toLowerCase();
+          }
           musicInstance = await window.MusicKit.configure(config);
           if (payload.musicUserToken) {
             try {
@@ -591,7 +604,29 @@
             return { ok: true };
           }
           case 'PLAY': {
-            await musicInstance.play();
+            try {
+              await Promise.race([
+                musicInstance.play(),
+                new Promise(function (_, reject) {
+                  setTimeout(function () {
+                    reject({
+                      code: 'ERR_PLAYBACK_TIMEOUT',
+                      message: 'Apple Music did not start playback (' +
+                        'state=' + musicInstance.playbackState +
+                        ', authorized=' + Boolean(musicInstance.isAuthorized) +
+                        ', previewOnly=' + Boolean(musicInstance.previewOnly) +
+                        ', drm=' + JSON.stringify(drmCapabilities || {}) + ').',
+                    });
+                  }, 15000);
+                }),
+              ]);
+            } catch (err) {
+              if (err && err.code === 'ERR_PLAYBACK_TIMEOUT') throw err;
+              throw {
+                code: 'ERR_PLAYBACK',
+                message: (err && (err.message || err.name)) || String(err),
+              };
+            }
             return { ok: true };
           }
           case 'PAUSE': {
@@ -678,6 +713,46 @@
         }
       }
 
+      // Commands that change what is loaded or playing run one at a time, in
+      // arrival order: SET_QUEUE has to finish resolving before PLAY runs, or
+      // play() lands on an empty queue and the transport spins forever waiting
+      // for a track that never starts. Read-only commands (time, state, lyrics)
+      // stay outside the chain so a slow lyrics request cannot stall transport
+      // controls.
+      const serializedCommands = {
+        INIT: true,
+        AUTHORIZE: true,
+        UNAUTHORIZE: true,
+        SET_QUEUE: true,
+        PLAY: true,
+        PAUSE: true,
+        STOP: true,
+        CLEAR_QUEUE: true,
+        SEEK: true,
+        NEXT: true,
+        PREV: true,
+        RESTART: true,
+        SET_VOLUME: true,
+        SET_REPEAT_MODE: true,
+        SET_SHUFFLE_MODE: true,
+      };
+
+      function dispatchCommand(msg) {
+        return handleCommand(msg)
+          .then(function (result) {
+            reply(msg.id, result, null);
+          })
+          .catch(function (err) {
+            const normalized = (err && typeof err === 'object')
+              ? { code: err.code || 'ERR_BRIDGE', message: err.message || String(err) }
+              : { code: 'ERR_BRIDGE', message: String(err) };
+            const label = msg.type ? msg.type + ': ' : '';
+            normalized.message = label + normalized.message;
+            setStatus(normalized.message, true);
+            reply(msg.id, null, normalized);
+          });
+      }
+
       function onIncomingMessage(raw) {
         let msg = raw;
         if (typeof raw === 'string') {
@@ -695,19 +770,13 @@
           return;
         }
 
-        handleCommand(msg)
-          .then(function (result) {
-            reply(msg.id, result, null);
-          })
-          .catch(function (err) {
-            const normalized = (err && typeof err === 'object')
-              ? { code: err.code || 'ERR_BRIDGE', message: err.message || String(err) }
-              : { code: 'ERR_BRIDGE', message: String(err) };
-            const label = msg.type ? msg.type + ': ' : '';
-            normalized.message = label + normalized.message;
-            setStatus(normalized.message, true);
-            reply(msg.id, null, normalized);
+        if (serializedCommands[msg.type]) {
+          commandChain = commandChain.then(function () {
+            return dispatchCommand(msg);
           });
+        } else {
+          dispatchCommand(msg);
+        }
       }
 
       // Entry point for WebKitGTK / manual JS injection

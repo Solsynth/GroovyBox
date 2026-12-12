@@ -19,6 +19,7 @@ class MusicKitWeb extends MusicKitPlatform {
 
   String _developerToken = '';
   String _musicUserToken = '';
+  String _storefrontId = '';
   String _appName = 'GroovyBox';
   String _appBuild = '1.0.0';
 
@@ -41,6 +42,7 @@ class MusicKitWeb extends MusicKitPlatform {
     // Web always plays through MusicKit JS; the mode is only a native
     // (Android) routing hint.
     String? authMode,
+    String? storefrontId,
   }) async {
     if (developerToken != null && developerToken.isNotEmpty) {
       _developerToken = developerToken;
@@ -51,6 +53,9 @@ class MusicKitWeb extends MusicKitPlatform {
       // session; report again if it does not.
       _authWarningSent = false;
     }
+    if (storefrontId != null && storefrontId.isNotEmpty) {
+      _storefrontId = storefrontId;
+    }
     if (appName != null && appName.isNotEmpty) {
       _appName = appName;
     }
@@ -60,7 +65,23 @@ class MusicKitWeb extends MusicKitPlatform {
     if (_developerToken.isNotEmpty) {
       final music = await _ensureConfigured();
       _applyUserToken(music);
+      _applyStorefront(music);
     }
+  }
+
+  /// Pins the catalog storefront the account actually reads from.
+  ///
+  /// MusicKit JS defaults to `us` until a storefront is stored or resolved by
+  /// `authorize()`. A token injected into a fresh instance therefore resolves
+  /// queue ids against the wrong catalog, and `setQueue` fails with "one or
+  /// more items could not be resolved" for every account outside the US.
+  void _applyStorefront(JSObject instance) {
+    if (_storefrontId.isEmpty) return;
+    final current = _stringProp(instance, 'storefrontId').toLowerCase();
+    if (current == _storefrontId.toLowerCase()) return;
+    try {
+      instance['storefrontId'] = _storefrontId.toLowerCase().toJS;
+    } catch (_) {}
   }
 
   /// Pushes the stored token into a live instance.
@@ -144,12 +165,16 @@ class MusicKitWeb extends MusicKitPlatform {
     final configObj = JSObject();
     configObj['developerToken'] = _developerToken.toJS;
     configObj['app'] = appObj;
+    if (_storefrontId.isNotEmpty) {
+      configObj['storefrontId'] = _storefrontId.toLowerCase().toJS;
+    }
 
     final promise =
         musicKit.callMethod<JSPromise<JSObject>>('configure'.toJS, configObj);
     final instance = await promise.toDart;
     _music = instance;
     _applyUserToken(instance);
+    _applyStorefront(instance);
 
     _attachListeners(instance);
     return instance;

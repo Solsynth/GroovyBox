@@ -2177,16 +2177,28 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// through.
   ///
   /// The MusicKit JS hosts answer `ERR_AUTH_REQUIRED` when the live instance
-  /// does not hold a session; MusicKit then streams 30-second previews. A
-  /// preview is not the track the user asked for and must not enter the play
-  /// history, so the run stops the way a failed open does. `ERR_PREVIEW_ONLY`
-  /// is the softer case — the clip is already audible when it is detected — and
-  /// only tells the log why the track is short.
+  /// does not hold a session, and `ERR_DRM_FAILURE` / `ERR_PLAYBACK` when it
+  /// cannot decrypt or start the track; MusicKit either streams a 30-second
+  /// preview or stays silent. Neither is the track the user asked for and
+  /// neither may enter the play history, so the run stops the way a failed
+  /// open does. `ERR_PREVIEW_ONLY` is the softer case — the clip is already
+  /// audible when it is detected — and only tells the log why the track is
+  /// short.
   void _onAppleError(MusicKitError error) {
     if (!_appleMode) return;
-    if (error.code == 'ERR_AUTH_REQUIRED' ||
-        error.code == 'ERR_DRM_UNAVAILABLE') {
-      unawaited(_failApplePlayback());
+    switch (error.code) {
+      case 'ERR_AUTH_REQUIRED':
+      case 'ERR_DRM_UNAVAILABLE':
+      case 'ERR_DRM_FAILURE':
+      case 'ERR_PLAYBACK':
+      case 'ERR_PLAYBACK_TIMEOUT':
+      case 'ERR_SUBSCRIPTION_EXPIRED':
+        unawaited(_failApplePlayback());
+      case 'ERR_PREVIEW_ONLY':
+      case 'ERR_NETWORK':
+      case 'ERR_OFFLINE_UNAVAILABLE':
+        // Still audible, or worth a retry; the bridge already logged it.
+        break;
     }
   }
 

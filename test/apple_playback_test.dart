@@ -91,6 +91,9 @@ class _PlatformSource extends Fake
   @override
   String platformItemType(LibrarySong song) => 'songs';
 
+  @override
+  Future<String?> platformStorefront() async => 'us';
+
   /// No catalog behind this fake: covers come from the item itself, and there
   /// is nothing further to say about an item.
   @override
@@ -262,6 +265,7 @@ class _RecordingKit extends Fake implements MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   }) async {}
 
   @override

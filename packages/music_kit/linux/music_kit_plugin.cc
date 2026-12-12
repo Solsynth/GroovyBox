@@ -238,7 +238,8 @@ void HandleBridgeMessage(MusicKitPlugin* self, const std::string& raw_json) {
         std::string init_env =
             "{\"type\":\"INIT\",\"payload\":{\"developerToken\":\"" +
             JsonEscape(self->developer_token) + "\",\"musicUserToken\":\"" +
-            JsonEscape(self->music_user_token) + "\",\"appName\":\"" +
+            JsonEscape(self->music_user_token) + "\",\"storefrontId\":\"" +
+            JsonEscape(self->storefront_id) + "\",\"appName\":\"" +
             JsonEscape(self->app_name) + "\",\"appBuild\":\"" +
             JsonEscape(self->app_build) + "\"}}";
         EvalBridgeEnvelope(self, init_env);
@@ -386,6 +387,10 @@ void EnsureWebView(MusicKitPlugin* self) {
   webkit_settings_set_enable_encrypted_media(settings, TRUE);
   webkit_settings_set_enable_mediasource(settings, TRUE);
   webkit_settings_set_enable_media_stream(settings, TRUE);
+  // Playback is started from a bridge command, not a click inside this page,
+  // so WebKit's gesture requirement would refuse to start the track.
+  webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
+  webkit_settings_set_media_playback_allows_inline(settings, TRUE);
 
   gtk_container_add(GTK_CONTAINER(self->host_window),
                     GTK_WIDGET(self->webview));
@@ -458,10 +463,16 @@ static void music_kit_plugin_handle_method_call(MusicKitPlugin* self,
       if (build && fl_value_get_type(build) == FL_VALUE_TYPE_STRING) {
         self->app_build = fl_value_get_string(build);
       }
+      FlValue* storefront = fl_value_lookup_string(args, "storefrontId");
+      if (storefront && fl_value_get_type(storefront) == FL_VALUE_TYPE_STRING) {
+        const char* value = fl_value_get_string(storefront);
+        if (value && value[0]) self->storefront_id = value;
+      }
     }
     std::string payload =
         "{\"developerToken\":\"" + JsonEscape(self->developer_token) +
         "\",\"musicUserToken\":\"" + JsonEscape(self->music_user_token) +
+        "\",\"storefrontId\":\"" + JsonEscape(self->storefront_id) +
         "\",\"appName\":\"" + JsonEscape(self->app_name) +
         "\",\"appBuild\":\"" + JsonEscape(self->app_build) + "\"}";
     PostCommand(self, "INIT", payload, method_call);

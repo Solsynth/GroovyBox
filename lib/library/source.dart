@@ -443,6 +443,14 @@ abstract interface class PlatformPlayedSource implements LibrarySource {
   /// platform player items of a new kind must say so, and a silent default
   /// would make it play the wrong collection instead of failing.
   String platformItemType(LibrarySong song);
+
+  /// The storefront the platform player should resolve queue items against.
+  ///
+  /// MusicKit JS defaults to `us` until a storefront is resolved, so a queue
+  /// built from an account in another region fails to resolve its items unless
+  /// the source names the storefront its ids came from. Null leaves the choice
+  /// to the platform.
+  Future<String?> platformStorefront() async => null;
 }
 
 /// A library whose tracks can be marked as favourites.

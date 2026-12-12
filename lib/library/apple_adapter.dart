@@ -553,9 +553,15 @@ class AppleMusicSource extends LibrarySource
 
   @override
   Future<List<LibraryAlbum>> albums({int limit = 60, int offset = 0}) async {
+    // Library resources cap a page at 100; asking for more is a 400, not a
+    // shorter page.
     final items = await _data(
       '/v1/me/library/albums',
-      query: {'limit': limit, 'offset': offset, 'include': 'artists'},
+      query: {
+        'limit': limit.clamp(1, 100),
+        'offset': offset,
+        'include': 'artists',
+      },
     );
     return [for (final item in items) _album(item)];
   }
@@ -729,7 +735,8 @@ class AppleMusicSource extends LibrarySource
       query: {
         'term': term,
         'types': 'library-songs',
-        'limit': limit,
+        // Library endpoints cap the page at 100.
+        'limit': limit.clamp(1, 100),
         'include': 'artists,albums',
       },
     );
@@ -1297,6 +1304,12 @@ class AppleMusicSource extends LibrarySource
   String platformItemType(LibrarySong song) =>
       song.isRadio ? 'stations' : 'songs';
 
+  /// The account's storefront, so the web player resolves catalog ids against
+  /// the same region the library reads came from instead of MusicKit's `us`
+  /// default.
+  @override
+  Future<String?> platformStorefront() => _storefront();
+
   /// `title` is a string on newer responses and a `{stringForDisplay}` map on
   /// the ones this account gets back.
   static String? _displayTitle(Object? title) {
@@ -1407,10 +1420,15 @@ class AppleMusicSource extends LibrarySource
     );
     final meta = first['meta'];
     final total = meta is Map ? (meta['total'] as num?)?.toInt() ?? 0 : 0;
-    final offset = total > size ? Random().nextInt(total - size) : 0;
+    final pageSize = size.clamp(1, 100);
+    final offset = total > pageSize ? Random().nextInt(total - pageSize) : 0;
     final items = await _data(
       '/v1/me/library/songs',
-      query: {'limit': size, 'offset': offset, 'include': 'artists,albums'},
+      query: {
+        'limit': pageSize,
+        'offset': offset,
+        'include': 'artists,albums',
+      },
       cache: CachePolicy.none,
     );
     return [for (final item in items) _song(item)]..shuffle();

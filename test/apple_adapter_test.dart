@@ -32,6 +32,7 @@ class _FakeMusicKit implements MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   }) async {}
 
   @override

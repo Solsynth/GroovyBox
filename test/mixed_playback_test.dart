@@ -104,6 +104,8 @@ class _PlatformSource extends Fake
   @override
   String platformItemType(LibrarySong song) => 'songs';
   @override
+  Future<String?> platformStorefront() async => 'us';
+  @override
   Future<String?> artworkTemplate(LibrarySong song) async => null;
   @override
   Future<LibrarySong?> describe(LibrarySong song) async => null;
@@ -218,6 +220,7 @@ class _Kit extends Fake implements MusicKitClient {
     String? developerToken,
     String? musicUserToken,
     String? authMode,
+    String? storefrontId,
   }) async {}
 
   @override

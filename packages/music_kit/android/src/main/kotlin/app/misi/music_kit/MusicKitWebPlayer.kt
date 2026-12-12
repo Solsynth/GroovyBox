@@ -60,6 +60,7 @@ class MusicKitWebPlayer(
     private var musicUserToken = ""
     private var appName = "GroovyBox"
     private var appBuild = "1.0.0"
+    private var storefrontId = ""
 
     /** Whether MusicKit JS itself accepted the token, not just whether one exists. */
     private var jsAuthorized = false
@@ -108,11 +109,13 @@ class MusicKitWebPlayer(
         musicUserToken: String,
         appName: String?,
         appBuild: String?,
+        storefrontId: String? = null,
     ) {
         this.developerToken = developerToken
         this.musicUserToken = musicUserToken
         this.appName = appName ?: "GroovyBox"
         this.appBuild = appBuild ?: "1.0.0"
+        if (!storefrontId.isNullOrEmpty()) this.storefrontId = storefrontId
         authWarningSent = false
         if (hostLoaded) sendInit()
     }
@@ -423,6 +426,7 @@ class MusicKitWebPlayer(
         val payload = JSONObject()
             .put("developerToken", developerToken)
             .put("musicUserToken", musicUserToken)
+            .put("storefrontId", storefrontId)
             .put("appName", appName)
             .put("appBuild", appBuild)
         sendCommand("INIT", payload)

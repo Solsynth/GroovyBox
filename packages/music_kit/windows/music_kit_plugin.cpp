@@ -356,8 +356,21 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
   GetTempPathW(MAX_PATH, temp_dir);
   std::wstring user_data = std::wstring(temp_dir) + L"GroovyBoxMusicKitWebView2";
 
+  // Edge's default autoplay policy refuses audible playback without a user
+  // gesture, and the play() call arrives over the bridge, not from a click
+  // inside this page. The player lives in a hidden window too, so the
+  // background-throttling switches keep the renderer decoding while it is not
+  // on screen. Without these a queue resolves and then never starts.
+  auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+  options->put_AdditionalBrowserArguments(
+      L"--autoplay-policy=no-user-gesture-required "
+      L"--disable-background-timer-throttling "
+      L"--disable-renderer-backgrounding "
+      L"--disable-backgrounding-occluded-windows "
+      L"--disable-features=CalculateNativeWinOcclusion");
+
   CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, user_data.c_str(), nullptr,
+      nullptr, user_data.c_str(), options.Get(),
       Microsoft::WRL::Callback<
           ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [this](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
@@ -476,6 +489,7 @@ void MusicKitPlugin::OnBridgeMessage(const std::string& raw_json) {
         std::string init_payload =
             "{\"developerToken\":\"" + JsonEscape(developer_token_) +
             "\",\"musicUserToken\":\"" + JsonEscape(music_user_token_) +
+            "\",\"storefrontId\":\"" + JsonEscape(storefront_id_) +
             "\",\"appName\":\"" + JsonEscape(app_name_) +
             "\",\"appBuild\":\"" + JsonEscape(app_build_) + "\"}";
         std::string init_env = "{\"type\":\"INIT\",\"payload\":" +
@@ -636,10 +650,17 @@ void MusicKitPlugin::HandleMethodCall(
           app_build_ = *s;
         }
       }
+      auto storefront_it = args->find(flutter::EncodableValue("storefrontId"));
+      if (storefront_it != args->end()) {
+        if (const auto* s = std::get_if<std::string>(&storefront_it->second)) {
+          if (!s->empty()) storefront_id_ = *s;
+        }
+      }
     }
     std::string payload =
         "{\"developerToken\":\"" + JsonEscape(developer_token_) +
         "\",\"musicUserToken\":\"" + JsonEscape(music_user_token_) +
+        "\",\"storefrontId\":\"" + JsonEscape(storefront_id_) +
         "\",\"appName\":\"" + JsonEscape(app_name_) + "\",\"appBuild\":\"" +
         JsonEscape(app_build_) + "\"}";
     PostBridgeCommand("INIT", payload, std::move(result));

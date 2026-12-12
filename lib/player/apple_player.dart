@@ -83,16 +83,18 @@ class ApplePlayer {
   bool _started = false;
   String? _configuredSourceId;
   String? _configuredPlayback;
+  String? _configuredStorefront;
 
   /// Whether the current source is played by MusicKit JS. Only the JS player
   /// exposes an app-settable volume; the native SDKs leave it to the OS.
   bool _webPlayer = false;
 
-  /// Whether the host reported its MusicKit JS instance has no usable session.
+  /// Whether the host reported that it cannot play the queue it was given.
   ///
-  /// Such an instance streams 30-second previews instead of failing, so the
-  /// bridge refuses to start it and the transport marks the row failed.
-  bool _unauthorized = false;
+  /// A MusicKit JS instance without a session only streams 30-second previews,
+  /// and a DRM or playback failure leaves it silent; either way the bridge
+  /// refuses to start it and the transport marks the row failed.
+  bool _refused = false;
 
   bool get usesWebPlayer => _webPlayer;
 
@@ -109,7 +111,7 @@ class ApplePlayer {
     await _pushQueue(queue, startingAt);
     // The host answered during the queue push. An unauthorized MusicKit JS
     // instance would only stream previews, so it is not started at all.
-    if (_unauthorized) {
+    if (_refused) {
       _started = false;
       return;
     }
@@ -200,7 +202,7 @@ class ApplePlayer {
     await _pushQueue(queue, startingAt);
     // A rewrite can expose a host whose session is gone; it must not be left
     // in a half-played state that only streams previews.
-    if (_unauthorized) await stop();
+    if (_refused) await stop();
   }
 
   /// Replaces the system queue with [queue] from [startingAt] onward.
@@ -223,7 +225,10 @@ class ApplePlayer {
     // must not read as "the old run finished" and advance the transport.
     _wasPlaying = false;
     // Each push re-asks the host; READY settles this before setQueue returns.
-    _unauthorized = false;
+    _refused = false;
+    _playingSeen = false;
+    _silentTicks = 0;
+    _timeoutReported = false;
     _stopClock();
     // The *source* knows how its items are spelled for the platform player;
     // this bridge only knows it is talking to one.
@@ -236,8 +241,17 @@ class ApplePlayer {
     }
     final sourceId = songs.first.sourceId;
     final playback = source.config.options['playback'];
+    // The storefront is only a hint for the web player; a source that cannot
+    // answer must not stop the queue from being handed over.
+    String? storefront;
+    try {
+      storefront = await source.platformStorefront();
+    } catch (error) {
+      logAppleFailure(error);
+    }
     if (_configuredSourceId != sourceId ||
-        _configuredPlayback != (playback ?? '')) {
+        _configuredPlayback != (playback ?? '') ||
+        _configuredStorefront != (storefront ?? '')) {
       final auth = source.config.auth;
       final devToken = auth['developerToken'];
       final userToken = auth['userToken'];
@@ -252,10 +266,14 @@ class ApplePlayer {
           developerToken: devToken,
           musicUserToken: userToken,
           authMode: useWeb ? 'web_js' : null,
+          // The web player resolves catalog ids against this storefront; its
+          // `us` default makes every non-US queue unresolvable.
+          storefrontId: useWeb ? storefront : null,
         );
       }
       _configuredSourceId = sourceId;
       _configuredPlayback = playback ?? '';
+      _configuredStorefront = storefront ?? '';
     }
     // A station is queued alone: the system generates the station's own
     // endless run, and handing it a second item would cut that run short.
@@ -313,6 +331,9 @@ class ApplePlayer {
         _wasPlaying =
             status == ApplePlayerStatus.playing ||
             status == ApplePlayerStatus.seeking;
+        if (status == ApplePlayerStatus.playing) {
+          _playingSeen = true;
+        }
         // The clock is retired before the transport hears about the stop: a
         // poll already in flight would otherwise deliver the old track's last
         // position into whatever the transport starts next.
@@ -357,9 +378,16 @@ class ApplePlayer {
     }, onError: (Object error) => logAppleFailure(error));
     _errorSub ??= _client.errors.listen(
       (error) {
-        if (error.code == 'ERR_AUTH_REQUIRED' ||
-            error.code == 'ERR_DRM_UNAVAILABLE') {
-          _unauthorized = true;
+        // Anything that leaves the player silent or on a preview clip means the
+        // queue it was handed will not sound. A network blip is not that.
+        switch (error.code) {
+          case 'ERR_AUTH_REQUIRED':
+          case 'ERR_DRM_UNAVAILABLE':
+          case 'ERR_DRM_FAILURE':
+          case 'ERR_PLAYBACK':
+          case 'ERR_PLAYBACK_TIMEOUT':
+          case 'ERR_SUBSCRIPTION_EXPIRED':
+            _refused = true;
         }
         onError?.call(error);
         logAppleFailure(error);
@@ -372,6 +400,14 @@ class ApplePlayer {
   /// was already in flight cannot report into a track it no longer belongs to.
   int _clockRun = 0;
 
+  /// Whether the player has reported playing since the last queue push, and how
+  /// long it has stayed at zero without saying so. A host that accepts the
+  /// queue but never starts — a blocked audio element, a license request that
+  /// never settles — otherwise leaves the transport spinning forever.
+  bool _playingSeen = false;
+  int _silentTicks = 0;
+  bool _timeoutReported = false;
+
   /// The system player reports no position stream, so the clock is polled
   /// while it is running. One read per second is what a scrubber needs, and
   /// it stops the moment playback does.
@@ -383,6 +419,23 @@ class ApplePlayer {
         final position = await _client.playbackTime();
         if (run != _clockRun) return;
         onPosition(position);
+        if (position > Duration.zero) {
+          _playingSeen = true;
+          _silentTicks = 0;
+        } else if (!_playingSeen) {
+          _silentTicks++;
+          if (_silentTicks >= 20 && !_timeoutReported) {
+            _timeoutReported = true;
+            _stopClock();
+            onError?.call(
+              const MusicKitError(
+                code: 'ERR_PLAYBACK_TIMEOUT',
+                message: 'The platform player accepted the queue but never '
+                    'started playback.',
+              ),
+            );
+          }
+        }
       } catch (error) {
         logAppleFailure(error);
       }
