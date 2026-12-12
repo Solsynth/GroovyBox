@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/plugins/marketplace.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
+import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/screens/plugin_marketplace_sheet.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/library_icon.dart';
@@ -61,6 +62,11 @@ class _PluginsSectionState extends ConsumerState<PluginsSection> {
     }
 
     final host = PluginHost.instance;
+    // The registry is process-wide and changes under this card when a plugin
+    // is installed from any route, including the marketplace sheet. Watching
+    // the provider bridge makes the rows the live registry instead of the
+    // snapshot taken when Settings was first opened.
+    ref.watch(pluginProvidersProvider);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final plugins = host?.installed ?? const <PluginInstance>[];

@@ -1,15 +1,14 @@
 /// The plugin marketplace: GroovyBox's window onto the DistributionCenter's
-/// app store, where mods and DLC for this player are published.
+/// app store, where plugins for this player are published.
 ///
 /// The same network that serves the release feed (`lib/core/updates.dart`)
-/// also hosts a marketplace of child products. A GroovyBox mod *is* a plugin
+/// also hosts a marketplace of child products. A GroovyBox plugin is a plugin
 /// package — a ZIP whose root holds a `manifest.json` and a `main.js`, the
 /// same shape **Settings → Plugins → Install from ZIP…** unpacks into the
 /// app's plugins directory — so installing from the marketplace is downloading
 /// the ZIP, checking its checksum when the feed publishes one, and handing the
-/// extracted folder to [PluginHost.installFromFolder]. A DLC is not a plugin:
-/// the browse page lists it and downloads the package, but nothing in the app
-/// consumes it yet (see [installPackageZip]).
+/// extracted folder to [PluginHost.installFromFolder]. Only `plugin` children
+/// are listed: mods and DLC are products this app cannot consume.
 library;
 
 import 'dart:io';
@@ -18,7 +17,9 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:pub_semver/pub_semver.dart';
 
 import 'plugin_host.dart';
 
@@ -32,26 +33,26 @@ const kMarketplaceApiBaseUrl = String.fromEnvironment(
   defaultValue: 'https://dx.solsynth.dev',
 );
 
-/// The marketplace slug of the app whose children are listed.
+/// The marketplace id of the app whose children are listed.
 ///
-/// `--dart-define=MARKETPLACE_PARENT_SLUG` points a build at a staging
-/// product's children instead.
-const kMarketplaceParentSlug = String.fromEnvironment(
-  'MARKETPLACE_PARENT_SLUG',
-  defaultValue: 'groovybox',
+/// The listing endpoint resolves `parent` by product id, not slug — a slug
+/// there answers 404. `--dart-define=MARKETPLACE_PARENT_PRODUCT_ID` points a
+/// build at a staging product's children instead.
+const kMarketplaceParentProductId = String.fromEnvironment(
+  'MARKETPLACE_PARENT_PRODUCT_ID',
+  defaultValue: '03605b4d-c25c-4380-9cb5-87e47c6997ab',
 );
 
-/// What a marketplace product is, in the API's own vocabulary.
+/// The drive origin that serves product art by file id.
 ///
-/// The API has no "everything" query: listing both kinds means two requests
-/// (see [PluginMarketplace.list]).
-enum MarketplaceKind { mod, dlc }
-
-MarketplaceKind? marketplaceKindFromName(String? name) => switch (name) {
-  'mod' => MarketplaceKind.mod,
-  'dlc' => MarketplaceKind.dlc,
-  _ => null,
-};
+/// Product icons arrive as cloud-file references (`{id, name, mime_type}`),
+/// not as URLs: DistributionCenter stores the reference and the drive answers
+/// `/drive/files/{id}`. `--dart-define=MARKETPLACE_FILES_API_BASE_URL` points a
+/// build at another drive, the same way the marketplace host can be changed.
+const kMarketplaceFilesApiBaseUrl = String.fromEnvironment(
+  'MARKETPLACE_FILES_API_BASE_URL',
+  defaultValue: 'https://api.solian.app',
+);
 
 /// Who published a marketplace product, as the API names it.
 @immutable
@@ -156,9 +157,14 @@ class MarketplaceRelease {
 
   /// The artifact a GroovyBox install downloads: the platform-independent
   /// package when the feed names one, otherwise the only file published.
+  ///
+  /// A plugin package is published as `universal` on some feeds and `any` on
+  /// others; both mean "this one runs everywhere", so both are accepted.
   MarketplaceArtifact? get universalArtifact {
     for (final artifact in artifacts) {
-      if (artifact.platform == 'universal') return artifact;
+      if (artifact.platform == 'universal' || artifact.platform == 'any') {
+        return artifact;
+      }
     }
     return artifacts.length == 1 ? artifacts.first : null;
   }
@@ -180,7 +186,7 @@ class MarketplaceRelease {
   }
 }
 
-/// One mod or DLC listed for the parent app.
+/// One plugin listed for the parent app.
 @immutable
 class MarketplaceProduct {
   const MarketplaceProduct({
@@ -188,10 +194,10 @@ class MarketplaceProduct {
     this.slug = '',
     this.name = '',
     this.description = '',
-    this.kind,
     this.pluginId = '',
     this.tags = const [],
     this.iconUrl,
+    this.iconIsSvg = false,
     this.publisher,
     this.latest,
   });
@@ -200,13 +206,20 @@ class MarketplaceProduct {
   final String slug;
   final String name;
   final String description;
-  final MarketplaceKind? kind;
 
   /// The manifest id the package installs under, when the publisher set one.
   /// This is what [PluginHost.knows] checks to mark an installed row.
   final String pluginId;
   final List<String> tags;
+
+  /// The product's mark, resolved from the feed's cloud-file reference.
   final String? iconUrl;
+
+  /// Whether [iconUrl] is an SVG rather than a raster image.
+  ///
+  /// The drive URL carries no extension, so this comes from the reference's
+  /// own MIME type; a raster decoder cannot paint those bytes.
+  final bool iconIsSvg;
   final MarketplacePublisher? publisher;
 
   /// The newest stable release, or null when nothing is published yet.
@@ -216,19 +229,31 @@ class MarketplaceProduct {
     final product = json['product'];
     final body = product is Map ? product : json;
     final icon = body['icon'];
+    final iconId = icon is Map ? _text(icon['id']) : null;
+    final iconMimeType = icon is Map ? _text(icon['mime_type']) ?? '' : '';
+    final iconName = icon is Map ? _text(icon['name']) ?? '' : '';
+    final iconUrl =
+        (icon is Map ? _text(icon['url']) : null) ??
+        (iconId == null
+            ? null
+            : '$kMarketplaceFilesApiBaseUrl/drive/files/$iconId');
+    final iconIsSvg =
+        iconMimeType.toLowerCase().contains('svg') ||
+        iconName.toLowerCase().endsWith('.svg') ||
+        (iconUrl?.toLowerCase().endsWith('.svg') ?? false);
     return MarketplaceProduct(
       id: '${body['id'] ?? ''}',
       slug: '${body['slug'] ?? ''}',
       name: '${body['name'] ?? ''}',
       description: '${body['description'] ?? ''}',
-      kind: marketplaceKindFromName('${body['kind'] ?? ''}'),
       pluginId: '${body['plugin_id'] ?? ''}',
       tags: [
         for (final tag
             in body['tags'] is List ? body['tags'] as List : const [])
           if (tag is String && tag.trim().isNotEmpty) tag.trim(),
       ],
-      iconUrl: icon is Map ? _text(icon['url']) : null,
+      iconUrl: iconUrl,
+      iconIsSvg: iconIsSvg,
       publisher: json['publisher'] is Map
           ? MarketplacePublisher.fromJson(json['publisher'])
           : null,
@@ -239,32 +264,55 @@ class MarketplaceProduct {
   }
 }
 
-/// One page of the "both kinds" listing.
+/// The installed plugin [product] publishes, or null when it is not installed.
 ///
-/// The API has no kind-agnostic query, so an "everything" page is one page of
-/// mods and one of DLCs fetched at the same offset and merged. The two totals
-/// travel with it: the browse page keeps loading while either feed still has
-/// rows past [offset].
-@immutable
-class MarketplaceAllPage {
-  const MarketplaceAllPage({
-    required this.items,
-    required this.modTotal,
-    required this.dlcTotal,
-    this.offset = 0,
-  });
+/// The feed's `plugin_id` is authoritative when it is set. Otherwise the
+/// package name carries the manifest id: `tool/bundle_plugin.dart` writes
+/// `<pluginId>-<version>.zip`, so an installed plugin whose id names the
+/// artifact is the copy this product updates.
+PluginInstance? installedPluginFor(
+  MarketplaceProduct product,
+  Iterable<PluginInstance> installed,
+) {
+  final declared = product.pluginId.trim();
+  if (declared.isNotEmpty) {
+    for (final plugin in installed) {
+      if (plugin.manifest.id == declared) return plugin;
+    }
+  }
+  final latest = product.latest;
+  final fileName = latest?.universalArtifact?.fileName.trim() ?? '';
+  if (latest == null || fileName.isEmpty) return null;
+  for (final plugin in installed) {
+    final id = plugin.manifest.id;
+    if (fileName == '$id-${latest.version}.zip' || fileName == '$id.zip') {
+      return plugin;
+    }
+  }
+  return null;
+}
 
-  /// Mods first: they are the kind this app can actually install.
-  final List<MarketplaceProduct> items;
+/// Whether [product]'s latest release is newer than the installed copy.
+///
+/// Only a semver pair can answer this; a hand-built version string is treated
+/// as up to date rather than offering an update that might move it backwards.
+bool marketplaceUpdateAvailable(
+  MarketplaceProduct product,
+  Iterable<PluginInstance> installed,
+) {
+  final copy = installedPluginFor(product, installed);
+  final latest = _parseVersion(product.latest?.version.trim() ?? '');
+  final current = _parseVersion(copy?.manifest.version.trim() ?? '');
+  if (copy == null || latest == null || current == null) return false;
+  return latest.compareTo(current) > 0;
+}
 
-  final int modTotal;
-  final int dlcTotal;
-  final int offset;
-
-  int get total => modTotal + dlcTotal;
-
-  bool get hasMore =>
-      offset + items.length < total || offset < modTotal || offset < dlcTotal;
+Version? _parseVersion(String value) {
+  try {
+    return Version.parse(value);
+  } on FormatException {
+    return null;
+  }
 }
 
 /// One page of a listing, in the envelope the API answers with.
@@ -303,41 +351,23 @@ class PluginMarketplace {
   final String baseUrl;
   final Dio _dio;
 
-  /// Lists one kind of child product of [kMarketplaceParentSlug].
+  /// Lists the plugins published for [kMarketplaceParentProductId].
   ///
-  /// The API does not answer a kind-agnostic list, so the browse page calls
-  /// this once per kind (see [listAll]).
-  Future<MarketplacePage> list({
-    required MarketplaceKind kind,
-    int limit = 20,
-    int offset = 0,
-  }) async {
+  /// `kind=plugin` is what keeps the listing to what this app can install:
+  /// the endpoint also carries apps, mods and DLC, and none of those is a
+  /// plugin package. A product id under `parent` is required; the product's
+  /// slug answers 404.
+  Future<MarketplacePage> list({int limit = 20, int offset = 0}) async {
     final response = await _dio.get<Map<String, dynamic>>(
       '$baseUrl/api/marketplace/apps',
       queryParameters: {
-        'kind': kind.name,
-        'parent': kMarketplaceParentSlug,
+        'kind': 'plugin',
+        'parent': kMarketplaceParentProductId,
         'limit': limit,
         'offset': offset,
       },
     );
     return _pageFrom(response.data);
-  }
-
-  /// Both kinds, fetched together and merged. See [MarketplaceAllPage] for
-  /// why the page carries two totals.
-  Future<MarketplaceAllPage> listAll({int limit = 20, int offset = 0}) async {
-    final results = await Future.wait([
-      list(kind: MarketplaceKind.mod, limit: limit, offset: offset),
-      list(kind: MarketplaceKind.dlc, limit: limit, offset: offset),
-    ]);
-    // Mods first: they are the kind this app can actually install.
-    return MarketplaceAllPage(
-      items: [...results[0].items, ...results[1].items],
-      modTotal: results[0].total,
-      dlcTotal: results[1].total,
-      offset: offset,
-    );
   }
 
   /// One product by id, for a detail view opened from a stale row.
@@ -410,9 +440,9 @@ class MarketplaceChecksumException implements Exception {
 /// applies.
 ///
 /// Returns true when a plugin was installed. A ZIP without a usable manifest
-/// installs nothing: today the only thing this app can consume is a plugin
-/// package, so a DLC (or a mod packaged any other way) is reported as
-/// unsupported rather than half-installed.
+/// installs nothing: the only thing this app can consume is a plugin package,
+/// so anything packaged another way is reported as unsupported rather than
+/// half-installed.
 Future<bool> installPackageZip(List<int> bytes, PluginHost host) async {
   if (bytes.isEmpty) return false;
   final Archive archive;
@@ -441,7 +471,7 @@ Future<bool> installPackageZip(List<int> bytes, PluginHost host) async {
       if (!File(p.join(source, 'manifest.json')).existsSync()) {
         debugPrint(
           '[Marketplace] Package has no manifest.json; '
-          'only plugin packages can be installed (DLC is not supported yet)',
+          'only plugin packages can be installed',
         );
         return false;
       }

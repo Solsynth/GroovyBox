@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/library/plugins/marketplace.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
+import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -81,6 +82,8 @@ List<int> _package({
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('PluginMarketplace', () {
     test('lists children with the query the API expects', () async {
       final client = Dio()
@@ -94,10 +97,14 @@ void main() {
                     'slug': 'kugou-mod',
                     'name': 'Kugou for GroovyBox',
                     'description': 'Kugou in the player.',
-                    'kind': 'mod',
+                    'kind': 'plugin',
                     'plugin_id': 'dev.groovybox.kugou',
                     'tags': ['music'],
-                    'icon': {'url': 'https://cdn.test/icon.png'},
+                    'icon': {
+                      'id': 'icon-file-1',
+                      'name': 'icon.svg',
+                      'mime_type': 'image/svg+xml',
+                    },
                   },
                   'publisher': {'id': 'u1', 'name': 'sheep', 'nick': 'Sheep'},
                   'latest': {
@@ -108,7 +115,7 @@ void main() {
                     'artifacts': [
                       {
                         'id': 'a1',
-                        'platform': 'universal',
+                        'platform': 'any',
                         'architecture': 'any',
                         'file_name': 'kugou.zip',
                         'download_url': 'https://cdn.test/kugou.zip',
@@ -134,18 +141,23 @@ void main() {
         baseUrl: 'https://dx.test',
       );
 
-      final page = await marketplace.list(kind: MarketplaceKind.mod);
+      final page = await marketplace.list();
 
       final request = client.httpClientAdapter as _StubDio;
       expect(request.requests.single.uri.path, '/api/marketplace/apps');
       expect(request.requests.single.uri.queryParameters, {
-        'kind': 'mod',
-        'parent': kMarketplaceParentSlug,
+        'kind': 'plugin',
+        'parent': kMarketplaceParentProductId,
         'limit': '20',
         'offset': '0',
       });
       expect(page.total, 1);
       expect(page.items.single.pluginId, 'dev.groovybox.kugou');
+      expect(
+        page.items.single.iconUrl,
+        '$kMarketplaceFilesApiBaseUrl/drive/files/icon-file-1',
+      );
+      expect(page.items.single.iconIsSvg, isTrue);
       expect(page.items.single.publisher?.displayName, 'Sheep');
       expect(
         page.items.single.latest?.universalArtifact?.fileName,
@@ -203,6 +215,58 @@ void main() {
     });
   });
 
+  group('marketplace updates', () {
+    MarketplaceProduct product({
+      String version = '1.1.0',
+      String fileName = 'dev.groovybox.example-1.1.0.zip',
+      String pluginId = '',
+    }) => MarketplaceProduct(
+      id: 'p1',
+      pluginId: pluginId,
+      latest: MarketplaceRelease(
+        id: 'r1',
+        version: version,
+        artifacts: [
+          MarketplaceArtifact(id: 'a1', platform: 'any', fileName: fileName),
+        ],
+      ),
+    );
+
+    PluginInstance installed(String id, String version) => PluginInstance(
+      manifest: PluginManifest(id: id, name: 'Plugin', version: version),
+      directoryPath: '/tmp/$id',
+    );
+
+    test('matches an artifact named after the installed plugin', () {
+      final copy = installed('dev.groovybox.example', '1.0.0');
+      expect(installedPluginFor(product(), [copy]), same(copy));
+      expect(marketplaceUpdateAvailable(product(), [copy]), isTrue);
+    });
+
+    test('matches a declared plugin id before the file name', () {
+      final copy = installed('dev.groovybox.example', '1.0.0');
+      expect(
+        installedPluginFor(
+          product(pluginId: 'dev.groovybox.example', fileName: 'renamed.zip'),
+          [copy],
+        ),
+        same(copy),
+      );
+    });
+
+    test('does not offer the installed version or a downgrade', () {
+      final same = installed('dev.groovybox.example', '1.1.0');
+      expect(marketplaceUpdateAvailable(product(), [same]), isFalse);
+      final newer = installed('dev.groovybox.example', '2.0.0');
+      expect(marketplaceUpdateAvailable(product(), [newer]), isFalse);
+    });
+
+    test('an unparseable version is treated as up to date', () {
+      final copy = installed('dev.groovybox.example', 'local-build');
+      expect(marketplaceUpdateAvailable(product(), [copy]), isFalse);
+    });
+  });
+
   group('installPackageZip', () {
     late Directory support;
 
@@ -230,6 +294,10 @@ void main() {
 
       expect(installed, isTrue);
       expect(host.knows('dev.groovybox.market'), isTrue);
+      // Installing loads the new plugin in the same pass: no second trip to
+      // the Reload row is needed before its providers exist.
+      expect(host.installed.single.state, PluginState.active);
+      expect(host.providers, hasLength(1));
       expect(
         Directory(p.join(support.path, 'plugins', 'dev.groovybox.market'))
             .existsSync(),

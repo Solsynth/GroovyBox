@@ -1,4 +1,5 @@
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/plugins/marketplace.dart';
@@ -6,17 +7,16 @@ import 'package:groovy_box/library/plugins/plugin_host.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Settings → Plugins → Browse marketplace.
 ///
-/// The marketplace lists the child products of GroovyBox on the same
-/// distribution service the release feed runs on: mods (plugin packages the
-/// app installs the same way a folder install does) and DLC (content, which
-/// this build can list but not yet consume). The API has no kind-agnostic
-/// listing, so the "all" filter is two requests merged — see
-/// [PluginMarketplace.listAll].
+/// The marketplace lists the plugin children of GroovyBox on the same
+/// distribution service the release feed runs on. Every row is a plugin
+/// package the app installs the same way a folder install does; the API's
+/// other product kinds (apps, mods, DLC) are not requested.
 ///
 /// The sheet lives inside the plugins section rather than the route table: it
 /// is the plugins section's own catalogue, opened like the other settings
@@ -43,21 +43,12 @@ class PluginMarketplaceSheet extends StatefulWidget {
   State<PluginMarketplaceSheet> createState() => _PluginMarketplaceSheetState();
 }
 
-/// Which children the list asks for. "All" merges the two the API supports.
-enum _KindFilter { all, mod, dlc }
-
 class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
-  _KindFilter _filter = _KindFilter.all;
   List<MarketplaceProduct> _items = const [];
   int _total = 0;
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
-
-  /// The per-kind totals behind the "all" filter, so "load more" knows when
-  /// both feeds have run out.
-  int _modTotal = 0;
-  int _dlcTotal = 0;
 
   PluginHost? get _host => PluginHost.instance;
 
@@ -73,7 +64,7 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
       _error = null;
     });
     try {
-      final page = await _fetch(_filter, 0);
+      final page = await widget.marketplace.list();
       if (!mounted) return;
       setState(() {
         _items = page.items;
@@ -89,53 +80,17 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
     }
   }
 
-  /// One first page for [filter], remembering the per-kind totals the "all"
-  /// merge needs to know whether more of either feed exists.
-  Future<MarketplacePage> _fetch(_KindFilter filter, int offset) async {
-    switch (filter) {
-      case _KindFilter.mod:
-        final page = await widget.marketplace.list(
-          kind: MarketplaceKind.mod,
-          offset: offset,
-        );
-        _modTotal = page.total;
-        return page;
-      case _KindFilter.dlc:
-        final page = await widget.marketplace.list(
-          kind: MarketplaceKind.dlc,
-          offset: offset,
-        );
-        _dlcTotal = page.total;
-        return page;
-      case _KindFilter.all:
-        final page = await widget.marketplace.listAll(offset: offset);
-        _modTotal = page.modTotal;
-        _dlcTotal = page.dlcTotal;
-        return MarketplacePage(
-          items: page.items,
-          total: page.total,
-          offset: offset,
-        );
-    }
-  }
-
-  bool get _hasMore {
-    if (_filter == _KindFilter.all) {
-      // The merged page knows both feeds' totals; the next page of either
-      // counts as more until both have run out.
-      return _items.length < _modTotal + _dlcTotal;
-    }
-    return _items.length < _total;
-  }
+  bool get _hasMore => _items.length < _total;
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      final page = await _fetch(_filter, _items.length);
+      final page = await widget.marketplace.list(offset: _items.length);
       if (!mounted) return;
       setState(() {
         _items = [..._items, ...page.items];
+        _total = page.total;
         _loadingMore = false;
       });
     } catch (error) {
@@ -182,30 +137,11 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
             SolSpace.xl,
             SolSpace.sm,
           ),
-          child: SegmentedButton<_KindFilter>(
-            segments: [
-              ButtonSegment(
-                value: _KindFilter.all,
-                icon: const Icon(Symbols.apps_rounded, size: 18),
-                label: Text('marketplaceKindAll'.tr()),
-              ),
-              ButtonSegment(
-                value: _KindFilter.mod,
-                icon: const Icon(Symbols.extension_rounded, size: 18),
-                label: Text('marketplaceKindMod'.tr()),
-              ),
-              ButtonSegment(
-                value: _KindFilter.dlc,
-                icon: const Icon(Symbols.deployed_code_rounded, size: 18),
-                label: Text('marketplaceKindDlc'.tr()),
-              ),
-            ],
-            selected: {_filter},
-            onSelectionChanged: (selection) {
-              if (selection.first == _filter) return;
-              setState(() => _filter = selection.first);
-              _load();
-            },
+          child: Text(
+            'marketplaceSubtitle'.tr(),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
         Expanded(
@@ -278,11 +214,22 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
           );
         }
         final item = _items[index];
+        final host = _host;
+        final installed = host == null
+            ? null
+            : installedPluginFor(item, host.installed);
         return Padding(
           padding: const EdgeInsets.only(bottom: SolSpace.sm),
           child: IslandCard(
             onTap: () => _openItem(item),
-            child: _ItemTile(item: item, installed: _isInstalled(item)),
+            child: _ItemTile(
+              item: item,
+              installed: installed != null,
+              installedVersion: installed?.manifest.version,
+              updateAvailable:
+                  host != null &&
+                  marketplaceUpdateAvailable(item, host.installed),
+            ),
           ),
         );
       },
@@ -310,9 +257,6 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
     );
   }
 
-  bool _isInstalled(MarketplaceProduct item) =>
-      item.pluginId.isNotEmpty && (_host?.knows(item.pluginId) ?? false);
-
   Future<void> _openItem(MarketplaceProduct item) async {
     // Refresh from the single-product endpoint so the detail sheet shows the
     // newest release and counts; the row's own snapshot is the fallback when
@@ -325,8 +269,9 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
     }
     if (!mounted) return;
     await MarketplaceItemSheet.show(context, widget.marketplace, detail);
-    // The install may have landed while the detail sheet was open; the row's
-    // installed state reads the host, so a rebuild is all it needs.
+    // An install or update may have landed while the detail sheet was open;
+    // the row's installed and update state read the host, so a rebuild is all
+    // it needs.
     if (mounted) setState(() {});
   }
 }
@@ -334,10 +279,17 @@ class _PluginMarketplaceSheetState extends State<PluginMarketplaceSheet> {
 /// One marketplace row: icon, name, publisher, a one-line description and the
 /// facts a reader checks before tapping.
 class _ItemTile extends StatelessWidget {
-  const _ItemTile({required this.item, required this.installed});
+  const _ItemTile({
+    required this.item,
+    required this.installed,
+    required this.installedVersion,
+    required this.updateAvailable,
+  });
 
   final MarketplaceProduct item;
   final bool installed;
+  final String? installedVersion;
+  final bool updateAvailable;
 
   @override
   Widget build(BuildContext context) {
@@ -346,10 +298,10 @@ class _ItemTile extends StatelessWidget {
     final latest = item.latest;
     final meta = [
       if (latest?.version.isNotEmpty ?? false) latest!.version,
-      if (item.kind != null)
-        item.kind == MarketplaceKind.mod
-            ? 'marketplaceKindMod'.tr()
-            : 'marketplaceKindDlc'.tr(),
+      if (updateAvailable)
+        'marketplaceUpdateAvailableShort'.tr(args: [installedVersion ?? '—']),
+      if (!updateAvailable && installed && installedVersion != null)
+        'marketplaceInstalledVersion'.tr(args: [installedVersion!]),
       if ((latest?.downloadCount ?? 0) > 0)
         'marketplaceDownloads'.tr(args: ['${latest!.downloadCount}']),
     ].join(' · ');
@@ -369,7 +321,9 @@ class _ItemTile extends StatelessWidget {
               ),
             ),
           ),
-          if (installed)
+          if (updateAvailable)
+            Icon(Symbols.system_update_rounded, size: 18, color: scheme.primary)
+          else if (installed)
             Icon(Symbols.check_circle_rounded, size: 18, color: scheme.primary),
         ],
       ),
@@ -416,6 +370,12 @@ class _ItemIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    Widget fallback() => Icon(
+      Symbols.extension_rounded,
+      size: size * 0.55,
+      color: scheme.onSurfaceVariant,
+    );
+    final url = item.iconUrl;
     return Container(
       width: size,
       height: size,
@@ -424,26 +384,29 @@ class _ItemIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(SolRadius.sm),
       ),
       clipBehavior: Clip.antiAlias,
-      child: item.iconUrl == null
-          ? Icon(
-              item.kind == MarketplaceKind.dlc
-                  ? Symbols.deployed_code_rounded
-                  : Symbols.extension_rounded,
-              size: size * 0.55,
-              color: scheme.onSurfaceVariant,
+      child: url == null
+          ? fallback()
+          // A plugin's mark is often an SVG. The raster decoder behind
+          // `CachedNetworkImage` cannot paint one, so the feed's MIME type
+          // chooses the renderer rather than the URL's extension — a drive
+          // URL (`/drive/files/<id>`) has none.
+          : item.iconIsSvg
+          ? SvgPicture.network(
+              url,
+              width: size,
+              height: size,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+              theme: SvgTheme(currentColor: scheme.onSurfaceVariant),
+              placeholderBuilder: (_) => fallback(),
+              errorBuilder: (_, _, _) => fallback(),
             )
           : CachedNetworkImage(
-              url: item.iconUrl,
+              url: url,
               width: size,
               height: size,
               fit: BoxFit.cover,
-              placeholder: Icon(
-                item.kind == MarketplaceKind.dlc
-                    ? Symbols.deployed_code_rounded
-                    : Symbols.extension_rounded,
-                size: size * 0.55,
-                color: scheme.onSurfaceVariant,
-              ),
+              placeholder: fallback(),
             ),
     );
   }
@@ -491,9 +454,22 @@ enum _InstallState { idle, installing, installed, failed }
 class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
   _InstallState _state = _InstallState.idle;
 
-  bool get _installed =>
-      widget.product.pluginId.isNotEmpty &&
-      (widget.host?.knows(widget.product.pluginId) ?? false);
+  PluginInstance? get _installedPlugin {
+    final host = widget.host;
+    return host == null
+        ? null
+        : installedPluginFor(widget.product, host.installed);
+  }
+
+  String? get _installedVersion => _installedPlugin?.manifest.version;
+
+  bool get _updateAvailable {
+    final host = widget.host;
+    return host != null &&
+        marketplaceUpdateAvailable(widget.product, host.installed);
+  }
+
+  bool get _installed => _installedPlugin != null;
 
   /// Installed either because the registry already holds it or because this
   /// sheet's own install just finished (a product whose feed carries no
@@ -549,6 +525,8 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
     final product = widget.product;
     final release = product.latest;
     final artifact = release?.universalArtifact;
+    final installedVersion = _installedVersion;
+    final updateAvailable = _updateAvailable;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -615,21 +593,29 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
                       spacing: SolSpace.sm,
                       runSpacing: SolSpace.sm,
                       children: [
-                        if (product.kind != null)
-                          _MetaChip(
-                            icon: product.kind == MarketplaceKind.mod
-                                ? Symbols.extension_rounded
-                                : Symbols.deployed_code_rounded,
-                            label:
-                                (product.kind == MarketplaceKind.mod
-                                        ? 'marketplaceKindMod'
-                                        : 'marketplaceKindDlc')
-                                    .tr(),
-                          ),
+                        _MetaChip(
+                          icon: Symbols.extension_rounded,
+                          label: 'marketplaceKindPlugin'.tr(),
+                        ),
                         if (release != null && release.version.isNotEmpty)
                           _MetaChip(
                             icon: Symbols.tag_rounded,
                             label: release.version,
+                          ),
+                        if (installedVersion != null &&
+                            installedVersion.isNotEmpty)
+                          _MetaChip(
+                            icon: Symbols.check_circle_rounded,
+                            label: 'marketplaceInstalledVersion'.tr(
+                              args: [installedVersion],
+                            ),
+                          ),
+                        if (updateAvailable && release != null)
+                          _MetaChip(
+                            icon: Symbols.system_update_rounded,
+                            label: 'marketplaceUpdateAvailable'.tr(
+                              args: [installedVersion ?? '—', release.version],
+                            ),
                           ),
                         if ((artifact?.size ?? 0) > 0)
                           _MetaChip(
@@ -731,8 +717,8 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
                 child: FilledButton.icon(
                   onPressed:
                       release == null ||
-                          _done ||
-                          _state == _InstallState.installing
+                          _state == _InstallState.installing ||
+                          (_done && !updateAvailable)
                       ? null
                       : _install,
                   icon: _state == _InstallState.installing
@@ -744,11 +730,19 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
                       : Icon(
                           _state == _InstallState.failed
                               ? Symbols.error_rounded
+                              : updateAvailable
+                              ? Symbols.system_update_rounded
+                              : _done
+                              ? Symbols.check_circle_rounded
                               : Symbols.download_rounded,
                           size: 18,
                         ),
                   label: Text(
-                    _done
+                    _state == _InstallState.failed
+                        ? 'marketplaceRetryInstall'.tr()
+                        : updateAvailable
+                        ? 'marketplaceUpdate'.tr()
+                        : _done
                         ? 'marketplaceInstalled'.tr()
                         : switch (_state) {
                             _InstallState.idle => 'marketplaceInstall'.tr(),

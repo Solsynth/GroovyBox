@@ -77,6 +77,20 @@ enum DesktopLyricsShadow {
       Shadow(color: Color(0xCC000000), blurRadius: 12, offset: Offset(0, 2)),
     ],
   };
+
+  /// [secondaryShadows] as decoration shadows.
+  ///
+  /// Non-text marks such as the interlude dots are small like the secondary
+  /// lyric line, so they share its shadow intensity and stay legible over
+  /// arbitrary desktop content.
+  List<BoxShadow> get secondaryBoxShadows => [
+    for (final shadow in secondaryShadows)
+      BoxShadow(
+        color: shadow.color,
+        blurRadius: shadow.blurRadius,
+        offset: shadow.offset,
+      ),
+  ];
 }
 
 /// Curated text color presets for desktop lyrics.

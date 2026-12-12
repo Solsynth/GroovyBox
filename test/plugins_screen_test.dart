@@ -191,6 +191,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a plugin installed while the section is open appears at once', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    PathProviderPlatform.instance = _FakePathProvider(
+      Directory.systemTemp.createTempSync('groovybox_plugin_live_'),
+    );
+    final host = PluginHost();
+    PluginHost.instance = host;
+    await tester.runAsync(host.boot);
+    addTearDown(() {
+      host.controller.dispose();
+      PluginHost.instance = null;
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: createAppThemeSet().light,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: PluginsSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(LibraryIcon), findsNothing);
+
+    // The install itself is real file copying and a JS sandbox, so it runs
+    // outside the widget test's fake clock — and the section is already
+    // mounted, the way it is when the marketplace sheet sits over Settings.
+    final installed = await tester.runAsync(
+      () => host.installFromFolder(
+        p.join(Directory.current.path, 'plugins', 'kugou'),
+      ),
+    );
+    expect(installed, isTrue);
+    await tester.pump();
+
+    expect(find.byType(LibraryIcon), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an installed plugin appears in the picker and connects', (
     tester,
   ) async {

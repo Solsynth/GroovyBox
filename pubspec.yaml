@@ -85,6 +85,9 @@ dependencies:
   marqueer: ^2.7.0
   package_info_plus: ^10.2.2
   wakelock_plus: ^1.8.2
+  # Plugin marketplace: compares an installed plugin's manifest version with
+  # the version published on the release feed.
+  pub_semver: ^2.2.1
   # The update check reports the device's OS version to the release feed, and
   # picks its architecture from the supported ABI list on Android.
   device_info_plus: ^13.3.0
