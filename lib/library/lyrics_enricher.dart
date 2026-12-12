@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:kana_kit/kana_kit.dart';
 import 'package:kuromoji/kuromoji.dart';
 // ignore: implementation_imports
@@ -108,6 +110,40 @@ class LyricsEnricher {
     if (Zone.current != Zone.root) return;
     _tokenizerReleaseTimer?.cancel();
     _tokenizerReleaseTimer = Timer(_tokenizerIdleTimeout, releaseDictionaries);
+  }
+
+  /// Native macOS/iOS Japanese romanizer backed by OS `CFStringTokenizer`.
+  /// Uses system-shared linguistic data (~0 MB app RAM) instead of loading
+  /// Kuromoji's ~23 MB embedded dictionary into Dart heap.
+  static const _nativeRomanizerChannel = MethodChannel(
+    'dev.solsynth.groovybox/romanizer',
+  );
+
+  static bool get _supportsNativeJapaneseRomanizer =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  static Future<List<String>?> _romanizeJapaneseNative(
+    List<String> lines,
+  ) async {
+    if (!_supportsNativeJapaneseRomanizer || lines.isEmpty) return null;
+    try {
+      final result = await _nativeRomanizerChannel.invokeListMethod<String>(
+        'romanizeJapaneseBatch',
+        lines,
+      );
+      if (result != null && result.length == lines.length) {
+        return result;
+      }
+    } on MissingPluginException {
+      // Widget/unit tests without a Darwin host runner fall back to Kuromoji.
+    } on PlatformException {
+      // Fall back to Kuromoji if the platform call fails.
+    } catch (_) {
+      // Binding not initialized (pure Dart unit test): fall back to Kuromoji.
+    }
+    return null;
   }
 
   /// Releases the in-memory Kuromoji dictionary so the Dart VM can reclaim its
@@ -412,13 +448,13 @@ class LyricsEnricher {
 
     final songLang = lyrics.language ?? detectLanguage(lyrics.lines);
 
-    // Determine which lines actually need CJK romanization so English songs
-    // and already-romanized lyrics never pay to load Kuromoji (~150 MB heap)
-    // or spawn a worker isolate.
-    var needsAnyRomanization = false;
-    var needsJapanese = false;
-    var needsOtherCjk = false;
-    for (final line in lyrics.lines) {
+    // Partition lines that actually need CJK romanization so English songs
+    // and already-romanized lyrics never pay for any dictionary or isolate.
+    final japaneseIndices = <int>[];
+    final japaneseTexts = <String>[];
+    final otherCjkIndices = <int>[];
+    for (var i = 0; i < lyrics.lines.length; i++) {
+      final line = lyrics.lines[i];
       if (line.pronunciation != null) continue;
       final trimmed = line.text.trim();
       if (trimmed.isEmpty ||
@@ -426,15 +462,15 @@ class LyricsEnricher {
           !hasCjk(trimmed)) {
         continue;
       }
-      needsAnyRomanization = true;
       if (songLang == 'ja' || _kanaRegex.hasMatch(trimmed)) {
-        needsJapanese = true;
+        japaneseIndices.add(i);
+        japaneseTexts.add(trimmed);
       } else {
-        needsOtherCjk = true;
+        otherCjkIndices.add(i);
       }
     }
 
-    if (!needsAnyRomanization) {
+    if (japaneseIndices.isEmpty && otherCjkIndices.isEmpty) {
       return Lyrics(
         lines: [for (final line in lyrics.lines) _withoutDuplicates(line)],
         synced: lyrics.synced,
@@ -444,28 +480,59 @@ class LyricsEnricher {
       );
     }
 
-    // Romanization for CJK lines only (and clean up any identical
-    // pronunciations). Short workloads stay inline; heavy ones — a whole
-    // page of CJK lines, or a single huge line — run on a background
-    // isolate so a lyric pane loading never holds the UI isolate. The
-    // dictionaries are built there because statics do not cross an isolate
-    // boundary, and no release timer is armed on the short-lived isolate.
-    Future<List<LyricLine>> romanizeAll({required bool onMainIsolate}) async {
-      if (needsJapanese) {
-        await _ensureJapaneseTokenizer(scheduleRelease: onMainIsolate);
+    final updated = List<LyricLine>.from(lyrics.lines);
+
+    // Japanese: prefer Apple's native CFStringTokenizer on macOS/iOS (~0 MB
+    // app RAM). Elsewhere, always run Kuromoji in a short-lived worker isolate
+    // so its ~23 MB top-level dictionary globals and ~150 MB heap are torn down
+    // as soon as the song finishes instead of pinning memory on the main
+    // isolate.
+    if (japaneseIndices.isNotEmpty) {
+      final nativeReadings = await _romanizeJapaneseNative(japaneseTexts);
+      final List<String> readings;
+      if (nativeReadings != null) {
+        readings = nativeReadings;
+      } else if (Zone.current == Zone.root || _needsIsolate(lyrics.lines)) {
+        readings = await Isolate.run<List<String>>(() async {
+          await _ensureJapaneseTokenizer(scheduleRelease: false);
+          return [for (final text in japaneseTexts) romanizeJapanese(text)];
+        });
+      } else {
+        await _ensureJapaneseTokenizer(scheduleRelease: false);
+        readings = [for (final text in japaneseTexts) romanizeJapanese(text)];
       }
-      if (needsOtherCjk) {
-        await _ensureTextRomanizer();
+      for (var i = 0; i < japaneseIndices.length; i++) {
+        final idx = japaneseIndices[i];
+        final line = updated[idx];
+        final romanClean = readings[i].trim();
+        final lowerText = line.text.trim().toLowerCase();
+        if (romanClean.isNotEmpty && romanClean.toLowerCase() != lowerText) {
+          updated[idx] = line.withLayers(pronunciation: romanClean);
+        }
       }
-      return [for (final line in lyrics.lines) _romanize(line, songLang)];
     }
 
-    final withPronunciation = _needsIsolate(lyrics.lines)
-        ? await Isolate.run(() => romanizeAll(onMainIsolate: false))
-        : await romanizeAll(onMainIsolate: true);
+    // Chinese / Korean: uses the lightweight TextRomanizer (~200 KB).
+    if (otherCjkIndices.isNotEmpty) {
+      Future<List<LyricLine>> romanizeOther() async {
+        await _ensureTextRomanizer();
+        final out = List<LyricLine>.from(updated);
+        for (final idx in otherCjkIndices) {
+          out[idx] = _romanize(out[idx], songLang);
+        }
+        return out;
+      }
+
+      final withOther = _needsIsolate(updated)
+          ? await Isolate.run(romanizeOther)
+          : await romanizeOther();
+      for (final idx in otherCjkIndices) {
+        updated[idx] = withOther[idx];
+      }
+    }
 
     return Lyrics(
-      lines: [for (final line in withPronunciation) _withoutDuplicates(line)],
+      lines: [for (final line in updated) _withoutDuplicates(line)],
       synced: lyrics.synced,
       language: songLang,
       translationLanguage: lyrics.translationLanguage,

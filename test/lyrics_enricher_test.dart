@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/lyrics_enricher.dart';
@@ -157,6 +159,41 @@ void main() {
       // Generous bound: the point is it returns, not how fast.
       expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
       expect(enriched.lines.single.pronunciation, isNull);
+    });
+
+    test('uses native Darwin romanizer channel when available', () async {
+      const channel = MethodChannel('dev.solsynth.groovybox/romanizer');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'romanizeJapaneseBatch') {
+          return ['shizuka ni', 'sakura ga saku'];
+        }
+        return null;
+      });
+      final previousPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = previousPlatform;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+
+      final lyrics = const Lyrics(
+        lines: [
+          LyricLine(Duration(seconds: 1), '静かに'),
+          LyricLine(Duration(seconds: 2), '桜が咲く'),
+        ],
+        synced: true,
+      );
+
+      final enriched = await enricher.addPronunciation(lyrics);
+      expect(calls, hasLength(1));
+      expect(calls.single.method, 'romanizeJapaneseBatch');
+      expect(calls.single.arguments, ['静かに', '桜が咲く']);
+      expect(enriched.lines[0].pronunciation, 'shizuka ni');
+      expect(enriched.lines[1].pronunciation, 'sakura ga saku');
     });
   });
 }
