@@ -645,6 +645,66 @@
             return session;
           };
         }
+
+        if (window.HTMLMediaElement && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.setMediaKeys === 'function') {
+          const origSetMK = HTMLMediaElement.prototype.setMediaKeys;
+          HTMLMediaElement.prototype.setMediaKeys = function (mk) {
+            diag('media setMediaKeys ' + (mk ? 'attach' : 'clear'));
+            return origSetMK.apply(this, arguments).then(function (r) {
+              diag('media setMediaKeys ok');
+              return r;
+            }, function (err) {
+              diag('media setMediaKeys FAILED: ' + ((err && (err.name + ': ' + err.message)) || String(err)));
+              throw err;
+            });
+          };
+        }
+
+        if (window.MediaSource && MediaSource.prototype && typeof MediaSource.prototype.addSourceBuffer === 'function') {
+          const origAddSB = MediaSource.prototype.addSourceBuffer;
+          MediaSource.prototype.addSourceBuffer = function (mime) {
+            diag('mse addSourceBuffer mime=' + mime + ' msState=' + this.readyState);
+            const sb = origAddSB.apply(this, arguments);
+            let appendCount = 0;
+            try {
+              sb.addEventListener('error', function () {
+                diag('mse sb error count=' + appendCount);
+              });
+              sb.addEventListener('abort', function () {
+                diag('mse sb abort count=' + appendCount);
+              });
+              sb.addEventListener('updateend', function () {
+                if (appendCount <= 3) {
+                  let ranges = '';
+                  try {
+                    const b = sb.buffered;
+                    const r = [];
+                    for (let i = 0; i < b.length; i++) r.push(b.start(i).toFixed(1) + '-' + b.end(i).toFixed(1));
+                    ranges = r.join(',');
+                  } catch (_) {}
+                  diag('mse sb updateend #' + appendCount + ' buffered=[' + ranges + ']');
+                }
+              });
+              const origAppend = sb.appendBuffer;
+              if (typeof origAppend === 'function') {
+                sb.appendBuffer = function (data) {
+                  appendCount++;
+                  const len = data && typeof data.byteLength === 'number' ? data.byteLength : -1;
+                  if (appendCount <= 3) {
+                    diag('mse sb appendBuffer #' + appendCount + ' bytes=' + len);
+                  }
+                  try {
+                    return origAppend.apply(this, arguments);
+                  } catch (err) {
+                    diag('mse sb appendBuffer THREW: ' + ((err && (err.name + ': ' + err.message)) || String(err)));
+                    throw err;
+                  }
+                };
+              }
+            } catch (_) {}
+            return sb;
+          };
+        }
       }
 
       attachDiagnostics();
