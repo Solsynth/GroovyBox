@@ -337,13 +337,19 @@
           for (let i = 0; i < els.length; i++) {
             const el = els[i];
             const errCode = el.error ? el.error.code : 0;
+            const rawSrc = el.currentSrc || el.src || '';
+            const srcScheme = rawSrc ? rawSrc.split(':')[0] : 'empty';
+            const bufLen = el.buffered ? el.buffered.length : 0;
+            const bufEnd = bufLen > 0 ? Number(el.buffered.end(bufLen - 1)).toFixed(1) : '0';
             parts.push(
               el.tagName.toLowerCase() +
-              '[paused=' + el.paused +
+              '[src=' + srcScheme +
+              ',paused=' + el.paused +
               ',muted=' + el.muted +
               ',vol=' + el.volume +
               ',rs=' + el.readyState +
               ',ns=' + el.networkState +
+              ',buf=' + bufEnd +
               ',t=' + Number(el.currentTime || 0).toFixed(1) +
               '/' + (isFinite(el.duration) ? Number(el.duration).toFixed(1) : String(el.duration)) +
               (errCode ? ',err=' + errCode : '') +
@@ -486,6 +492,162 @@
             'Music subscription on this account and a DRM-capable browser view.',
         });
       }
+
+      function attachDiagnostics() {
+        if (window.__mkDiagAttached) return;
+        window.__mkDiagAttached = true;
+
+        function diag(msg) {
+          emitEvent('ERROR', { code: 'DIAGNOSTIC', message: msg });
+        }
+
+        function shortUrl(raw) {
+          try {
+            const u = new URL(String(raw || ''), location.href);
+            return u.host + u.pathname;
+          } catch (_) {
+            return String(raw || '').slice(0, 120);
+          }
+        }
+
+        function isPlaybackUrl(url) {
+          return /webPlayback|acquireWebPlaybackLicense|\.m3u8|itunes\.apple\.com|mzstatic\.com/i.test(url);
+        }
+
+        function summarizePlaybackJson(text) {
+          try {
+            const j = JSON.parse(text);
+            const parts = [];
+            if (typeof j.status !== 'undefined') parts.push('status=' + j.status);
+            if (typeof j.errorCode !== 'undefined') parts.push('errorCode=' + j.errorCode);
+            if (j.failureType) parts.push('failureType=' + j.failureType);
+            if (j.customerMessage) parts.push('msg=' + String(j.customerMessage).slice(0, 80));
+            if (Array.isArray(j.songList)) parts.push('songs=' + j.songList.length);
+            if (j.license) parts.push('hasLicense=true');
+            return parts.join(',');
+          } catch (_) {
+            return '';
+          }
+        }
+
+        ['error', 'warn'].forEach(function (level) {
+          const orig = console[level];
+          if (typeof orig !== 'function') return;
+          console[level] = function () {
+            try {
+              const text = Array.prototype.map.call(arguments, function (a) {
+                if (a instanceof Error) return a.name + ': ' + a.message;
+                if (typeof a === 'object' && a !== null) {
+                  try { return JSON.stringify(a).slice(0, 200); } catch (_) { return String(a); }
+                }
+                return String(a);
+              }).join(' ').slice(0, 300);
+              diag('console.' + level + ': ' + text);
+            } catch (_) {}
+            return orig.apply(console, arguments);
+          };
+        });
+
+        if (typeof window.fetch === 'function') {
+          const origFetch = window.fetch;
+          window.fetch = function (input, init) {
+            const rawUrl = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+            const method = (init && init.method) || (input && input.method) || 'GET';
+            const url = shortUrl(rawUrl);
+            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl);
+            return origFetch.apply(this, arguments).then(function (res) {
+              if (interesting || res.status >= 400) {
+                if (/webPlayback|acquireWebPlaybackLicense/i.test(rawUrl)) {
+                  res.clone().text().then(function (txt) {
+                    const summary = summarizePlaybackJson(txt);
+                    diag('fetch ' + method + ' ' + url + ' -> ' + res.status + (summary ? ' (' + summary + ')' : ''));
+                  }).catch(function () {
+                    diag('fetch ' + method + ' ' + url + ' -> ' + res.status);
+                  });
+                } else {
+                  diag('fetch ' + method + ' ' + url + ' -> ' + res.status);
+                }
+              }
+              return res;
+            }, function (err) {
+              if (interesting || isPlaybackUrl(rawUrl)) {
+                diag('fetch ' + method + ' ' + url + ' FAILED: ' + ((err && err.message) || String(err)));
+              }
+              throw err;
+            });
+          };
+        }
+
+        if (typeof window.XMLHttpRequest === 'function') {
+          const origOpen = XMLHttpRequest.prototype.open;
+          const origSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function (method, url) {
+            this.__mkMethod = method;
+            this.__mkUrl = String(url || '');
+            return origOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function () {
+            const xhr = this;
+            const rawUrl = xhr.__mkUrl || '';
+            const interesting = /webPlayback|acquireWebPlaybackLicense|\.m3u8/i.test(rawUrl);
+            if (interesting || isPlaybackUrl(rawUrl)) {
+              xhr.addEventListener('loadend', function () {
+                if (interesting || xhr.status === 0 || xhr.status >= 400) {
+                  const summary = (/webPlayback|acquireWebPlaybackLicense/i.test(rawUrl) && typeof xhr.responseText === 'string')
+                    ? summarizePlaybackJson(xhr.responseText)
+                    : '';
+                  diag('xhr ' + (xhr.__mkMethod || 'GET') + ' ' + shortUrl(rawUrl) + ' -> ' + xhr.status + (summary ? ' (' + summary + ')' : ''));
+                }
+              });
+            }
+            return origSend.apply(this, arguments);
+          };
+        }
+
+        if (window.MediaKeys && MediaKeys.prototype && typeof MediaKeys.prototype.createSession === 'function') {
+          const origCreateSession = MediaKeys.prototype.createSession;
+          MediaKeys.prototype.createSession = function () {
+            const session = origCreateSession.apply(this, arguments);
+            try {
+              session.addEventListener('message', function (ev) {
+                diag('eme session message type=' + (ev && ev.messageType) + ' bytes=' + (ev && ev.message ? ev.message.byteLength : 0));
+              });
+              session.addEventListener('keystatuseschange', function () {
+                const statuses = [];
+                try {
+                  session.keyStatuses.forEach(function (status) { statuses.push(status); });
+                } catch (_) {}
+                diag('eme keystatuses=' + statuses.join(','));
+              });
+              const origGen = session.generateRequest;
+              if (typeof origGen === 'function') {
+                session.generateRequest = function (initDataType, initData) {
+                  diag('eme generateRequest type=' + initDataType + ' bytes=' + (initData ? initData.byteLength : 0));
+                  return origGen.apply(this, arguments).catch(function (err) {
+                    diag('eme generateRequest FAILED: ' + ((err && (err.name + ': ' + err.message)) || String(err)));
+                    throw err;
+                  });
+                };
+              }
+              const origUpdate = session.update;
+              if (typeof origUpdate === 'function') {
+                session.update = function (response) {
+                  return origUpdate.apply(this, arguments).then(function (r) {
+                    diag('eme update ok bytes=' + (response ? response.byteLength : 0));
+                    return r;
+                  }, function (err) {
+                    diag('eme update FAILED: ' + ((err && (err.name + ': ' + err.message)) || String(err)));
+                    throw err;
+                  });
+                };
+              }
+            } catch (_) {}
+            return session;
+          };
+        }
+      }
+
+      attachDiagnostics();
 
       function attachListeners(music) {
         if (listenersAttached) return;
