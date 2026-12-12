@@ -194,7 +194,14 @@ std::string EncodableToJson(const flutter::EncodableValue& value) {
 LRESULT CALLBACK MusicKitHostWndProc(HWND hwnd, UINT msg, WPARAM wparam,
                                      LPARAM lparam) {
   if (msg == WM_CLOSE) {
-    ShowWindow(hwnd, SW_HIDE);
+    SetWindowLongW(hwnd, GWL_STYLE, WS_POPUP);
+    SetWindowLongW(hwnd, GWL_EXSTYLE,
+                   WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                       WS_EX_NOACTIVATE);
+    SetLayeredWindowAttributes(hwnd, 0, 1, LWA_ALPHA);
+    SetWindowPos(hwnd, nullptr, 0, 0, 2, 2,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     return 0;
   }
   return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -317,24 +324,42 @@ std::wstring MusicKitPlugin::ResolvePlayerAssetDirectory() const {
 }
 
 void MusicKitPlugin::ShowAuthWindow(bool show) {
+  auth_window_visible_ = show;
   if (!host_hwnd_) return;
   if (show) {
     const int width = 520;
     const int height = 680;
     const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
     const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
+    SetWindowLongW(host_hwnd_, GWL_STYLE, WS_OVERLAPPEDWINDOW);
+    SetWindowLongW(host_hwnd_, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(host_hwnd_, 0, 255, LWA_ALPHA);
     SetWindowPos(host_hwnd_, nullptr, x, y, width, height,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+                 SWP_NOZORDER | SWP_FRAMECHANGED);
     ShowWindow(host_hwnd_, SW_SHOWNORMAL);
     SetForegroundWindow(host_hwnd_);
   } else {
-    // Park the player off-screen instead of hiding it. Chromium throttles and
-    // can stall media in a hidden page, and the audio element then sits in
-    // `loading` forever; an off-screen window keeps the document visible.
-    SetWindowPos(host_hwnd_, nullptr, -32000, -32000, 520, 680,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    // Keep the player window on-screen as a 2x2 click-through, nearly
+    // invisible layered popup so Chromium keeps document.visibilityState ==
+    // "visible". Off-screen (-32000) or hidden windows leave visibilityState
+    // "hidden", which defers MediaSource `sourceopen` indefinitely.
+    SetWindowLongW(host_hwnd_, GWL_STYLE, WS_POPUP);
+    SetWindowLongW(host_hwnd_, GWL_EXSTYLE,
+                   WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                       WS_EX_NOACTIVATE);
+    SetLayeredWindowAttributes(host_hwnd_, 0, 1, LWA_ALPHA);
+    SetWindowPos(host_hwnd_, nullptr, 0, 0, 2, 2,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ShowWindow(host_hwnd_, SW_SHOWNOACTIVATE);
   }
+#if MUSIC_KIT_HAS_WEBVIEW2
+  if (webview_controller_) {
+    RECT bounds = {};
+    GetClientRect(host_hwnd_, &bounds);
+    webview_controller_->put_Bounds(bounds);
+    webview_controller_->put_IsVisible(TRUE);
+  }
+#endif
 }
 
 void MusicKitPlugin::EmitError(const std::string& code,
@@ -359,9 +384,13 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
   RegisterClassW(&wc);
 
   host_hwnd_ = CreateWindowExW(
-      WS_EX_TOOLWINDOW, kHostWindowClass, L"Apple Music Sign-In",
-      WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 520, 680, nullptr,
+      WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+      kHostWindowClass, L"Apple Music Sign-In", WS_POPUP, 0, 0, 2, 2, nullptr,
       nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (host_hwnd_) {
+    SetLayeredWindowAttributes(host_hwnd_, 0, 1, LWA_ALPHA);
+    ShowWindow(host_hwnd_, SW_SHOWNOACTIVATE);
+  }
 
   wchar_t temp_dir[MAX_PATH] = {0};
   GetTempPathW(MAX_PATH, temp_dir);
@@ -408,9 +437,7 @@ void MusicKitPlugin::EnsureWebViewInitialized() {
                       webview_controller_ = controller;
                       webview_controller_->get_CoreWebView2(&webview_);
 
-                      RECT bounds = {};
-                      GetClientRect(host_hwnd_, &bounds);
-                      webview_controller_->put_Bounds(bounds);
+                      ShowAuthWindow(auth_window_visible_);
 
                       Microsoft::WRL::ComPtr<ICoreWebView2_3> webview3;
                       if (SUCCEEDED(webview_.As(&webview3)) && webview3) {

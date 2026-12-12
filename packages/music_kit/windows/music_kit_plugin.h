@@ -85,6 +85,7 @@ class MusicKitPlugin : public flutter::Plugin {
   uint64_t next_id_ = 1;
   bool webview_ready_ = false;
   bool webview_initializing_ = false;
+  bool auth_window_visible_ = false;
   HWND host_hwnd_ = nullptr;
 
   struct PendingRequest {
