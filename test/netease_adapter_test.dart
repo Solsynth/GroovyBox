@@ -243,8 +243,11 @@ class _FakeNetease {
               'name': 'An Album',
               'artist': {'id': 5, 'name': 'An Artist'},
               'picUrl': 'https://p.example/al.jpg',
-              'songs': [_song(201, 'Album Song')],
+              // The real bridge leaves this empty and answers the tracks at
+              // the top level, which is what albumSongs must read.
+              'songs': [],
             },
+            'songs': [_song(201, 'Album Song')],
           }),
         );
       case '/artist/sublist':

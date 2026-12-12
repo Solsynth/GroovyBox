@@ -495,7 +495,12 @@ class NeteaseSource extends LibrarySource
   Future<List<LibrarySong>> albumSongs(String albumId) async {
     final body = await _call('/album', query: {'id': albumId});
     final album = body['album'];
-    final songs = album is Map ? album['songs'] : null;
+    // /album answers the track list at the top level; album.songs exists but
+    // is always empty. Fall back to it in case a bridge fills it instead.
+    final top = body['songs'];
+    final songs = top is List && top.isNotEmpty
+        ? top
+        : (album is Map ? album['songs'] : null);
     return _songs(songs);
   }
 

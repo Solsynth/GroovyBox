@@ -513,8 +513,11 @@ function albumSongs(args) {
   var body = parse(args);
   var error = failure(body);
   if (error) return {ok: false, error: error};
+  // /album answers the track list at the top level; album.songs exists but is
+  // always empty. Fall back to it in case a bridge fills it instead.
   var album = body.album || {};
-  return {ok: true, songs: songsOf(album.songs, 0)};
+  var rows = body.songs && body.songs.length ? body.songs : album.songs;
+  return {ok: true, songs: songsOf(rows, 0)};
 }
 
 function albums(args) {

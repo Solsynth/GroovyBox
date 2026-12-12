@@ -431,6 +431,34 @@ void main() {
           'ids': [42],
         });
       }
+      if (path == '/album') {
+        return _json({
+          'code': 200,
+          'album': {
+            'id': 9,
+            'name': '叶惠美',
+            'size': 11,
+            'publishTime': 1057017600000,
+            'artist': {'id': 7, 'name': '周杰伦'},
+            'picUrl': 'http://p1.music.126.net/a.jpg',
+            // The real bridge leaves this empty and answers the tracks at
+            // the top level, which is what albumSongs must read.
+            'songs': [],
+          },
+          'songs': [
+            {
+              'id': 42,
+              'name': '晴天',
+              'no': 1,
+              'ar': [
+                {'id': 7, 'name': '周杰伦'},
+              ],
+              'al': {'id': 9, 'name': '叶惠美'},
+              'dt': 269000,
+            },
+          ],
+        });
+      }
       if (path == '/song/detail') {
         return _json({
           'code': 200,
@@ -585,6 +613,21 @@ void main() {
     expect(favourites, hasLength(1));
     expect(await source.isFavourite(song), isTrue);
     await source.setFavourite(song, value: true);
+
+    // The album detail and its tracks come from one endpoint; the tracks are
+    // at the top level of the answer, not inside the album object.
+    final album = await source.album('9');
+    expect(album, isNotNull);
+    expect(album!.name, '叶惠美');
+    expect(album.artist, '周杰伦');
+    expect(album.songCount, 11);
+    expect(album.year, 2003);
+
+    final albumSongs = await source.albumSongs('9');
+    expect(albumSongs, hasLength(1));
+    expect(albumSongs.single.id, '42');
+    expect(albumSongs.single.title, '晴天');
+    expect(albumSongs.single.albumId, '9');
 
     final similar = await source.similarSongs(song);
     expect(similar.single.title, '七里香');
