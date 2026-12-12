@@ -229,8 +229,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               .where(
                 (option) =>
                     option is PluginOption &&
-                    option.provider.builtinKind ==
-                        LibraryKind.youtubeMusic.name,
+                    (option.provider.builtinKind ==
+                            LibraryKind.youtubeMusic.name ||
+                        option.provider.providerId == 'youtube-music'),
               )
               .firstOrNull ??
           options.first;

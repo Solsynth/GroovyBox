@@ -220,6 +220,7 @@ class PluginHost extends ChangeNotifier {
     String baseUrl = '',
   }) async {
     final auth = <String, String>{};
+    var displayName = provider.name;
     if (provider.declares('connect')) {
       final answer = await call(
         pluginId: provider.pluginId,
@@ -232,6 +233,10 @@ class PluginHost extends ChangeNotifier {
         },
         baseUrl: baseUrl,
       );
+      final returnedName = answer['name'];
+      if (returnedName is String && returnedName.trim().isNotEmpty) {
+        displayName = returnedName.trim();
+      }
       final returned = answer['auth'];
       if (returned is Map) {
         for (final entry in returned.entries) {
@@ -252,7 +257,7 @@ class PluginHost extends ChangeNotifier {
       // The manifest id, not an address: it is how the host finds the plugin
       // again from a config that outlived this run.
       baseUrl: provider.pluginId,
-      displayName: provider.name,
+      displayName: displayName,
       auth: {...auth, 'providerId': provider.providerId},
       streaming: provider.streaming,
     );

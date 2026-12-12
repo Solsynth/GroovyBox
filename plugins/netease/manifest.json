@@ -1,0 +1,61 @@
+{
+  "id": "dev.groovybox.netease",
+  "name": "NetEase Cloud Music",
+  "version": "1.0.0",
+  "author": "GroovyBox",
+  "description": "NetEase Cloud Music through your own NeteaseCloudMusicApi bridge: QR sign-in, cloud search, playlists, albums, subscribed artists, streaming URLs and lyrics.",
+  "entry": "main.js",
+  "permissions": [
+    "networkInternet"
+  ],
+  "providers": [
+    {
+      "id": "netease",
+      "name": "NetEase Cloud Music",
+      "streaming": true,
+      "icon": "icon.svg",
+      "functions": [
+        "qrPrepare",
+        "qrPoll",
+        "search",
+        "searchCatalogue",
+        "album",
+        "albumSongs",
+        "albums",
+        "playlists",
+        "playlistSongs",
+        "artists",
+        "artistAlbums",
+        "recentlyAdded",
+        "randomSongs",
+        "streamUri",
+        "lyrics",
+        "digest",
+        "favouriteSongs",
+        "isFavourite",
+        "setFavourite",
+        "similarSongs",
+        "landingShelves",
+        "searchCatalog",
+        "addToLibrary",
+        "editablePlaylists",
+        "addToPlaylist",
+        "lyricCandidates"
+      ],
+      "auth": {
+        "type": "qr",
+        "prepare": "qrPrepare",
+        "poll": "qrPoll",
+        "address": {
+          "key": "bridge",
+          "label": "Bridge address",
+          "hint": "https://your-bridge.example.com"
+        },
+        "note": "Point at your own NeteaseCloudMusicApi bridge, then scan the code with the NetEase Cloud Music app.",
+        "prompt": "Scan the code with the NetEase Cloud Music app to sign in."
+      },
+      "lyricsWeight": 5,
+      "lyricsOrigin": "netease"
+    }
+  ]
+}

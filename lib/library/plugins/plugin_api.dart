@@ -1,20 +1,20 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart' show md5;
+import 'package:crypto/crypto.dart' show md5, sha1;
 import 'package:flutter/foundation.dart';
 import 'package:island_plugin_foundation/island_plugin_foundation.dart';
 
 import 'plugin_schema.dart';
 
-/// The two synchronous host calls a GroovyBox plugin may make.
+/// The three synchronous host calls a GroovyBox plugin may make.
 ///
 /// Deliberately tiny: all HTTP belongs to `PluginHost.call`, so a plugin has
 /// no request API to misuse, no timeout of its own to get wrong, and every
-/// provider shares the host's policy. What is left is a digest (Kugou signs
-/// each tracker request with one and the sandbox has no `crypto`) and a log
-/// line.
+/// provider shares the host's policy. What is left are two digests (Kugou
+/// signs each tracker request with MD5, YouTube Music signs InnerTube calls
+/// with SHA-1, and the sandbox has no `crypto`) and a log line.
 ///
-/// Both answer in place, which is what the engines do: `sendMessage`'s return
+/// All answer in place, which is what the engines do: `sendMessage`'s return
 /// value is handed straight back to JS on JavaScriptCore and QuickJS alike, so
 /// a plugin can use the result in the same expression.
 class GroovyBoxPluginApi extends PluginApi {
@@ -42,6 +42,13 @@ class GroovyBoxPluginApi extends PluginApi {
       // `md5.convert` wants bytes: the sign the provider documents is over the
       // ASCII of the hash, so this is the identity encoding, not UTF-16.
       return md5.convert(utf8.encode('$value')).toString();
+    });
+
+    runtime.onMessage(kPluginSha1Channel, (dynamic raw) {
+      final args = context.decode(raw);
+      final value = args['value'];
+      if (value == null) return '';
+      return sha1.convert(utf8.encode('$value')).toString();
     });
 
     runtime.onMessage(kPluginLogChannel, (dynamic raw) {

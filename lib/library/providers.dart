@@ -179,14 +179,15 @@ List<LibrarySource> librarySources(Ref ref) {
 List<PluginProvider> pluginProviders(Ref ref) {
   // The two migrated providers are declarations, not JS: they stay offered on
   // a platform without the plugin runtime, because their adapters do not need
-  // one.
-  final builtins = builtinPluginProviders();
+  // one. An installed plugin with the same ids shadows its declaration, so
+  // moving a provider into `plugins/` changes the implementation without
+  // changing the picker's name or an existing stored config.
   final host = PluginHost.instance;
-  if (host == null) return builtins;
+  if (host == null) return builtinPluginProviders();
   void listener() => ref.invalidateSelf();
   ref.onDispose(() => host.removeListener(listener));
   host.addListener(listener);
-  return [...builtins, ...host.providers];
+  return pluginProvidersWithBuiltins(host.providers);
 }
 
 /// The servers that can be reached right now.

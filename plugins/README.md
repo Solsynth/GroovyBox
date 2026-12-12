@@ -12,15 +12,21 @@ A plugin is a folder with `manifest.json` and `main.js`. Install one from
 its own plugins directory (`{appSupport}/plugins/<plugin id>`), loads it, and
 every provider it declares becomes a library you can connect like any other.
 
-## The three examples
+## The examples
 
 |Folder|Provider|What it does|
 |---|---|---|
 |`kugou/`|Kugou Music|Search, stream (sq → 320 → 128), lyrics|
 |`kuwo/`|Kuwo Music|Search, stream, lyrics|
 |`bilibili/`|Bilibili|WBI-signed video search, DASH audio stream with a `Referer` header, and a muxed stream for video mode|
+|`netease/`|NetEase Cloud Music|QR sign-in through a self-hosted NeteaseCloudMusicApi bridge, cloud search, playlists, albums, artists, stream URLs and lyrics|
+|`ytmusic/`|YouTube Music|InnerTube search, albums, artists, playlists, radio, audio/video streams and caption lyrics; guest or cookie-signed-in|
 
 Each was written against the live service in November 2026 and answers today.
+`netease/` and `ytmusic/` are the extracted forms of the two providers the app
+used to compile in: install one with the same `dev.groovybox.*` id and it
+shadows the built-in declaration, so both new connections and stored configs
+start using the plugin.
 A service that changes its API breaks its plugin, not the app: the row shows
 the plugin's own failure and every other library keeps working.
 
@@ -55,12 +61,23 @@ the app answers the rest with emptiness instead of calling a function you never
 wrote. The ids under `dev.groovybox.*` belong to the plugins above; pick your
 own reverse-domain id.
 
+The optional capability functions are what the app shows: declaring
+`isFavourite`, `setFavourite` and `favouriteSongs` makes the provider a rated
+library (the heart), `searchCatalog`, `addToLibrary`, `editablePlaylists` and
+`addToPlaylist` make it a store, `similarSongs` feeds the endless queue, and
+`lyricCandidates` joins the lyrics resolver. A provider that does not declare
+them is not offered those controls, so a stream-only plugin never draws a heart
+that would write nothing.
+
 `streaming: true` says the provider reaches one catalog whose item ids are
 global across accounts. Library Sync then stores the provider's links under the
 plugin/provider identity, so signing in with a second account of the same
 service extends the same library instead of creating a second one. Leave it
 false (or omit it) for a provider backed by a user-hosted server: its item ids
 only mean something on that server, so each connection must sync separately.
+The extracted NetEase plugin keeps `streaming: true` even though its address is
+a bridge: NetEase's ids are the service's own, and a second bridge should extend
+the same library rather than create another.
 
 ### Sign-in
 
@@ -231,7 +248,18 @@ throw: the app shows the error string under the library row.
 
 |Function|Argument|Answer|
 |---|---|---|
-|`search`|`{query, limit}`|`{ok, songs}`|
+|`search`|`{query, limit}`|`{ok, songs}` (what the account holds)|
+|`searchCatalogue`|`{query, limit}`|`{ok, songs}` (the whole service)|
+|`favouriteSongs`|`{}`|`{ok, songs}`|
+|`isFavourite`|`{song}`|`{ok, value}`|
+|`setFavourite`|`{song, value}`|`{ok}`|
+|`similarSongs`|`{song, limit}`|`{ok, songs}`|
+|`landingShelves`|`{}`|`{ok, shelves}`|
+|`searchCatalog`|`{query, limit}`|`{ok, songs, albums, playlists}` (per kind)|
+|`addToLibrary`|`{kind, ids}`|`{ok, added}` (`kind` = `songs`, `albums` or `playlists`)|
+|`editablePlaylists`|`{}`|`{ok, playlists}`|
+|`addToPlaylist`|`{playlist, song}`|`{ok}`|
+|`lyricCandidates`|`{query, limit}`|`{ok, rows}` where a row is `{song, titles?}`|
 |`albumSongs`|`{albumId}`|`{ok, songs}`|
 |`albums`|`{limit, offset}`|`{ok, albums}`|
 |`album`|`{albumId}`|`{ok, album}`|
@@ -243,11 +271,19 @@ throw: the app shows the error string under the library row.
 |`randomSongs`|`{size}`|`{ok, songs}`|
 |`streamUri`|`{song}`|`{ok, url, headers?}` or `{ok, previewUrl}`|
 |`videoUri`|`{song}`|`{ok, url, headers?, aspectRatio?}` (muxed audio+video)|
-|`lyrics`|`{song}`|`{ok, lrc}` (`''` = none)|
+|`lyrics`|`{song}`|`{ok, lrc, translation?}` (`''` = none)|
 |`connect`|`{baseUrl, ...declaredFields, authType}`|`{ok, auth}`|
 |`qrPrepare`|`{baseUrl}`|`{ok, image, session?}`|
 |`qrPoll`|`{baseUrl, session?}`|`{ok, state, auth?}`|
 |`digest`|`{}`|`{ok, tracks?}`|
+
+`shelves` are `{title, reason?, featured?, songs?, albums?, playlists?}`;
+the app maps them onto its own landing cards. `lyricCandidates` is the catalogue
+answer a lyrics lookup ranks; the app applies its own title/artist/length
+matching, then asks the provider's `lyrics` for the rows that survived, so a
+plugin cannot promote a different recording by ordering its results. A provider
+that implements it may declare `lyricsWeight` (the app's own trust score; NetEase
+uses 5) and `lyricsOrigin` (`netease` for the extracted NetEase provider).
 
 Shapes: `song` is `{id, title, artist, artistId?, album?, albumId?, artId?,
 artAspectRatio?, videoAspectRatio?, durationMs?, track?, discNumber?, year?}`;
@@ -273,16 +309,18 @@ urls carry no token.
 
 ### Host calls
 
-Two synchronous functions are available besides your own JS:
+Three synchronous functions are available besides your own JS:
 
 ```js
-sendMessage('api:groovybox:md5', JSON.stringify({value: text})); // hex md5
+sendMessage('api:groovybox:md5', JSON.stringify({value: text}));  // hex md5
+sendMessage('api:groovybox:sha1', JSON.stringify({value: text})); // hex sha1
 sendMessage('api:groovybox:log', JSON.stringify({level: 'info', message: text}));
 ```
 
-`md5` exists because a signature (Kugou's, Bilibili's WBI) has to be computed
-before the call returns, and the sandbox has no crypto. Kugou uses it for
-`md5(hash + 'kgcloudv2')`; Bilibili for its `w_rid`.
+The digests exist because a signature has to be computed before the call
+returns, and the sandbox has no crypto. Kugou uses md5 for
+`md5(hash + 'kgcloudv2')`, Bilibili for its `w_rid`, and YouTube Music for the
+SHA-1 `SAPISIDHASH` every authenticated InnerTube call carries.
 
 Two globals are set before every call: `__groovybox_auth__` (the auth map the
 app persisted — from `connect`, a WebView cookie, a QR authorization or the
@@ -301,7 +339,7 @@ function search(args) {
 
 ## What a plugin can reach
 
-Only its own sandbox and the two host calls above. It cannot read the user's
+Only its own sandbox and the three host calls above. It cannot read the user's
 other libraries, the filesystem, or the app's database. Its network requests
 are made by the app with a 12 s connect / 25 s receive timeout, and each call
 is serialised per plugin so two providers cannot interleave their state.

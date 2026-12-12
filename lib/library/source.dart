@@ -872,6 +872,30 @@ List<PluginProvider> builtinPluginProviders() => [
   ),
 ];
 
+/// Every plugin declaration this build can offer, installed plugins first.
+///
+/// A JS plugin that names the same `pluginId/providerId` as one of the app's
+/// built-in declarations shadows it. That is what makes moving a provider into
+/// `plugins/` a real extraction: the installed implementation serves both new
+/// connections and every stored config, while the declaration stays as a
+/// fallback for a device that has not installed the plugin yet.
+List<PluginProvider> pluginProvidersWithBuiltins(
+  Iterable<PluginProvider> installed,
+) {
+  final installedKeys = {
+    for (final provider in installed)
+      '${provider.pluginId}/${provider.providerId}',
+  };
+  return [
+    ...installed,
+    for (final provider in builtinPluginProviders())
+      if (!installedKeys.contains(
+        '${provider.pluginId}/${provider.providerId}',
+      ))
+        provider,
+  ];
+}
+
 /// One row of the setup picker: a built-in kind, or a provider an installed
 /// plugin contributes.
 ///
@@ -991,19 +1015,20 @@ LibrarySource librarySourceFromConfig(
     // No runtime (an unsupported platform), a plugin that was uninstalled, or
     // a manifest that no longer declares the provider is a source that reports
     // itself missing, never a crash at resolve time.
-    return PluginSource(config, host: host, missing: true);
+    return pluginSourceFor(config, host: host, missing: true);
   }
   return libraryAdapters[config.kind]!.sourceFor(config, cache: cache);
 }
 
 /// The declaration a stored plugin config names, when this build has it.
 ///
-/// The two migrated providers are declarations too, so a plugin-shaped NetEase
-/// or YouTube config finds its adapter here exactly as an installed JS plugin
-/// finds its host.
+/// An installed plugin wins over the app's own declaration of the same
+/// provider, so a config written before the service was extracted starts using
+/// the plugin as soon as it is installed. Without the plugin, the built-in
+/// declaration still resolves the stored config through its adapter.
 PluginProvider? pluginProviderForConfig(SourceConfig config) {
   final providerId = config.auth['providerId'];
-  return [...builtinPluginProviders(), ...?PluginHost.instance?.providers]
+  return pluginProvidersWithBuiltins(PluginHost.instance?.providers ?? const [])
       .where(
         (provider) =>
             provider.pluginId == config.baseUrl &&

@@ -194,4 +194,37 @@ void main() {
     expect(provider.auth.qrPollFunction, 'loginState');
     expect(provider.auth.displayPrompt, isNotEmpty);
   });
+
+  test('an installed plugin shadows the declaration of the same provider', () {
+    const installed = PluginProvider(
+      pluginId: 'dev.groovybox.netease',
+      providerId: 'netease',
+      name: 'NetEase Cloud Music',
+      version: '1.0.0',
+      streaming: true,
+    );
+
+    final merged = pluginProvidersWithBuiltins([installed]);
+    final netease = merged.where(
+      (provider) => provider.providerId == 'netease',
+    );
+    expect(netease, hasLength(1));
+    expect(netease.single, same(installed));
+    expect(netease.single.builtinKind, isNull);
+
+    // A plugin for another service does not remove the declarations that are
+    // still the only implementation on a device without their plugin.
+    final other = pluginProvidersWithBuiltins([
+      const PluginProvider(
+        pluginId: 'dev.example.music',
+        providerId: 'music',
+        name: 'Music',
+        version: '1.0.0',
+      ),
+    ]);
+    expect(
+      other.where((provider) => provider.providerId == 'netease'),
+      hasLength(1),
+    );
+  });
 }

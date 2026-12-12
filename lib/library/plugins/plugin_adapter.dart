@@ -49,6 +49,9 @@ class PluginAdapter
   /// The auth the last QR poll collected, ready for [completeLogin].
   Map<String, String>? _qrAuth;
 
+  /// The account name a QR answer carried, when the provider could read it.
+  String? _qrName;
+
   PluginAuth get auth => provider.auth;
 
   /// The built-in adapter this declaration delegates to, if any.
@@ -231,12 +234,14 @@ class PluginAdapter
     }
     String? session;
     _qrAuth = null;
+    _qrName = null;
     return [
       QrLoginStep(
         id: 'qr',
         prompt: auth.displayPrompt,
         prepare: () async {
           _qrAuth = null;
+          _qrName = null;
           final answer = await _qrCall(prepare, baseUrl, const {});
           final image = answer['image'];
           if (image is! String || image.trim().isEmpty) {
@@ -259,6 +264,10 @@ class PluginAdapter
             if (state == null) continue;
             if (state == 803) {
               _qrAuth = _stringMap(answer['auth']);
+              final name = answer['name'];
+              if (name is String && name.trim().isNotEmpty) {
+                _qrName = name.trim();
+              }
               yield state;
               return;
             }
@@ -297,7 +306,7 @@ class PluginAdapter
         id: newSourceId(LibraryKind.plugin),
         kind: LibraryKind.plugin,
         baseUrl: provider.pluginId,
-        displayName: provider.name,
+        displayName: _qrName ?? provider.name,
         auth: collected,
       ),
       address: baseUrl,
@@ -383,7 +392,7 @@ class PluginAdapter
       );
       return builtin.sourceFor(backend, cache: cache);
     }
-    return PluginSource(
+    return pluginSourceFor(
       config,
       host: host,
       // A config whose plugin is gone (uninstalled, or a backup restored onto

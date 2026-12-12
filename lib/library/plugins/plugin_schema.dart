@@ -35,6 +35,15 @@
 /// other reads with emptiness instead of calling a function that does not
 /// exist.
 ///
+/// The optional capability functions decide which interfaces the source
+/// presents to the UI: `isFavourite`/`setFavourite`/`favouriteSongs` make it a
+/// `RatedSource`, `searchCatalog`/`addToLibrary`/`editablePlaylists`/
+/// `addToPlaylist` add `ExtendableSource`, `similarSongs` adds `SimilarSource`,
+/// and `lyricCandidates` adds `LyricsQuerySource`. A provider that does not
+/// implement them is not asked, so no empty heart or store is offered.
+/// `search` answers what the account holds while `searchCatalogue` answers the
+/// whole service; a plugin that declares neither uses the other for both.
+///
 /// `streaming: true` says the provider reaches one catalog whose item ids are
 /// global. Every signed-in account of that provider then shares one Library
 /// Sync mirror, so reconnecting with another account does not look like a
@@ -336,6 +345,15 @@ class PluginProvider {
   /// How connecting signs in, declared in the manifest's `auth` block.
   final PluginAuth auth;
 
+  /// Base trust in this provider's lyrics answers, when it declares
+  /// `lyricCandidates`. See `LyricsWeights`: the resolver ranks answers by
+  /// `weight * accuracy`. Null means the generic plugin weight.
+  final double? lyricsWeight;
+
+  /// The origin stored with a lyric this provider found, as the name
+  /// `LyricsOrigin` knows (`netease`, `library`, ...). Null means `library`.
+  final String? lyricsOrigin;
+
   /// The built-in adapter this provider delegates to, when it is one of the
   /// app's own migrations rather than a JS plugin.
   ///
@@ -357,6 +375,8 @@ class PluginProvider {
     this.iconSvg,
     this.options = const [],
     this.auth = const PluginAuth.none(),
+    this.lyricsWeight,
+    this.lyricsOrigin,
     this.builtinKind,
   });
 
@@ -376,6 +396,8 @@ class PluginProvider {
     iconSvg: svg,
     options: options,
     auth: auth,
+    lyricsWeight: lyricsWeight,
+    lyricsOrigin: lyricsOrigin,
     builtinKind: builtinKind,
   );
 
@@ -453,6 +475,10 @@ List<PluginProvider> providersFromManifest({
           entry['auth'],
           requiresAuth: requiresAuth,
         ),
+        lyricsWeight: entry['lyricsWeight'] is num
+            ? (entry['lyricsWeight'] as num).toDouble()
+            : null,
+        lyricsOrigin: _nonEmptyString(entry['lyricsOrigin']),
       ),
     );
   }
@@ -465,13 +491,19 @@ String? _nonEmptyString(Object? value) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
-/// The one host function a plugin needs besides its own JS: a synchronous
-/// digest, because Kugou signs each tracker request with one and the plugin
-/// cannot compute it (no `crypto` in the sandbox).
+/// Synchronous digests a plugin needs besides its own JS.
 ///
-/// The channel name is the plugin's whole vocabulary: everything else — HTTP,
+/// Kugou signs each tracker request with MD5 and YouTube Music signs every
+/// authenticated InnerTube call with a SHA-1 `SAPISIDHASH`, and the sandbox
+/// has no `crypto` to compute either itself.
+///
+/// The channel names are the plugin's whole vocabulary: everything else — HTTP,
 /// storage of login state — is the host's, driven through the call loop.
 const kPluginMd5Channel = 'api:groovybox:md5';
+
+/// SHA-1 in the same in-place shape as [kPluginMd5Channel]. YouTube Music
+/// hashes `timestamp SAPISID origin` for its `Authorization` header.
+const kPluginSha1Channel = 'api:groovybox:sha1';
 
 /// Where a plugin writes diagnostics. The sandbox's own `console` collects
 /// into a buffer nothing reads on desktop; this channel reaches the app log.
