@@ -843,6 +843,7 @@
   "libraryPluginPreviewOnly": "插件只能提供这首曲目的试听片段。",
   "libraryPluginTooManyRequests": "插件发起的请求过多。",
   "libraryPluginWebViewUnavailable": "此插件未提供网页登录。",
+  "libraryPluginWebViewTitle": "登录 {}",
   "libraryPluginQrFailed": "插件未能完成登录。",
   "libraryPluginQrExpired": "登录二维码已过期，请重新开始。",
   "setupPluginNote": "此插件无需地址或密码，连接后即成为曲库。",

@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
@@ -28,6 +30,37 @@ class _FakePathProvider extends PathProviderPlatform
   Future<String?> getApplicationSupportPath() async => root.path;
 }
 
+class _StubDio implements HttpClientAdapter {
+  _StubDio(this.respond);
+
+  final ResponseBody Function(RequestOptions options) respond;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    return respond(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+const _kQrDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+ResponseBody _json(Object body) => ResponseBody.fromString(
+  jsonEncode(body),
+  200,
+  headers: {
+    Headers.contentTypeHeader: [Headers.jsonContentType],
+  },
+);
+
 class _IdlePlayback extends Playback {
   @override
   PlaybackState build() => const PlaybackState();
@@ -45,6 +78,26 @@ Future<PluginHost> _bootWithKugou() async {
   await host.boot();
   final installed = await host.installFromFolder(
     p.join(Directory.current.path, 'plugins', 'kugou'),
+  );
+  expect(installed, isTrue);
+  addTearDown(() {
+    host.controller.dispose();
+    PluginHost.instance = null;
+  });
+  return host;
+}
+
+/// Boots a host that fronts the NetEase plugin with a stand-in QR bridge.
+Future<PluginHost> _bootWithNetease(_StubDio dio) async {
+  SharedPreferences.setMockInitialValues({});
+  PathProviderPlatform.instance = _FakePathProvider(
+    Directory.systemTemp.createTempSync('groovybox_plugin_qr_'),
+  );
+  final host = PluginHost(dio: Dio()..httpClientAdapter = dio);
+  PluginHost.instance = host;
+  await host.boot();
+  final installed = await host.installFromFolder(
+    p.join(Directory.current.path, 'plugins', 'netease'),
   );
   expect(installed, isTrue);
   addTearDown(() {
@@ -155,5 +208,83 @@ void main() {
     expect(stored.single.auth, {'providerId': 'kugou'});
     expect(stored.single.displayName, 'Kugou Music');
     expect(host.providers.single.providerId, 'kugou');
+  });
+
+  testWidgets('a scanned plugin sign-in keeps the session it collected', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final dio = _StubDio((options) {
+      switch (options.uri.path) {
+        case '/login/qr/key':
+          return _json({
+            'code': 200,
+            'data': {'unikey': 'key-1'},
+          });
+        case '/login/qr/create':
+          return _json({
+            'code': 200,
+            'data': {'qrimg': _kQrDataUrl},
+          });
+        case '/login/qr/check':
+          return _json({
+            'code': 803,
+            'message': '授权登陆成功',
+            'cookie': 'MUSIC_U=session-1; __csrf=csrf-1',
+          });
+      }
+      return _json({'code': 200});
+    });
+
+    // Installing copies files and loads a JS sandbox: real I/O and a real
+    // engine, so it has to run outside the widget test's fake clock.
+    await tester.runAsync(() => _bootWithNetease(dio));
+
+    await tester.pumpWidget(await _setupScreen());
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.byType(DropdownButtonFormField<SetupOption>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NetEase Cloud Music').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField), 'https://bridge.test');
+    await tester.tap(find.text('setupStartLogin'.tr()));
+    // The plugin mints the key and renders the code through two round trips.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 1000)),
+    );
+    // The engine's answers arrive outside the fake clock, so each completed
+    // round trip needs a frame to be read by the page.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    // The poll waits two seconds, then asks the bridge for the scan state.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SetupScreen)),
+    );
+    final stored = container.read(sourceStoreProvider);
+    expect(stored, hasLength(1));
+    expect(stored.single.kind, LibraryKind.plugin);
+    expect(stored.single.baseUrl, 'dev.groovybox.netease');
+    // The 803 answer's cookie reaches the stored config, and the address the
+    // user typed is kept under the manifest's own key for later reads.
+    expect(stored.single.auth['cookie'], 'MUSIC_U=session-1; __csrf=csrf-1');
+    expect(stored.single.auth['bridge'], 'https://bridge.test');
+    expect(
+      dio.requests.map((request) => request.uri.path),
+      contains('/login/qr/check'),
+    );
   });
 }

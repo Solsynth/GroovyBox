@@ -191,7 +191,7 @@ class PluginAdapter
             url: auth.webUrl!,
             targetHost: auth.targetHost!,
             requiredCookieNames: auth.requiredCookies,
-            title: auth.displayNote.isEmpty ? provider.name : auth.displayNote,
+            title: 'libraryPluginWebViewTitle'.tr(args: [provider.name]),
           );
     if (cookie == null || cookie.trim().isEmpty) return null;
     final trimmed = cookie.trim();

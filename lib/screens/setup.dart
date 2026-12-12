@@ -56,6 +56,16 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   // it in the picker.
   SetupOption _option = const BuiltInOption(LibraryKind.subsonic);
 
+  /// The plugin adapter for [_option], kept for as long as that option is
+  /// selected.
+  ///
+  /// A plugin's QR login collects the session cookie on the adapter instance
+  /// that started the login, so [completeLogin] has to be asked of that same
+  /// instance. Building a fresh one per access lost the cookie and made every
+  /// scanned plugin sign-in fail with "The plugin did not finish the
+  /// sign-in."
+  PluginAdapter? _pluginAdapter;
+
   /// Whether the first build has already replaced [_option] with the default
   /// the platform actually offers. YouTube Music is the lowest-friction first
   /// connection, but it is a plugin declaration now, so the default is chosen
@@ -106,7 +116,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   /// this screen is open.
   LibraryAdapter get adapter => switch (_option) {
     BuiltInOption(:final kind) => libraryAdapters[kind]!,
-    PluginOption(:final provider) => PluginAdapter(
+    PluginOption(:final provider) => _pluginAdapter ??= PluginAdapter(
       provider,
       host: PluginHost.instance,
     ),
@@ -177,6 +187,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _option = option;
       _error = null;
       _success = null;
+      // The adapter carries the half-finished login's collected auth; it
+      // belongs to the provider that started it.
+      _pluginAdapter = null;
       if (option is! BuiltInOption || option.kind != LibraryKind.local) {
         _localDirectory = null;
       }
