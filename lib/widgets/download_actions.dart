@@ -220,10 +220,19 @@ class DownloadedArtwork extends StatelessWidget {
       ),
     );
     final path = artPath;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodePixels = expand
+        ? (512 * dpr).round().clamp(64, 1600)
+        : (size * dpr).round().clamp(64, 1600);
     final cover = path == null
         ? placeholder
-        : Image.file(
-            File(path),
+        : Image(
+            image: ResizeImage(
+              FileImage(File(path)),
+              width: decodePixels,
+              height: decodePixels,
+              policy: ResizeImagePolicy.fit,
+            ),
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => placeholder,
           );

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import '../library/lyrics_enricher.dart';
+
 /// The app's [WidgetsFlutterBinding].
 ///
 /// The desktop shell re-sends `inactive` from inside the `hidden` notification
@@ -34,6 +36,12 @@ class GroovyBoxBinding extends WidgetsFlutterBinding {
     while (_deferred.isNotEmpty) {
       handleAppLifecycleStateChanged(_deferred.removeAt(0));
     }
+  }
+
+  @override
+  void handleMemoryPressure() {
+    super.handleMemoryPressure();
+    LyricsEnricher.releaseDictionaries();
   }
 }
 

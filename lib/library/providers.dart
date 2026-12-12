@@ -1460,10 +1460,10 @@ Future<LyricsResolver> lyricsResolver(Ref ref) async => LyricsResolver(
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.
 ///
-/// Kept for the session as well as on disk: the pane is rebuilt on every
-/// position tick's parent rebuild, and a family entry means it never asks
-/// twice for the track it is already showing.
-@Riverpod(keepAlive: true)
+/// Auto-disposed so previously played tracks do not accumulate in RAM across a
+/// long session: the active song stays alive while any lyric pane watches it,
+/// and resolved lyrics are already persisted in [LyricsStore].
+@riverpod
 Future<Lyrics> songLyrics(Ref ref, LyricsRequest song) async {
   final resolver = await ref.watch(lyricsResolverProvider.future);
   return resolver.resolve(song);
@@ -1547,11 +1547,11 @@ class ShuffleSeeds extends AsyncNotifier<List<ShuffleSeed>> {
     if (database == null) return const [];
     final rows = await database.shuffleCandidates();
     final cutoff = DateTime.now().subtract(recentWindow);
-    final recent = [
+    final recent = {
       for (final row in rows)
         if (row.lastPlayed != null && row.lastPlayed!.isAfter(cutoff))
           _shuffleKey(row.song),
-    ];
+    };
 
     // The account's own shelves are recommendations, not holdings: they enter
     // the mix weighted like a heart's lesser cousin, without being adopted

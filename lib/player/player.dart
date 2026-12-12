@@ -376,9 +376,22 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Future<void> _opening = Future.value();
   int _openTicket = 0;
 
+  /// Demuxer buffer size for each audio deck.
+  ///
+  /// media_kit defaults to 32 MB for *both* `demuxer-max-bytes` and
+  /// `demuxer-max-back-bytes` (64 MB per player, 128 MB across the active and
+  /// preloaded decks). 8 MB per direction still buffers >60 seconds of
+  /// lossless FLAC while cutting ~96 MB of native memory across both decks.
+  static const _audioPlayerConfig = PlayerConfiguration(
+    bufferSize: 8 * 1024 * 1024,
+  );
+
   @override
   PlaybackState build() {
-    _player = _injectedPlayer ?? _playerFactory?.call() ?? Player();
+    _player =
+        _injectedPlayer ??
+        _playerFactory?.call() ??
+        Player(configuration: _audioPlayerConfig);
     _catalog = ref.read(libraryCatalogProvider);
     _tracker = PlayTracker(_catalog);
 
@@ -668,6 +681,13 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       debugPrint('[Playback] could not set gapless-audio: $error');
     }
     try {
+      // Audio-only player: skip decoding embedded cover-art video streams so
+      // libmpv does not allocate video decoders and frame buffers per track.
+      await platform.setProperty('vid', 'no');
+    } catch (error) {
+      debugPrint('[Playback] could not set vid=no: $error');
+    }
+    try {
       // media_kit defaults network-timeout to 5s, which is tight for large
       // lossless streams (e.g. FLAC) over Subsonic/Jellyfin.
       await platform.setProperty('network-timeout', '30');
@@ -702,7 +722,8 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   Player _backgroundPlayer() {
     final existing = _sparePlayer;
     if (existing != null) return existing;
-    final player = _playerFactory?.call() ?? Player();
+    final player =
+        _playerFactory?.call() ?? Player(configuration: _audioPlayerConfig);
     _sparePlayer = player;
     _wirePlayer(player);
     unawaited(_applyTuningTo(player));

@@ -59,6 +59,7 @@ class ArtworkCache {
   /// Sizes this cache has already looked for one handle, so a page that asks
   /// for the same cover at a second size does not scan the folder again.
   final Map<String, Future<Set<int>>> _sizesByHandle = {};
+  static const int _maxTrackedHandles = 256;
 
   /// Names currently in [directory], read once and kept in step with the
   /// downloads this cache writes.
@@ -111,14 +112,19 @@ class ArtworkCache {
   /// sizes (the cover and its blurred field) and its dock asks again.
   Future<Set<int>> _sizesOf(String sourceId, String artId) {
     final key = '$sourceId\u0000$artId';
-    return _sizesByHandle.putIfAbsent(key, () async {
+    final existing = _sizesByHandle[key];
+    if (existing != null) return existing;
+    if (_sizesByHandle.length >= _maxTrackedHandles) {
+      _sizesByHandle.remove(_sizesByHandle.keys.first);
+    }
+    return _sizesByHandle[key] = () async {
       final names = await _names();
       final sizes = <int>{};
       for (var size = _minPixels; size <= _maxPixels; size++) {
         if (names.contains(_name(sourceId, artId, size))) sizes.add(size);
       }
       return sizes;
-    });
+    }();
   }
 
   Future<Set<String>> _names() async {

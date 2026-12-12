@@ -66,6 +66,12 @@ class CachedNetworkImage extends ConsumerWidget {
 
     final cache = ref.watch(artworkCacheProvider);
     final uri = Uri.tryParse(raw);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final extent = size ?? width ?? height;
+    final pixels =
+        pixelSize ??
+        (extent == null ? null : (extent * dpr).round().clamp(64, 2048));
+
     // Offline, an avatar or cloud cover is only the copy already on disk. The
     // widget stays a placeholder rather than starting a request that cannot
     // answer.
@@ -76,8 +82,16 @@ class CachedNetworkImage extends ConsumerWidget {
           builder: (context, snapshot) {
             final file = snapshot.data;
             if (file == null) return placeholder ?? const SizedBox.shrink();
-            final image = Image.file(
-              file,
+            final fileProvider = FileImage(file);
+            final image = Image(
+              image: pixels == null
+                  ? fileProvider
+                  : ResizeImage(
+                      fileProvider,
+                      width: pixels,
+                      height: pixels,
+                      policy: ResizeImagePolicy.fit,
+                    ),
               fit: fit,
               alignment: alignment,
               gaplessPlayback: true,
@@ -104,12 +118,6 @@ class CachedNetworkImage extends ConsumerWidget {
             : Stack(fit: StackFit.expand, children: [placeholder!, network]),
       );
     }
-
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final extent = size ?? width ?? height;
-    final pixels =
-        pixelSize ??
-        (extent == null ? null : (extent * dpr).round().clamp(64, 2048));
 
     // `fit` rather than `exact`: a cover or an avatar may not be square, and
     // decoding it into a square by force would stretch the picture before
@@ -213,6 +221,7 @@ class CachedFileImageProvider extends ImageProvider<CachedFileImageProvider> {
 /// that failed is not retried here — the widget that paints it asks the cache
 /// again, which is the retry that matters.
 final Set<String> _warmedUrls = {};
+const int _kWarmedUrlsLimit = 512;
 
 /// Starts fetching [urls] through the same disk cache [CachedNetworkImage]
 /// paints from.
@@ -233,6 +242,9 @@ void warmCachedImages(WidgetRef ref, Iterable<String?> urls, {int limit = 48}) {
     final uri = Uri.tryParse(raw);
     if (uri == null || !uri.hasScheme) continue;
     if (!_warmedUrls.add('${ArtworkCache.generation}\u0000$raw')) continue;
+    if (_warmedUrls.length > _kWarmedUrlsLimit) {
+      _warmedUrls.remove(_warmedUrls.first);
+    }
     fresh.add(uri);
   }
   if (fresh.isNotEmpty) unawaited(cache.warmUrls(fresh));

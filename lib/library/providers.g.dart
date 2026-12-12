@@ -186,7 +186,7 @@ final class LocalLibrariesProvider
   }
 }
 
-String _$localLibrariesHash() => r'c82b5164f2096a26288cc4d2662476ddbdb38f4b';
+String _$localLibrariesHash() => r'7820247eb22494a123bab77578e6a04fa745b693';
 
 /// Every connected server or account, in the order the user added them.
 ///
@@ -317,7 +317,7 @@ final class PluginProvidersProvider
   }
 }
 
-String _$pluginProvidersHash() => r'67375307024616de5d9eb3e2d4a10bfab71ccd81';
+String _$pluginProvidersHash() => r'afdd45d1ea4bcd6c68acd0e318ae9fa28466cba5';
 
 /// The servers that can be reached right now.
 ///
@@ -1711,7 +1711,7 @@ final class AlbumTracksProvider
   }
 }
 
-String _$albumTracksHash() => r'a654a21f6cca7fc37e390e5383fe5757260ff8d8';
+String _$albumTracksHash() => r'dfb125d67e1f27fc35ef6cd6892f2275c4fa9f0b';
 
 final class AlbumTracksFamily extends $Family
     with
@@ -2532,7 +2532,7 @@ final class LibraryCatalogProvider
   }
 }
 
-String _$libraryCatalogHash() => r'a0d23b31c1d2dac421656fccd138e5703c65ff40';
+String _$libraryCatalogHash() => r'ad0896080b8a866b137c667a42b6faee3c7d6588';
 
 /// The stored lyrics of each track.
 
@@ -2816,9 +2816,9 @@ String _$lyricsResolverHash() => r'711a1558b4605a5611596234339856ef1cdc5d84';
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.
 ///
-/// Kept for the session as well as on disk: the pane is rebuilt on every
-/// position tick's parent rebuild, and a family entry means it never asks
-/// twice for the track it is already showing.
+/// Auto-disposed so previously played tracks do not accumulate in RAM across a
+/// long session: the active song stays alive while any lyric pane watches it,
+/// and resolved lyrics are already persisted in [LyricsStore].
 
 @ProviderFor(songLyrics)
 final songLyricsProvider = SongLyricsFamily._();
@@ -2826,9 +2826,9 @@ final songLyricsProvider = SongLyricsFamily._();
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.
 ///
-/// Kept for the session as well as on disk: the pane is rebuilt on every
-/// position tick's parent rebuild, and a family entry means it never asks
-/// twice for the track it is already showing.
+/// Auto-disposed so previously played tracks do not accumulate in RAM across a
+/// long session: the active song stays alive while any lyric pane watches it,
+/// and resolved lyrics are already persisted in [LyricsStore].
 
 final class SongLyricsProvider
     extends $FunctionalProvider<AsyncValue<Lyrics>, Lyrics, FutureOr<Lyrics>>
@@ -2836,16 +2836,16 @@ final class SongLyricsProvider
   /// The words of one song, and their readings: from the local library or the
   /// network, never waiting for a translation.
   ///
-  /// Kept for the session as well as on disk: the pane is rebuilt on every
-  /// position tick's parent rebuild, and a family entry means it never asks
-  /// twice for the track it is already showing.
+  /// Auto-disposed so previously played tracks do not accumulate in RAM across a
+  /// long session: the active song stays alive while any lyric pane watches it,
+  /// and resolved lyrics are already persisted in [LyricsStore].
   SongLyricsProvider._({
     required SongLyricsFamily super.from,
     required LyricsRequest super.argument,
   }) : super(
          retry: null,
          name: r'songLyricsProvider',
-         isAutoDispose: false,
+         isAutoDispose: true,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -2882,14 +2882,14 @@ final class SongLyricsProvider
   }
 }
 
-String _$songLyricsHash() => r'36ca3c44f6de75e42431107451ad13b0d337507e';
+String _$songLyricsHash() => r'3b00a64bf47d38694761edaa5b7dea4bf60ec2d0';
 
 /// The words of one song, and their readings: from the local library or the
 /// network, never waiting for a translation.
 ///
-/// Kept for the session as well as on disk: the pane is rebuilt on every
-/// position tick's parent rebuild, and a family entry means it never asks
-/// twice for the track it is already showing.
+/// Auto-disposed so previously played tracks do not accumulate in RAM across a
+/// long session: the active song stays alive while any lyric pane watches it,
+/// and resolved lyrics are already persisted in [LyricsStore].
 
 final class SongLyricsFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<Lyrics>, LyricsRequest> {
@@ -2899,15 +2899,15 @@ final class SongLyricsFamily extends $Family
         name: r'songLyricsProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: false,
+        isAutoDispose: true,
       );
 
   /// The words of one song, and their readings: from the local library or the
   /// network, never waiting for a translation.
   ///
-  /// Kept for the session as well as on disk: the pane is rebuilt on every
-  /// position tick's parent rebuild, and a family entry means it never asks
-  /// twice for the track it is already showing.
+  /// Auto-disposed so previously played tracks do not accumulate in RAM across a
+  /// long session: the active song stays alive while any lyric pane watches it,
+  /// and resolved lyrics are already persisted in [LyricsStore].
 
   SongLyricsProvider call(LyricsRequest song) =>
       SongLyricsProvider._(argument: song, from: this);
@@ -3253,7 +3253,7 @@ final class ShuffleSeedsProvider
   ShuffleSeeds create() => ShuffleSeeds();
 }
 
-String _$shuffleSeedsHash() => r'5dd07e8081d816bf523661d1bde1788df2713247';
+String _$shuffleSeedsHash() => r'7ee3d2e7358300b209b42df8cb50720ce0f12607';
 
 /// What the smart shuffle draws from: every playable track the device knows,
 /// its hearts and its play history, plus the account's own recommendations.
@@ -3390,7 +3390,7 @@ final class LyricsMaintenanceProvider
   }
 }
 
-String _$lyricsMaintenanceHash() => r'458e52ad264485d3566acb73f70c96f6edbea418';
+String _$lyricsMaintenanceHash() => r'86b8505de3c7b41ff8d9dff59e75a4e51fa55d68';
 
 /// Actions the library UI needs beyond reading: re-ask the network, forget a
 /// removed source, empty the stored lyrics.

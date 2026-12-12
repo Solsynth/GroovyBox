@@ -1,6 +1,7 @@
 /// Romanizes CJK lyrics and generates translations when missing.
 library;
 
+import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
@@ -30,7 +31,9 @@ class LyricsEnricher {
   String get engine => 'pulsar';
 
   static Tokenizer? _tokenizer;
-  static bool _initialized = false;
+  static bool _textRomanizerInitialized = false;
+  static Timer? _tokenizerReleaseTimer;
+  static const _tokenizerIdleTimeout = Duration(minutes: 2);
   static const _kanaKit = KanaKit();
 
   static final _latinRegex = RegExp(r'[a-zA-Z]');
@@ -69,13 +72,50 @@ class LyricsEnricher {
   }
 
   /// Initializes Kuromoji and TextRomanizer dictionaries once.
+  ///
+  /// Prefer the lazy helpers inside [addPronunciation] so the ~23 MB Kuromoji
+  /// dictionary is only loaded when Japanese lyrics actually need romanization.
   static Future<void> ensureInitialized() async {
-    if (_initialized) return;
+    await _ensureJapaneseTokenizer(scheduleRelease: true);
+    await _ensureTextRomanizer();
+  }
+
+  static Future<void> _ensureJapaneseTokenizer({
+    required bool scheduleRelease,
+  }) async {
+    if (_tokenizer == null) {
+      try {
+        _tokenizer = await TokenizerBuilder().build();
+      } catch (_) {}
+    }
+    if (scheduleRelease && _tokenizer != null) {
+      _bumpTokenizerReleaseTimer();
+    }
+  }
+
+  static Future<void> _ensureTextRomanizer() async {
+    if (_textRomanizerInitialized) return;
     try {
-      _tokenizer = await TokenizerBuilder().build();
       await TextRomanizer.ensureInitialized();
     } catch (_) {}
-    _initialized = true;
+    _textRomanizerInitialized = true;
+  }
+
+  static void _bumpTokenizerReleaseTimer() {
+    // Only schedule the idle release timer on the root zone (real app runs);
+    // test zones (FakeAsync / package:test) treat uncancelled background timers
+    // as test failures.
+    if (Zone.current != Zone.root) return;
+    _tokenizerReleaseTimer?.cancel();
+    _tokenizerReleaseTimer = Timer(_tokenizerIdleTimeout, releaseDictionaries);
+  }
+
+  /// Releases the in-memory Kuromoji dictionary so the Dart VM can reclaim its
+  /// heap once Japanese romanization is idle or the OS signals memory pressure.
+  static void releaseDictionaries() {
+    _tokenizerReleaseTimer?.cancel();
+    _tokenizerReleaseTimer = null;
+    _tokenizer = null;
   }
 
   static bool hasCjk(String text) => _cjkRegex.hasMatch(text);
@@ -372,20 +412,57 @@ class LyricsEnricher {
 
     final songLang = lyrics.language ?? detectLanguage(lyrics.lines);
 
+    // Determine which lines actually need CJK romanization so English songs
+    // and already-romanized lyrics never pay to load Kuromoji (~150 MB heap)
+    // or spawn a worker isolate.
+    var needsAnyRomanization = false;
+    var needsJapanese = false;
+    var needsOtherCjk = false;
+    for (final line in lyrics.lines) {
+      if (line.pronunciation != null) continue;
+      final trimmed = line.text.trim();
+      if (trimmed.isEmpty ||
+          trimmed.length > _maxRomanizeLineLength ||
+          !hasCjk(trimmed)) {
+        continue;
+      }
+      needsAnyRomanization = true;
+      if (songLang == 'ja' || _kanaRegex.hasMatch(trimmed)) {
+        needsJapanese = true;
+      } else {
+        needsOtherCjk = true;
+      }
+    }
+
+    if (!needsAnyRomanization) {
+      return Lyrics(
+        lines: [for (final line in lyrics.lines) _withoutDuplicates(line)],
+        synced: lyrics.synced,
+        language: songLang,
+        translationLanguage: lyrics.translationLanguage,
+        translationEngine: lyrics.translationEngine,
+      );
+    }
+
     // Romanization for CJK lines only (and clean up any identical
     // pronunciations). Short workloads stay inline; heavy ones — a whole
     // page of CJK lines, or a single huge line — run on a background
     // isolate so a lyric pane loading never holds the UI isolate. The
     // dictionaries are built there because statics do not cross an isolate
-    // boundary.
-    Future<List<LyricLine>> romanizeAll() async {
-      await ensureInitialized();
+    // boundary, and no release timer is armed on the short-lived isolate.
+    Future<List<LyricLine>> romanizeAll({required bool onMainIsolate}) async {
+      if (needsJapanese) {
+        await _ensureJapaneseTokenizer(scheduleRelease: onMainIsolate);
+      }
+      if (needsOtherCjk) {
+        await _ensureTextRomanizer();
+      }
       return [for (final line in lyrics.lines) _romanize(line, songLang)];
     }
 
     final withPronunciation = _needsIsolate(lyrics.lines)
-        ? await Isolate.run(romanizeAll)
-        : await romanizeAll();
+        ? await Isolate.run(() => romanizeAll(onMainIsolate: false))
+        : await romanizeAll(onMainIsolate: true);
 
     return Lyrics(
       lines: [for (final line in withPronunciation) _withoutDuplicates(line)],

@@ -175,6 +175,7 @@ void _rememberResolved(String sourceId, String artId, ArtworkPixels pixels) {
 
 /// Covers this process has already started warming.
 final Set<String> _warmedArtwork = {};
+const int _kWarmedArtworkLimit = 512;
 
 /// Starts fetching covers a list is about to show, before its tiles are built.
 ///
@@ -212,6 +213,9 @@ void warmArtwork(
     final key =
         '${ArtworkCache.generation}\u0000$sourceId\u0000$artId\u0000$size';
     if (!_warmedArtwork.add(key)) continue;
+    if (_warmedArtwork.length > _kWarmedArtworkLimit) {
+      _warmedArtwork.remove(_warmedArtwork.first);
+    }
     jobs.add(() => cache.resolve(sourceId, artId, size: size, uri: () => uri));
   }
   if (jobs.isNotEmpty) unawaited(cache.warmJobs(jobs));
@@ -276,8 +280,17 @@ class _Art extends ConsumerWidget {
     );
 
     final image = switch (answer) {
-      ArtworkFile(:final file) => Image.file(
-        file,
+      // Decode at the requested pixel budget rather than the file's full
+      // native resolution: local/downloaded or unscaled covers can be
+      // 1400–3000 px wide (8–36 MB RGBA each), even for a 48 px track row or
+      // a 128 px blurred backdrop.
+      ArtworkFile(:final file) => Image(
+        image: ResizeImage(
+          FileImage(file),
+          width: pixels,
+          height: pixels,
+          policy: ResizeImagePolicy.fit,
+        ),
         fit: fit,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
