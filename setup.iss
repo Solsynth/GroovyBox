@@ -1,8 +1,14 @@
 ; ==================================================
-; Defaults only: the release workflow passes the real
-; values from pubspec.yaml as /DAppVersion and /DBuildNumber.
+; Fallback version for local builds. CI passes the pubspec version in:
+;   ISCC /DAppVersion=<x.y.z> /DBuildNumber=<n> setup.iss
+; ISPP deletes an existing variable before assigning it, so these #defines stay
+; inside #ifndef for the command-line values to survive.
+#ifndef AppVersion
 #define AppVersion "2.0.0"
+#endif
+#ifndef BuildNumber
 #define BuildNumber "1"
+#endif
 ; ==================================================
 
 #define FullVersion AppVersion + "." + BuildNumber

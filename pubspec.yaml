@@ -123,6 +123,8 @@ dev_dependencies:
   auto_route_generator: ^10.7.0
   riverpod_generator: ^4.0.10
   flutter_launcher_icons: ^0.14.4
+  # Packages the Windows build for the Microsoft Store (see msix_config below).
+  msix: ^3.18.0
   drift_dev: ^2.36.0
 
 # solsynth_express's island_ui_foundation dependency pins window_manager from a
@@ -189,3 +191,37 @@ flutter_launcher_icons:
   macos:
     generate: true
     image_path: "assets/images/icon-padded.png"
+
+msix_config:
+  display_name: GroovyBox
+  publisher_display_name: Solsynth
+  # Both values must match Partner Center > Product identity exactly, or the
+  # submission is rejected: `identity_name` is Package/Identity/Name and
+  # `publisher` is Package/Identity/Publisher. LittleSheep is the publisher
+  # account that also owns LittleSheep.Solian and LittleSheep.MaidKit.
+  identity_name: LittleSheep.GroovyBox
+  publisher: CN=8B500F48-CBAA-4C83-83B2-7BB79FE401EE
+  # No msix_version: CI passes --version <major>.<minor>.<build>.0. The Store
+  # forbids a non-zero revision in the app manifest ("Apps are not allowed to
+  # have a Version with a revision number other than zero") and rejects a
+  # package whose full name matches an earlier submission, so the build number
+  # -- the part of the pubspec version that moves on every release -- goes into
+  # the third component instead: 2.0.0+36 publishes as 2.36.0.0. The tool's own
+  # pubspec fallback would produce 2.0.0.0, which collides with the previous
+  # release.
+  #
+  # output_path, not output_directory: the tool ignores the latter and would
+  # drop the package inside the Release folder the installer packages. It does
+  # not create the directory either, so target build\ which always exists.
+  output_path: build
+  # Otherwise the package is named after the Dart package ("groovy_box").
+  output_name: GroovyBox
+  # Never let packaging run `flutter build windows` itself: the rebuild drops
+  # the --dart-define settings and overwrites the release output the installer
+  # and portable zip are cut from.
+  build_windows: false
+  logo_path: assets/images/icon-padded.png
+  trim_logo: true
+  capabilities: "internetClient"
+  languages: en-US
+  store: true
