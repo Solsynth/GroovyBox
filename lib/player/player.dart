@@ -461,12 +461,35 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
   /// Whether the system player holds another entry to move to by itself: the
   /// run it was given was not cut short, either by the end of the app's queue
   /// or by a row it cannot resolve.
+  ///
+  /// Read off the system's own index rather than the app's queue index: the
+  /// app's copy is moved by notifications, and one that was dropped would
+  /// otherwise leave the transport believing there is another entry coming
+  /// when the run has actually ended.
   bool get _appleHasNext {
     final apple = _apple;
     if (apple == null || !apple.isLoaded) return false;
-    final index = state.currentIndex;
-    if (index == null) return false;
-    return index + 1 < apple.base + apple.length;
+    // A playhead-detected advance means the system is somewhere the app's
+    // index cannot name; the run's end is decided by the paused playhead read
+    // instead, so the clock never completes against a duration it cannot
+    // trust.
+    return apple.systemIndex < apple.length - 1 || apple.advanceSuspected;
+  }
+
+  /// The app-queue row the system player is on, taken from the system's own
+  /// index. Null when the run no longer maps onto the queue.
+  int? get _appleSystemIndex {
+    final apple = _apple;
+    if (apple == null || !apple.isLoaded) return null;
+    // A playhead-detected advance cannot name its entry, but a run the
+    // transport is about to leave ends on its last row — the system only ever
+    // moves forward.
+    final system = apple.advanceSuspected && apple.systemIndex < apple.length - 1
+        ? apple.length - 1
+        : apple.systemIndex;
+    final index = apple.base + system;
+    if (index < 0 || index >= state.queue.length) return null;
+    return index;
   }
 
   /// Subscribes one deck, active or silent.
@@ -789,7 +812,15 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
       );
       await player.setVolume(0);
       final duration = state.queue[index].duration;
-      if (_disposed || _crossfading) return;
+      // Everything above is awaited: the queue may have moved, the run may
+      // have been handed to the platform player, or a newer edit may have
+      // retired this attempt while the stream was opening. The checks before
+      // the open ran against the epoch at its start; these run against the
+      // world as it is now.
+      if (_disposed || _crossfading || _preload != null) return;
+      if (epoch != _preloadEpoch) return;
+      if (state.currentIndex != currentIndex) return;
+      if (_order.length <= index || !_sameRow(_order[index], row)) return;
       _preload = _PreloadedTrack(
         index: index,
         row: row,
@@ -1122,8 +1153,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (_appleMode && state.duration > Duration.zero && !_appleHasNext) {
       if (position >= state.duration - const Duration(milliseconds: 300)) {
         if (!_appleCompleted) {
-          _appleCompleted = true;
-          unawaited(_onTrackCompleted());
+          _onAppleCompleted();
         }
       } else if (_appleCompleted &&
           position < state.duration - const Duration(seconds: 1)) {
@@ -2199,6 +2229,19 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (state.queueRow?.isRadio ?? false) return;
     if (_appleCompleted) return;
     _appleCompleted = true;
+    // The system's own index is the row that just finished. The app's copy is
+    // moved by notifications, and one that was dropped leaves it pointing at
+    // an earlier row — the UI would then stay on the previous song and the
+    // hand-off would start from the wrong place. Syncing here puts both on
+    // the track that actually played before the next row is decided.
+    final index = _appleSystemIndex;
+    if (index != null && index != state.currentIndex) {
+      state = state.copyWith(
+        currentIndex: index,
+        duration: state.queue[index].duration,
+      );
+      _publish();
+    }
     unawaited(_onTrackCompleted());
   }
 
@@ -2262,14 +2305,20 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
     if (state.queueRow?.isRadio ?? false) return;
     if (_appleCompleted) return;
     _appleCompleted = true;
-    _tracker.finish();
-    state = state.copyWith(
-      currentIndex: index,
-      position: Duration.zero,
-      duration: state.queue[index].duration,
-    );
-    await _tracker.start(state.queue[index]);
-    _appleCompleted = false;
+    try {
+      _tracker.finish();
+      state = state.copyWith(
+        currentIndex: index,
+        position: Duration.zero,
+        duration: state.queue[index].duration,
+      );
+      await _tracker.start(state.queue[index]);
+    } finally {
+      // Released even if the history write failed: leaving it set would make
+      // the end of this very track read as an already-handled completion, and
+      // the transport would stop at the end of the run.
+      _appleCompleted = false;
+    }
     _publish();
     _saveSession();
   }
@@ -2578,6 +2627,7 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
         // state honest for the UI when we drive the transport manually. The
         // platform player has no repeat of its own, so it is driven the same
         // way here.
+        _appleCompleted = false;
         if (_appleMode) {
           await _apple?.seek(Duration.zero);
           await _apple?.play();
@@ -2602,6 +2652,10 @@ class Playback extends Notifier<PlaybackState> implements AudioTransport {
             }
           }
           state = state.copyWith(playing: false, position: Duration.zero);
+          // The run is over and nothing follows it; a play pressed later on
+          // the same row must be able to complete again, so the end-of-run
+          // latch is released rather than left holding the last word.
+          _appleCompleted = false;
           _publish();
           _saveSession();
         }

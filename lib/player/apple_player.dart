@@ -176,6 +176,9 @@ class ApplePlayer {
     _stopClock();
     _started = false;
     _wasPlaying = false;
+    _advanceSuspected = false;
+    _lastClockPosition = Duration.zero;
+    _seekAt = null;
     _run++;
     await _client.stop();
   }
@@ -187,6 +190,9 @@ class ApplePlayer {
     _stopClock();
     _started = false;
     _wasPlaying = false;
+    _advanceSuspected = false;
+    _lastClockPosition = Duration.zero;
+    _seekAt = null;
     _run++;
     await _client.clearQueue();
   }
@@ -213,6 +219,10 @@ class ApplePlayer {
   Future<void> seek(Duration position) async {
     if (!_started) return;
     final wasPlaying = _wasPlaying;
+    // A seek moves the playhead backwards without the system having advanced;
+    // stamp it so the clock's drop check does not read it as an advance.
+    _seekAt = DateTime.now();
+    _lastClockPosition = position;
     await _client.seek(position);
     onPosition(position);
     if (wasPlaying) await _client.play();
@@ -267,6 +277,9 @@ class ApplePlayer {
     _silentTicks = 0;
     _timeoutReported = false;
     _currentDuration = Duration.zero;
+    _advanceSuspected = false;
+    _lastClockPosition = Duration.zero;
+    _seekAt = null;
     _run++;
     _stopClock();
     // The *source* knows how its items are spelled for the platform player;
@@ -323,6 +336,7 @@ class ApplePlayer {
     _base = startingAt;
     _systemIndex = 0;
     _length = run.length;
+    _runSongs = run;
     // The row's own length is the fallback for the end-of-run comparison; the
     // entry the system reports later refines it.
     _currentDuration = run.first.duration;
@@ -342,8 +356,17 @@ class ApplePlayer {
   int get base => _base;
   int _base = 0;
 
-  /// Where the system says it is, counted from its own first entry.
+  /// Where the system player is inside the run it holds, counted from its own
+  /// first entry. The transport reads this — not the app's queue index — to
+  /// decide what follows the run, because the app's copy can lag the system
+  /// when an advance notification is dropped.
+  int get systemIndex => _systemIndex;
   int _systemIndex = 0;
+
+  /// The rows the system player was handed, in its own order. The current
+  /// entry is matched against these when the index stream says nothing, so a
+  /// dropped advance notification still reaches the transport.
+  List<LibrarySong> _runSongs = const [];
 
   /// The last reported play state, so a seek knows whether to resume.
   bool _wasPlaying = false;
@@ -362,6 +385,10 @@ class ApplePlayer {
     _errorSub = null;
     _wasPlaying = false;
     _started = false;
+    _runSongs = const [];
+    _advanceSuspected = false;
+    _lastClockPosition = Duration.zero;
+    _seekAt = null;
     _configuredSourceId = null;
   }
 
@@ -394,7 +421,7 @@ class ApplePlayer {
         if ((status == ApplePlayerStatus.paused ||
                 status == ApplePlayerStatus.stopped) &&
             _length > 0 &&
-            _systemIndex >= _length - 1) {
+            (_systemIndex >= _length - 1 || _advanceSuspected)) {
           _reportFinalPosition();
         }
         // The system reports no completion of its own. A stop that follows
@@ -405,7 +432,7 @@ class ApplePlayer {
         if (status == ApplePlayerStatus.stopped &&
             wasPlaying &&
             _length > 0 &&
-            _systemIndex >= _length - 1) {
+            (_systemIndex >= _length - 1 || _advanceSuspected)) {
           onCompleted?.call();
         }
       },
@@ -416,6 +443,7 @@ class ApplePlayer {
     _trackSub ??= _client.currentTrack.listen((entry) {
       if (!_started) return;
       if (entry.duration > Duration.zero) _currentDuration = entry.duration;
+      _reconcileIndex(entry);
       onTrack?.call(entry);
     }, onError: (Object error) => logAppleFailure(error));
     _wholeQueueSub ??= _client.queue.listen((queue) {
@@ -425,9 +453,18 @@ class ApplePlayer {
     _queueSub ??= _client.queueIndex.listen((index) {
       if (!_started) return;
       // The first notification describes the queue just pushed, so it says
-      // nothing new; anything later is the system having advanced.
-      if (index == _systemIndex) return;
+      // nothing new; anything later is the system having advanced. An
+      // automatic advance only moves forward — an index at or behind the one
+      // already held is the player rewinding after the last entry finished,
+      // and following it would drag the app back to a row that is not
+      // playing.
+      if (index <= _systemIndex) return;
       _systemIndex = index;
+      // The notification names the entry the playhead was about to reveal;
+      // that is not a silent advance, and the next clock read must not read
+      // the old track's last position as one.
+      _advanceSuspected = false;
+      _lastClockPosition = Duration.zero;
       onAdvance(_base + index);
     }, onError: (Object error) => logAppleFailure(error));
     _errorSub ??= _client.errors.listen(
@@ -458,6 +495,35 @@ class ApplePlayer {
   /// was already in flight cannot report into a track it no longer belongs to.
   int _clockRun = 0;
 
+  /// Follows the entry the system reports even when the queue-index event
+  /// said nothing: the entry is matched against the run the app pushed, so an
+  /// automatic advance the index stream dropped or mapped to nothing still
+  /// reaches the transport. Only forward moves are followed — the system
+  /// never plays an earlier entry of the run on its own, and the app's own
+  /// skips go through [open], which re-anchors the index.
+  void _reconcileIndex(AppleQueueEntry entry) {
+    if (_length <= 0) return;
+    final id = entry.id;
+    final catalogId = entry.catalogId;
+    if (id == null && catalogId == null) return;
+    for (var i = _systemIndex + 1; i < _length; i++) {
+      final song = _runSongs[i];
+      final matches = (id != null && song.id == id) ||
+          (catalogId != null &&
+              catalogId.isNotEmpty &&
+              song.catalogId == catalogId);
+      if (matches) {
+        _systemIndex = i;
+        // Named by the system, so this is not the silent case the playhead
+        // check exists for.
+        _advanceSuspected = false;
+        _lastClockPosition = Duration.zero;
+        onAdvance(_base + i);
+        return;
+      }
+    }
+  }
+
   /// Whether the player has reported playing since the last queue push, and how
   /// long it has stayed at zero without saying so. A host that accepts the
   /// queue but never starts — a blocked audio element, a license request that
@@ -465,6 +531,20 @@ class ApplePlayer {
   bool _playingSeen = false;
   int _silentTicks = 0;
   bool _timeoutReported = false;
+
+  /// The clock's last reading, and whether the system has moved to an entry
+  /// no notification ever named. A playhead that jumps backwards while the
+  /// player is running is an automatic advance the queue stream missed; the
+  /// app cannot learn which entry it moved to, only that it is further along
+  /// than its own index says. A seek moves the playhead back too, so one the
+  /// transport made is stamped and forgiven for a few seconds.
+  Duration _lastClockPosition = Duration.zero;
+  DateTime? _seekAt;
+  bool _advanceSuspected = false;
+
+  /// Whether the system player is known to be past the entry the app's index
+  /// names, by the playhead alone.
+  bool get advanceSuspected => _advanceSuspected;
 
   /// The system player reports no position stream, so the clock is polled
   /// while it is running. One read per second is what a scrubber needs, and
@@ -494,6 +574,15 @@ class ApplePlayer {
             );
           }
         }
+        final seekGrace =
+            _seekAt != null &&
+            DateTime.now().difference(_seekAt!) < const Duration(seconds: 3);
+        if (_lastClockPosition > const Duration(seconds: 2) &&
+            position < _lastClockPosition - const Duration(seconds: 2) &&
+            !seekGrace) {
+          _advanceSuspected = true;
+        }
+        _lastClockPosition = position;
       } catch (error) {
         logAppleFailure(error);
       }
@@ -522,14 +611,24 @@ class ApplePlayer {
       final position = await _client.playbackTime();
       if (run != _run || !_started) return;
       onPosition(position);
-      // The transport may not know this row's length (a library item without
-      // duration metadata). The entry the system itself reported does, so the
-      // end of the run is recognised here as well; the transport ignores a
-      // second completion for the same track.
-      final duration = _currentDuration;
+      // The run is over when the playhead has reached the end of its last
+      // entry. The entry the system last named (`_currentDuration`) is the
+      // precise anchor while the notifications flow; when an advance was
+      // detected from the playhead alone, the run's own last row is what the
+      // playhead must have finished. The transport ignores a second
+      // completion for the same track.
+      final Duration duration;
+      if (_advanceSuspected) {
+        final lastRow =
+            (_length > 0 && _runSongs.length == _length)
+            ? _runSongs.last
+            : null;
+        duration = lastRow?.duration ?? _currentDuration;
+      } else {
+        duration = _currentDuration;
+      }
       if (duration > Duration.zero &&
-          position >= duration - const Duration(milliseconds: 750) &&
-          _systemIndex >= _length - 1) {
+          position >= duration - const Duration(milliseconds: 750)) {
         onCompleted?.call();
       }
     } catch (error) {

@@ -470,6 +470,85 @@ void main() {
     expect(player.opened, isEmpty);
   });
 
+  testWidgets(
+    'a run the app lost track of still hands off to the row after it',
+    (tester) async {
+      // MusicKit advances through its run on its own, and its notifications
+      // can fail to reach the app. The queue index then lags the system: the
+      // UI sits on the previous song while the next one is already playing.
+      // The playhead is the one thing still reporting — its reset is read as
+      // an advance — and the hand-off reads the system's own position, syncs
+      // the app to the row that actually finished, and starts the row after
+      // the run.
+      container = await boot();
+      final transport = container.read(playbackProvider.notifier);
+      await transport.playQueue([_apple, _apple2, _native]);
+      await tester.pump();
+
+      kit.statuses.add(ApplePlayerStatus.playing);
+      await tester.pump();
+      expect(container.read(playbackProvider).currentIndex, 0);
+
+      // The clock sees the first entry approaching its end…
+      kit.position = const Duration(minutes: 2, seconds: 50);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      // …then the system moves to the second entry without a word to the app:
+      // the playhead resets, and the polled clock reads the drop.
+      kit.position = Duration.zero;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(container.read(playbackProvider).currentIndex, 0);
+
+      // The run finishes on the second entry, which MusicKit ends by pausing.
+      kit.position = const Duration(minutes: 3);
+      kit.statuses.add(ApplePlayerStatus.paused);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump();
+      }
+
+      final state = container.read(playbackProvider);
+      expect(state.currentIndex, 2);
+      expect(state.current?.title, 'Native Song');
+      expect(player.opened, ['https://sub.example.com/s.1.mp3']);
+    },
+  );
+
+  test(
+    'the track the system reports catches the app up with a dropped advance',
+    () async {
+      container = await boot();
+      final transport = container.read(playbackProvider.notifier);
+      await transport.playQueue([_apple, _apple2, _native]);
+      await pumpEventQueue();
+
+      kit.statuses.add(ApplePlayerStatus.playing);
+      await pumpEventQueue();
+      // The system names the entry it moved to, even though the index event
+      // was lost: the app follows it onto the second row.
+      kit.tracks.add(
+        const AppleQueueEntry(
+          id: 'i.2',
+          title: 'Apple Song Two',
+          duration: Duration(minutes: 3),
+        ),
+      );
+      await pumpEventQueue();
+      expect(container.read(playbackProvider).currentIndex, 1);
+      expect(container.read(playbackProvider).current?.title, 'Apple Song Two');
+
+      kit.position = const Duration(minutes: 3);
+      kit.statuses.add(ApplePlayerStatus.paused);
+      for (var i = 0; i < 20; i++) {
+        await pumpEventQueue();
+      }
+
+      final state = container.read(playbackProvider);
+      expect(state.currentIndex, 2);
+      expect(state.current?.title, 'Native Song');
+    },
+  );
+
   test(
     'a platform row is never preloaded from another library',
     () async {
