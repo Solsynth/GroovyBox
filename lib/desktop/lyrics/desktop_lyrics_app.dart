@@ -67,16 +67,18 @@ class _DesktopLyricsHomeState extends ConsumerState<DesktopLyricsHome> {
         ..setMinimizable(false)
         // A frameless overlay has no resize affordance, so an OS resize mode
         // only leaves dead space around the lyric line.
-        ..setResizable(false)
-        // An overlay is a backdrop, not a second app window: keep it out of
-        // the taskbar.
-        ..hideCurrentAppTabFromTaskbar(true);
+        ..setResizable(false);
       if (!kIsWeb && Platform.isMacOS) {
         // Every Space, full-screen ones included, and out of Mission Control:
         // the lyrics follow the music rather than a single desktop.
         window.macos
           ..setVisibleOnAllWorkspaces(true, visibleOnFullScreen: true)
           ..hideFromCollection(true);
+      } else {
+        // An overlay is a backdrop, not a second app window: keep it out of
+        // the taskbar on Windows/Linux. On macOS this switches the whole app's
+        // activation policy to .accessory (hiding the Dock icon and menu bar).
+        window.hideCurrentAppTabFromTaskbar(true);
       }
       // A saved lock is applied before the first pointer can land on the
       // window, not after a click has already been swallowed.
