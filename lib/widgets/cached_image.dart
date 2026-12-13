@@ -72,6 +72,29 @@ class CachedNetworkImage extends ConsumerWidget {
         pixelSize ??
         (extent == null ? null : (extent * dpr).round().clamp(64, 2048));
 
+    if (uri != null && uri.isScheme('file')) {
+      final fileProvider = FileImage(File(uri.toFilePath()));
+      final image = Image(
+        image: pixels == null
+            ? fileProvider
+            : ResizeImage(
+                fileProvider,
+                width: pixels,
+                height: pixels,
+                policy: ResizeImagePolicy.fit,
+              ),
+        fit: fit,
+        alignment: alignment,
+        gaplessPlayback: true,
+        errorBuilder: errorBuilder,
+      );
+      return _boxed(
+        placeholder == null
+            ? image
+            : Stack(fit: StackFit.expand, children: [placeholder!, image]),
+      );
+    }
+
     // Offline, an avatar or cloud cover is only the copy already on disk. The
     // widget stays a placeholder rather than starting a request that cannot
     // answer.

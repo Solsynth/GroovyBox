@@ -115,6 +115,13 @@ flutter test
 
 # 在 macOS（或其他目标平台）运行
 flutter run -d macos
+
+# 可选：拉取示例曲库插件（独立仓库）
+git submodule update --init
+
+# 用于应用商店/演示截图的 Mock Mode：包装脚本只为本次运行打包演示素材，
+# 正式发布构建永远不会包含它们。
+dart run tool/mock.dart run -d macos
 ```
 
 使用 `flutter build <platform>` 即可构建对应平台的发布版本。应用内更新检查与版本日志由 Solsynth Express 提供支持（可通过 `--dart-define=DISTRIBUTION_PRODUCT_ID=<uuid>` 和 `DISTRIBUTION_API_BASE_URL` 覆盖）。

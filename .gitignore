@@ -24,6 +24,10 @@ migrate_working_dir/
 # is commented out by default.
 #.vscode/
 
+# Marketing screenshot output (regenerate from the app, not versioned)
+/screenshots_mock/
+/marketing_screenshots/
+
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id
@@ -33,6 +37,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+# tool/mock.dart restores this if an interrupted run leaves it behind
+/.pubspec.mock.bak
 
 # Symbolication related
 app.*.symbols

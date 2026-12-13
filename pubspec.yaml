@@ -168,6 +168,10 @@ flutter:
     # Provider marks: one SVG per built-in library, drawn wherever a library
     # is named (setup picker, settings rows, source filter).
     - assets/images/providers/
+    # Mock Mode artwork (assets/mock/) is deliberately NOT listed here: a
+    # normal `flutter build` must never ship the demo covers or avatars.
+    # `dart run tool/mock.dart ...` adds them to this list for the duration of
+    # a mock run/build and restores the file afterwards.
 
 
 flutter_launcher_icons:

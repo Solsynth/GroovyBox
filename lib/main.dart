@@ -21,6 +21,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/store.dart';
 import 'package:groovy_box/library/plugins/plugin_host.dart';
+import 'package:groovy_box/mock/mock_mode.dart';
 import 'package:groovy_box/player/session.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/widgets/activity_indicator.dart';
@@ -124,13 +125,19 @@ Future<void> main() async {
   // platform refuses would otherwise only surface as a failed write mid-song.
   // A machine that refuses the file still plays: it just keeps no history and
   // asks the network for lyrics every time.
+  if (kMockMode) {
+    await MockAssets.prepare();
+  }
+
   LibraryDatabase? library;
-  try {
-    library = LibraryDatabase();
-    await library.customSelect('SELECT 1').getSingle();
-  } catch (error) {
-    debugPrint('[Library] Database unavailable: $error');
-    library = null;
+  if (!kMockMode) {
+    try {
+      library = LibraryDatabase();
+      await library.customSelect('SELECT 1').getSingle();
+    } catch (error) {
+      debugPrint('[Library] Database unavailable: $error');
+      library = null;
+    }
   }
   final prefs = await SharedPreferences.getInstance();
 
@@ -183,13 +190,16 @@ Future<void> main() async {
       localLibraryPathProvider.overrideWithValue(localLibraryPath),
       defaultDownloadDirectoryProvider.overrideWithValue(downloadPath),
       artworkCacheDirectoryProvider.overrideWithValue(artCachePath),
+      if (kMockMode) ...mockProviderOverrides(),
     ],
   );
 
   // Existing imports were written before a Local Files library was a stored
   // connection. Adopt them into one now, once, so an upgrade keeps the songs
   // the user already imported.
-  await _migrateLegacyLocalLibrary(container, library, localLibraryPath);
+  if (!kMockMode) {
+    await _migrateLegacyLocalLibrary(container, library, localLibraryPath);
+  }
 
   // One widget tree and one provider container for every desktop window: the
   // mini player reads the same playback, library and account providers as the
@@ -240,7 +250,7 @@ Future<void> main() async {
   // After the first frame is scheduled so it is not waiting on the network, and
   // unawaited so a feed that never answers cannot hold a launch open. An
   // offline launch has no feed to read, and asking would only add a timeout.
-  if (initiallyOnline) {
+  if (initiallyOnline && !kMockMode) {
     unawaited(
       runLaunchUpdateCheck(
         container,

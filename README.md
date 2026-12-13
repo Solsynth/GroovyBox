@@ -114,6 +114,13 @@ flutter test
 
 # Run on macOS (or your target platform)
 flutter run -d macos
+
+# Optional: fetch the example library plugins (a separate repository)
+git submodule update --init
+
+# Mock Mode for App Store/demo screenshots: the wrapper bundles the demo
+# artwork for this invocation only; release builds never include it.
+dart run tool/mock.dart run -d macos
 ```
 
 Release builds can be created with `flutter build <platform>`. In-app update checks and release notes are powered by Solsynth Express (overridable via `--dart-define=DISTRIBUTION_PRODUCT_ID=<uuid>` and `DISTRIBUTION_API_BASE_URL`).
