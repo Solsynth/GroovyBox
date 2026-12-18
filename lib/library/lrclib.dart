@@ -8,12 +8,10 @@
 /// place, and this client only decides which record belongs to the recording.
 library;
 
-import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:dio/dio.dart';
 
 import '../core/identity.dart';
+import 'http.dart';
 import 'lyrics.dart';
 import 'lyrics_match.dart';
 import 'lyrics_query.dart';
@@ -23,7 +21,8 @@ import 'track_identity.dart';
 /// Client for the LRCLIB records Pulsar proxies.
 class Lrclib implements LyricsQuerySource {
   Lrclib({required String baseUrl, Dio? dio, this.identity = defaultIdentity})
-    : _dio =
+    : _queue = RateLimitedQueue(gap: requestGap),
+      _dio =
           dio ??
           Dio(
             BaseOptions(
@@ -59,11 +58,7 @@ class Lrclib implements LyricsQuerySource {
   /// Requests are chained so the next one starts only after the last answer
   /// plus [requestGap]; two lyrics requests in flight at once would double the
   /// load for no benefit.
-  Future<void> _queue = Future.value();
-  DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
-
-  /// Set from `Retry-After` on a 429; nothing is sent until it passes.
-  DateTime? _blockedUntil;
+  final RateLimitedQueue _queue;
 
   @override
   double get weight => LyricsWeights.lrclib;
@@ -77,7 +72,7 @@ class Lrclib implements LyricsQuerySource {
       return Future.value(LyricsLookup.missing);
     }
 
-    return _serialized(LyricsLookup.unknown, () async {
+    return _queue.run(LyricsLookup.unknown, () async {
       final exact = await _get(song);
       if (exact.result != null) return exact;
 
@@ -144,7 +139,7 @@ class Lrclib implements LyricsQuerySource {
   Future<List<LyricsCandidate>?> searchLyrics(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
-    return _serialized(null, () async {
+    return _queue.run(null, () async {
       final response = await _send('/search', {'q': trimmed});
       if (response == null || response.statusCode == 429) return null;
       if (response.statusCode != 200) return const [];
@@ -172,29 +167,6 @@ class Lrclib implements LyricsQuerySource {
       }
       return candidates;
     });
-  }
-
-  /// Runs [task] after the previous request and the gap, or returns [fallback]
-  /// while a rate limit is in force.
-  Future<T> _serialized<T>(T fallback, Future<T> Function() task) {
-    final completer = Completer<T>();
-    _queue = _queue.then((_) async {
-      if (_isBlocked) {
-        completer.complete(fallback);
-        return;
-      }
-      final wait = _lastRequest.add(requestGap).difference(DateTime.now());
-      if (wait > Duration.zero) await Future<void>.delayed(wait);
-      try {
-        completer.complete(await task());
-      } catch (_) {
-        // Covered by [_send] for HTTP; this catches a malformed response.
-        completer.complete(fallback);
-      } finally {
-        _lastRequest = DateTime.now();
-      }
-    });
-    return completer.future;
   }
 
   /// `/get` — the exact-signature lookup.
@@ -334,33 +306,20 @@ class Lrclib implements LyricsQuerySource {
   ) async {
     // A 429 on the first half of a lookup must not be followed by the second:
     // that is exactly the behaviour the retry-after header exists to stop.
-    if (_isBlocked) return null;
+    if (_queue.isBlocked) return null;
     try {
       final response = await _dio.get<dynamic>(path, queryParameters: query);
       if (response.statusCode == 429) {
-        _blockedUntil = DateTime.now().add(_retryAfter(response.headers));
+        _queue.blockFor(retryAfter(response.headers));
       }
       return response;
     } on DioException catch (error) {
       final response = error.response;
       if (response?.statusCode == 429) {
-        _blockedUntil = DateTime.now().add(_retryAfter(response!.headers));
+        _queue.blockFor(retryAfter(response!.headers));
       }
       return null;
     }
-  }
-
-  bool get _isBlocked {
-    final blocked = _blockedUntil;
-    return blocked != null && blocked.isAfter(DateTime.now());
-  }
-
-  /// `Retry-After` seconds plus up to 30% jitter, as the docs prescribe.
-  static Duration _retryAfter(Headers headers) {
-    final raw = headers.value('retry-after');
-    final seconds = int.tryParse(raw?.trim() ?? '') ?? 30;
-    final jitter = math.Random().nextDouble() * seconds * 0.3;
-    return Duration(milliseconds: (seconds * 1000 + jitter * 1000).round());
   }
 
   /// LRCLIB accepts 1–3600 whole seconds; anything else is left out.

@@ -9,7 +9,7 @@
 /// names colour only.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The icon's teal, sampled from `assets/images/icon.jpg`. Seeds the scheme.
 const Color kBrandTeal = Color(0xFF2EB0C7);

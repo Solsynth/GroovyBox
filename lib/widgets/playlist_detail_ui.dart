@@ -3,6 +3,7 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
+import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -13,16 +14,55 @@ import 'package:material_ui/material_ui.dart';
 bool matchesPlaylistQuery(LibrarySong song, String rawQuery) {
   final q = rawQuery.trim().toLowerCase();
   if (q.isEmpty) return true;
-  final title = song.playing.title.toLowerCase();
-  if (title.contains(q)) return true;
-  final artist = song.artist?.toLowerCase();
-  if (artist != null && artist.contains(q)) return true;
-  final album = song.album?.toLowerCase();
-  if (album != null && album.contains(q)) return true;
-  final albumArtist = song.albumArtist?.toLowerCase();
-  if (albumArtist != null && albumArtist.contains(q)) return true;
-  return false;
+  return matchesPlaylistText(song.playing.title, song.artist, q) ||
+      matchesPlaylistText(null, song.album, q) ||
+      matchesPlaylistText(null, song.albumArtist, q);
 }
+
+/// Matches a title and optional subtitle against a pre-lowercased [query].
+bool matchesPlaylistText(String? title, String? subtitle, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  if (title != null && title.toLowerCase().contains(q)) return true;
+  final sub = subtitle?.toLowerCase();
+  return sub != null && sub.contains(q);
+}
+
+/// The empty state shown when an in-page search filters every row out.
+Widget playlistSearchNoMatches({required VoidCallback onClear}) => EmptyState(
+  compact: true,
+  icon: Symbols.search_off_rounded,
+  title: 'playlistSearchNoMatchesTitle'.tr(),
+  message: 'playlistSearchNoMatchesMessage'.tr(),
+  action: TextButton(onPressed: onClear, child: Text('commonClear'.tr())),
+);
+
+/// A page's loading placeholder for a lazily loaded detail route.
+SliverToBoxAdapter playlistLoadingSliver() => const SliverToBoxAdapter(
+  child: Padding(
+    padding: EdgeInsets.all(SolSpace.huge),
+    child: Center(child: CircularProgressIndicator()),
+  ),
+);
+
+/// A page's load failure with a retry action.
+SliverToBoxAdapter playlistLoadErrorSliver({
+  required BuildContext context,
+  required Object error,
+  required VoidCallback onRetry,
+  String titleKey = 'playlistsDetailLoadError',
+}) => SliverToBoxAdapter(
+  child: EmptyState(
+    icon: Symbols.error_rounded,
+    title: titleKey.tr(),
+    message: describeServerError(error),
+    iconColor: Theme.of(context).colorScheme.error,
+    action: FilledButton(
+      onPressed: onRetry,
+      child: Text('commonTryAgain'.tr()),
+    ),
+  ),
+);
 
 /// Sums the total duration of [songs].
 Duration totalPlaylistDuration(Iterable<LibrarySong> songs) {

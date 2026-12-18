@@ -247,11 +247,7 @@ class CompactSongGridShelf extends StatelessWidget {
               children: [
                 for (var i = start; i < end; i++) ...[
                   if (i > start) const SizedBox(height: 4),
-                  _CompactSongTile(
-                    song: songs[i],
-                    queue: songs,
-                    queueIndex: i,
-                  ),
+                  _CompactSongTile(song: songs[i], queue: songs, queueIndex: i),
                 ],
               ],
             ),
@@ -590,86 +586,16 @@ class _PlaylistCoverCardState extends State<_PlaylistCoverCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AnimatedScale(
-                  scale: _hovered ? 1.018 : 1,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(SolRadius.sm),
-                      border: Border.all(
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.28,
-                        ),
-                        width: 0.5,
-                      ),
-                      boxShadow: _hovered
-                          ? [
-                              BoxShadow(
-                                color: theme.colorScheme.shadow.withValues(
-                                  alpha: 0.22,
-                                ),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(SolRadius.sm),
-                      child: SizedBox.square(
-                        dimension: 160,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            LibraryArtwork(
-                              sourceId: playlist.sourceId,
-                              artId: playlist.artId,
-                              size: 160,
-                              radius: 0,
-                              fallbackIcon: Symbols.queue_music_rounded,
-                            ),
-                            AnimatedOpacity(
-                              opacity: _hovered ? 1 : 0,
-                              duration: const Duration(milliseconds: 150),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.transparent,
-                                      Colors.black.withValues(alpha: 0.26),
-                                    ],
-                                  ),
-                                ),
-                                child: Align(
-                                  alignment: Alignment.bottomLeft,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(SolSpace.sm),
-                                    child: Container(
-                                      width: 30,
-                                      height: 30,
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.58,
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        Symbols.play_arrow_rounded,
-                                        size: 18,
-                                        fill: 1,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                SizedBox.square(
+                  dimension: 160,
+                  child: HoverCover(
+                    hovered: _hovered,
+                    child: LibraryArtwork(
+                      sourceId: playlist.sourceId,
+                      artId: playlist.artId,
+                      size: 160,
+                      radius: 0,
+                      fallbackIcon: Symbols.queue_music_rounded,
                     ),
                   ),
                 ),
@@ -1086,87 +1012,15 @@ class _SongCardState extends ConsumerState<SongCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AnimatedScale(
-                    scale: _hovered ? 1.018 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(SolRadius.sm),
-                        border: Border.all(
-                          color: theme.colorScheme.outlineVariant.withValues(
-                            alpha: 0.28,
-                          ),
-                          width: 0.5,
-                        ),
-                        boxShadow: _hovered
-                            ? [
-                                BoxShadow(
-                                  color: theme.colorScheme.shadow.withValues(
-                                    alpha: 0.22,
-                                  ),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(SolRadius.sm),
-                        child: SizedBox.square(
-                          dimension: 160,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              LibraryArtwork(
-                                sourceId: song.sourceId,
-                                artId: song.artId,
-                                size: 160,
-                                radius: 0,
-                              ),
-                              AnimatedOpacity(
-                                opacity: _hovered ? 1 : 0,
-                                duration: const Duration(milliseconds: 150),
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        Colors.transparent,
-                                        Colors.black.withValues(alpha: 0.26),
-                                      ],
-                                    ),
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.bottomLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(
-                                        SolSpace.sm,
-                                      ),
-                                      child: Container(
-                                        width: 30,
-                                        height: 30,
-                                        decoration: BoxDecoration(
-                                          color: Colors.black.withValues(
-                                            alpha: 0.58,
-                                          ),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          Symbols.play_arrow_rounded,
-                                          size: 18,
-                                          fill: 1,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                  SizedBox.square(
+                    dimension: 160,
+                    child: HoverCover(
+                      hovered: _hovered,
+                      child: LibraryArtwork(
+                        sourceId: song.sourceId,
+                        artId: song.artId,
+                        size: 160,
+                        radius: 0,
                       ),
                     ),
                   ),
@@ -1212,7 +1066,9 @@ void _playSong(
       queueIndex != null &&
       queueIndex >= 0 &&
       queueIndex < queue.length) {
-    ref.read(playbackProvider.notifier).playQueue(queue, startIndex: queueIndex);
+    ref
+        .read(playbackProvider.notifier)
+        .playQueue(queue, startIndex: queueIndex);
     return;
   }
   ref.read(playbackProvider.notifier).playQueue([song]);

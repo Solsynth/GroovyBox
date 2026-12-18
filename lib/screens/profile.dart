@@ -92,7 +92,8 @@ class ProfileScreen extends ConsumerWidget {
     final session = ref.watch(pulsarSessionProvider);
     if (session.hasValue && session.value == null) return const [];
     final friends = ref.watch(friendsOverviewProvider);
-    final recentScrobbles = ref.watch(friendsRecentPlaysProvider).value ?? const [];
+    final recentScrobbles =
+        ref.watch(friendsRecentPlaysProvider).value ?? const [];
     final latestByAccount = <String, PulsarScrobble>{};
     for (final scrobble in recentScrobbles) {
       latestByAccount.putIfAbsent(scrobble.accountId, () => scrobble);
@@ -122,10 +123,7 @@ class ProfileScreen extends ConsumerWidget {
       ),
       ...switch (friends) {
         AsyncValue(value: final List<FriendListening> list) => [
-          _NetworkFriendsStrip(
-            friends: list,
-            latestByAccount: latestByAccount,
-          ),
+          _NetworkFriendsStrip(friends: list, latestByAccount: latestByAccount),
         ],
         AsyncValue(hasError: true) => [
           Padding(
@@ -305,7 +303,13 @@ class _Identity extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         spacing: SolSpace.lg,
         children: [
-          _Avatar(avatarUrl: value.avatarUrl, name: value.displayName),
+          UserAvatar(
+            name: value.displayName,
+            url: value.avatarUrl,
+            size: 64,
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,7 +362,7 @@ class _Identity extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         spacing: SolSpace.lg,
         children: [
-          const _Avatar(name: '?'),
+          const UserAvatar(name: '?', size: 64, fontSize: 24),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -391,7 +395,7 @@ class _Identity extends StatelessWidget {
       _ => const Row(
         spacing: SolSpace.lg,
         children: [
-          _Avatar(name: '?'),
+          UserAvatar(name: '?', size: 64, fontSize: 24),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,47 +434,6 @@ class _SkeletonBar extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Avatar extends StatelessWidget {
-  final String? avatarUrl;
-  final String name;
-
-  const _Avatar({this.avatarUrl, required this.name});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
-    return ClipOval(
-      child: Container(
-        width: 64,
-        height: 64,
-        color: scheme.primaryContainer,
-        child: avatarUrl != null && avatarUrl!.isNotEmpty
-            ? CachedNetworkImage(
-                url: avatarUrl,
-                size: 64,
-                fit: BoxFit.cover,
-                placeholder: _initial(scheme, initial, 24),
-                errorBuilder: (_, _, _) => _initial(scheme, initial, 24),
-              )
-            : _initial(scheme, initial, 24),
-      ),
-    );
-  }
-
-  /// The letter that stands in for a missing or slow avatar.
-  Widget _initial(ColorScheme scheme, String initial, double size) => Center(
-    child: Text(
-      initial,
-      style: TextStyle(
-        color: scheme.onPrimaryContainer,
-        fontWeight: FontWeight.bold,
-        fontSize: size,
-      ),
-    ),
-  );
 }
 
 /// Maximum rows shown initially in each ranked/history section on Profile
@@ -1165,10 +1128,8 @@ class _CountPill extends StatelessWidget {
           ],
           Text(
             label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w700,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: fg, fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -1252,22 +1213,6 @@ class _NetworkFriendTile extends StatelessWidget {
     final account = friend.account;
     final live = friend.nowPlaying;
     final isLive = live != null && live.title != null && live.title!.isNotEmpty;
-    final avatar = account.avatarUrl;
-    final initial = account.displayName.isEmpty
-        ? '?'
-        : account.displayName.characters.first.toUpperCase();
-    final fallback = CircleAvatar(
-      radius: 24,
-      backgroundColor: scheme.primaryContainer,
-      child: Text(
-        initial,
-        style: TextStyle(
-          color: scheme.onPrimaryContainer,
-          fontWeight: FontWeight.w700,
-          fontSize: 18,
-        ),
-      ),
-    );
 
     final String statusText;
     final String? metaText;
@@ -1314,19 +1259,11 @@ class _NetworkFriendTile extends StatelessWidget {
                           width: isLive ? 2 : 1,
                         ),
                       ),
-                      child: SizedBox.square(
-                        dimension: 44,
-                        child: avatar != null && avatar.isNotEmpty
-                            ? ClipOval(
-                                child: CachedNetworkImage(
-                                  url: avatar,
-                                  size: 44,
-                                  fit: BoxFit.cover,
-                                  placeholder: fallback,
-                                  errorBuilder: (_, _, _) => fallback,
-                                ),
-                              )
-                            : fallback,
+                      child: UserAvatar(
+                        name: account.displayName,
+                        url: account.avatarUrl,
+                        size: 44,
+                        fontSize: 18,
                       ),
                     ),
                     const Spacer(),

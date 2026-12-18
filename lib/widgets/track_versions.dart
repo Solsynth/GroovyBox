@@ -6,11 +6,13 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/match_sheet.dart';
 import 'package:groovy_box/widgets/source_filter_bar.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -131,14 +133,13 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
   }
 
   String? _durationTrailing(Duration candidateDuration) {
-    if (candidateDuration == Duration.zero) return null;
-    final formatted = formatDuration(candidateDuration);
     final baseDuration = widget.song.playing.duration;
-    if (baseDuration == Duration.zero) return formatted;
-    final delta = candidateDuration.inSeconds - baseDuration.inSeconds;
-    if (delta.abs() <= 1) return formatted;
-    final sign = delta > 0 ? '+' : '';
-    return '$formatted ($sign${delta}s)';
+    return matchDurationTrailing(
+      candidateDuration,
+      referenceSeconds: baseDuration == Duration.zero
+          ? null
+          : baseDuration.inSeconds,
+    );
   }
 
   void _selectVersion(LibrarySong chosen) {
@@ -155,9 +156,7 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
     unawaited(ref.read(playbackProvider.notifier).playNext([candidate]));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(
-          'playerQueuedNext'.tr(args: [candidate.playing.title]),
-        ),
+        content: Text('playerQueuedNext'.tr(args: [candidate.playing.title])),
       ),
     );
   }
@@ -214,7 +213,6 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final sources = ref.watch(librarySourceByIdProvider);
     final copies = ref.watch(songCopiesProvider(TrackLookup(widget.song)));
     final hasHint =
@@ -223,191 +221,80 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
     final bottomClearance = solSheetBottomInset(context);
     final playing = widget.song.playing;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            SolSpace.xl,
-            0,
-            SolSpace.lg,
-            SolSpace.sm,
+    return MatchSheetScaffold(
+      title: 'versionsTitle'.tr(),
+      hasOverride: _manualSearch,
+      onReset: _resetToAuto,
+      searchField: MatchSearchField(
+        controller: _searchController,
+        onChanged: _onQueryChanged,
+        onSubmitted: _runSearch,
+        onClear: _resetToAuto,
+        showSubmitButton: true,
+      ),
+      comparison: ComparisonCard(
+        reference: ComparisonSection(
+          label: 'versionsCurrent'.tr(),
+          title: playing.title,
+          subtitle: [
+            sources[widget.song.sourceId]?.displayName ?? widget.song.sourceId,
+            if (playing.artist case final artist? when artist.isNotEmpty)
+              artist,
+            if (playing.album case final album? when album.isNotEmpty) album,
+            if (playing.duration > Duration.zero)
+              formatDuration(playing.duration),
+          ].join('  ·  '),
+          artwork: LibraryArtwork(
+            sourceId: widget.song.sourceId,
+            artId: playing.artId,
+            size: 36,
+            radius: SolRadius.xs,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'versionsTitle'.tr(),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+        ),
+      ),
+      sourceFilter: SourceFilterBar(
+        sourceIds: _availableSourceIds(copies, sources),
+        sources: sources,
+        selectedSourceId: _selectedSourceId,
+        onSelected: (id) => setState(() => _selectedSourceId = id),
+      ),
+      loading: false,
+      error: null,
+      isEmpty: false,
+      emptyText: '',
+      resultsList: _manualSearch
+          ? _buildSearchResults(sources, bottomClearance)
+          : _buildAutoCopies(copies, sources, hasHint, bottomClearance),
+      footer: hasHint
+          ? Padding(
+              padding: EdgeInsets.fromLTRB(
+                SolSpace.xl,
+                0,
+                SolSpace.xl,
+                SolSpace.md + bottomClearance,
+              ),
+              child: Text(
+                'versionsUnavailableHint'.tr(),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-              if (_manualSearch)
-                TextButton(
-                  onPressed: _resetToAuto,
-                  child: Text('favouriteMatchReset'.tr()),
-                ),
-            ],
-          ),
-        ),
-        // Currently playing track card for side-by-side comparison
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-          child: Container(
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(SolRadius.md),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-            ),
-            padding: const EdgeInsets.all(SolSpace.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'versionsCurrent'.tr(),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: SolSpace.xs),
-                Row(
-                  children: [
-                    LibraryArtwork(
-                      sourceId: widget.song.sourceId,
-                      artId: playing.artId,
-                      size: 36,
-                      radius: SolRadius.xs,
-                    ),
-                    const SizedBox(width: SolSpace.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            playing.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            [
-                              sources[widget.song.sourceId]?.displayName ??
-                                  widget.song.sourceId,
-                              if (playing.artist case final artist?
-                                  when artist.isNotEmpty)
-                                artist,
-                              if (playing.album case final album?
-                                  when album.isNotEmpty)
-                                album,
-                              if (playing.duration > Duration.zero)
-                                formatDuration(playing.duration),
-                            ].join('  ·  '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: SolSpace.md),
-        // Editable search field to find other versions across all libraries
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-          child: TextField(
-            controller: _searchController,
-            textInputAction: TextInputAction.search,
-            onChanged: _onQueryChanged,
-            onSubmitted: _runSearch,
-            decoration: InputDecoration(
-              hintText: 'favouriteMatchSearchHint'.tr(),
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
-              suffixIcon: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_searchController.text.isNotEmpty)
-                    IconButton(
-                      icon: const Icon(Symbols.close_rounded, size: 18),
-                      onPressed: () {
-                        _searchController.clear();
-                        _resetToAuto();
-                      },
-                    ),
-                  IconButton(
-                    icon: const Icon(Symbols.arrow_forward_rounded, size: 18),
-                    onPressed: () => _runSearch(_searchController.text),
-                  ),
-                ],
-              ),
-              isDense: true,
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(SolRadius.md),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: SolSpace.sm),
-        SourceFilterBar(
-          sourceIds: _availableSourceIds(copies, sources),
-          sources: sources,
-          selectedSourceId: _selectedSourceId,
-          onSelected: (id) => setState(() => _selectedSourceId = id),
-        ),
-        Expanded(
-          child: _manualSearch
-              ? _buildSearchResults(sources, bottomClearance)
-              : _buildAutoCopies(copies, sources, hasHint, bottomClearance),
-        ),
-        if (hasHint)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              SolSpace.xl,
-              0,
-              SolSpace.xl,
-              SolSpace.md + bottomClearance,
-            ),
-            child: Text(
-              'versionsUnavailableHint'.tr(),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
+            )
+          : null,
     );
   }
 
   List<String> _availableSourceIds(
     AsyncValue<List<TrackCopy>> copies,
-    Map<String, dynamic> sources,
+    Map<String, LibrarySource> sources,
   ) {
     final present = _manualSearch
         ? {for (final item in _searchResults) item.sourceId}
-        : {for (final copy in copies.value ?? const <TrackCopy>[]) copy.sourceId};
-    return [
-      for (final id in sources.keys)
-        if (present.contains(id)) id,
-      for (final id in present)
-        if (!sources.containsKey(id)) id,
-    ];
+        : {
+            for (final copy in copies.value ?? const <TrackCopy>[])
+              copy.sourceId,
+          };
+    return orderedSourceIds(present, sources);
   }
 
   Widget _buildSearchResults(
@@ -449,9 +336,7 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
       itemCount: filtered.length,
       itemBuilder: (context, index) {
         final candidate = filtered[index];
-        final source = ref.watch(
-          librarySourceByIdProvider,
-        )[candidate.sourceId];
+        final source = ref.watch(librarySourceByIdProvider)[candidate.sourceId];
         final isOrigin =
             candidate.sourceId == widget.song.sourceId &&
             candidate.id == widget.song.id;
@@ -462,8 +347,7 @@ class _TrackVersionsPanelState extends ConsumerState<TrackVersionsPanel> {
             if (candidate.playing.artist case final artist?
                 when artist.isNotEmpty)
               artist,
-            if (candidate.playing.album case final album?
-                when album.isNotEmpty)
+            if (candidate.playing.album case final album? when album.isNotEmpty)
               album,
           ].join('  ·  '),
           trailing: _durationTrailing(candidate.playing.duration),

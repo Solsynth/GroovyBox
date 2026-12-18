@@ -8,9 +8,9 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/widgets/artwork.dart';
-import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/match_sheet.dart';
 import 'package:groovy_box/widgets/source_filter_bar.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -222,17 +222,6 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
     if (mounted) Navigator.of(context).maybePop();
   }
 
-  String? _durationTrailing(LibrarySong candidate) {
-    if (candidate.duration == Duration.zero) return null;
-    final formatted = formatDuration(candidate.duration);
-    final refSec = widget.referenceDurationSeconds;
-    if (refSec == null || refSec <= 0) return formatted;
-    final delta = candidate.duration.inSeconds - refSec;
-    if (delta.abs() <= 1) return formatted;
-    final sign = delta > 0 ? '+' : '';
-    return '$formatted ($sign${delta}s)';
-  }
-
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(librarySourceByIdProvider);
@@ -241,7 +230,7 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
     );
     final current = override ?? widget.currentSong;
     final bottomClearance = solSheetBottomInset(context);
-    final availableIds = _orderedSourceIds(
+    final availableIds = orderedSourceIds(
       _results.map((s) => s.sourceId),
       sources,
     );
@@ -256,15 +245,17 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
               if (item.sourceId == activeSource) item,
           ];
 
-    return _MatchSheetScaffold(
+    return MatchSheetScaffold(
       title: 'favouriteMatchTitle'.tr(),
       hasOverride: override != null,
       onReset: _reset,
-      searchController: _searchController,
-      onQueryChanged: _onQueryChanged,
-      onSubmitted: _runSearch,
-      comparison: _ComparisonCard(
-        reference: _ComparisonSection(
+      searchField: MatchSearchField(
+        controller: _searchController,
+        onChanged: _onQueryChanged,
+        onSubmitted: _runSearch,
+      ),
+      comparison: ComparisonCard(
+        reference: ComparisonSection(
           label: widget.referenceLabel ?? 'matchReferenceEntry'.tr(),
           title: widget.referenceTitle,
           subtitle: [
@@ -276,7 +267,7 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
             if (widget.referenceDurationSeconds case final secs? when secs > 0)
               formatDuration(Duration(seconds: secs)),
           ].join('  ·  '),
-          artwork: _MiniArtwork(
+          artwork: MiniArtwork(
             sourceId: widget.referenceSourceId,
             artId: widget.referenceArtId,
             artworkUrl: widget.referenceArtworkUrl,
@@ -285,7 +276,7 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
         ),
         current: current == null
             ? null
-            : _ComparisonSection(
+            : ComparisonSection(
                 label: 'favouriteMatchCurrent'.tr(),
                 title: current.title,
                 subtitle: [
@@ -337,7 +328,10 @@ class _SongMatchSheetState extends ConsumerState<_SongMatchSheet> {
               if (candidate.album case final album? when album.isNotEmpty)
                 album,
             ].join('  ·  '),
-            trailing: _durationTrailing(candidate),
+            trailing: matchDurationTrailing(
+              candidate.duration,
+              referenceSeconds: widget.referenceDurationSeconds,
+            ),
             selected: isCurrent,
             artwork: LibraryArtwork(
               sourceId: candidate.sourceId,
@@ -524,12 +518,15 @@ class _AlbumMatchSheetState extends ConsumerState<_AlbumMatchSheet> {
   @override
   Widget build(BuildContext context) {
     final sources = ref.watch(librarySourceByIdProvider);
-    final key = ManualMatches.albumKey(widget.target.sourceId, widget.target.id);
+    final key = ManualMatches.albumKey(
+      widget.target.sourceId,
+      widget.target.id,
+    );
     final override = ref.watch(
       manualMatchesProvider.select((s) => s.albums[key]),
     );
     final bottomClearance = solSheetBottomInset(context);
-    final availableIds = _orderedSourceIds(
+    final availableIds = orderedSourceIds(
       _results.map((a) => a.sourceId),
       sources,
     );
@@ -548,15 +545,17 @@ class _AlbumMatchSheetState extends ConsumerState<_AlbumMatchSheet> {
         ? (sourceId: override.sourceId, id: override.id)
         : widget.target;
 
-    return _MatchSheetScaffold(
+    return MatchSheetScaffold(
       title: 'favouriteMatchTitle'.tr(),
       hasOverride: override != null,
       onReset: _reset,
-      searchController: _searchController,
-      onQueryChanged: _onQueryChanged,
-      onSubmitted: _runSearch,
-      comparison: _ComparisonCard(
-        reference: _ComparisonSection(
+      searchField: MatchSearchField(
+        controller: _searchController,
+        onChanged: _onQueryChanged,
+        onSubmitted: _runSearch,
+      ),
+      comparison: ComparisonCard(
+        reference: ComparisonSection(
           label: 'matchReferenceEntry'.tr(),
           title: widget.albumTitle,
           subtitle: [
@@ -566,7 +565,7 @@ class _AlbumMatchSheetState extends ConsumerState<_AlbumMatchSheet> {
               artist,
             if (widget.year case final year?) '$year',
           ].join('  ·  '),
-          artwork: _MiniArtwork(
+          artwork: MiniArtwork(
             sourceId: widget.target.sourceId,
             artId: widget.artId,
             artworkUrl: widget.artworkUrl,
@@ -575,7 +574,7 @@ class _AlbumMatchSheetState extends ConsumerState<_AlbumMatchSheet> {
         ),
         current: override == null
             ? null
-            : _ComparisonSection(
+            : ComparisonSection(
                 label: 'favouriteMatchCurrent'.tr(),
                 title: override.name,
                 subtitle: [
@@ -810,7 +809,7 @@ class _ArtistMatchSheetState extends ConsumerState<_ArtistMatchSheet> {
       manualMatchesProvider.select((s) => s.artists[key]),
     );
     final bottomClearance = solSheetBottomInset(context);
-    final availableIds = _orderedSourceIds(
+    final availableIds = orderedSourceIds(
       _results.map((a) => a.sourceId),
       sources,
     );
@@ -829,21 +828,23 @@ class _ArtistMatchSheetState extends ConsumerState<_ArtistMatchSheet> {
         ? (sourceId: override.sourceId, id: override.id)
         : widget.target;
 
-    return _MatchSheetScaffold(
+    return MatchSheetScaffold(
       title: 'favouriteMatchTitle'.tr(),
       hasOverride: override != null,
       onReset: _reset,
-      searchController: _searchController,
-      onQueryChanged: _onQueryChanged,
-      onSubmitted: _runSearch,
-      comparison: _ComparisonCard(
-        reference: _ComparisonSection(
+      searchField: MatchSearchField(
+        controller: _searchController,
+        onChanged: _onQueryChanged,
+        onSubmitted: _runSearch,
+      ),
+      comparison: ComparisonCard(
+        reference: ComparisonSection(
           label: 'matchReferenceEntry'.tr(),
           title: widget.artistName,
           subtitle:
               sources[widget.target.sourceId]?.displayName ??
               widget.target.sourceId,
-          artwork: _MiniArtwork(
+          artwork: MiniArtwork(
             sourceId: widget.target.sourceId,
             artId: widget.artId,
             artworkUrl: widget.artworkUrl,
@@ -853,7 +854,7 @@ class _ArtistMatchSheetState extends ConsumerState<_ArtistMatchSheet> {
         ),
         current: override == null
             ? null
-            : _ComparisonSection(
+            : ComparisonSection(
                 label: 'favouriteMatchCurrent'.tr(),
                 title: override.name,
                 subtitle: [
@@ -911,326 +912,6 @@ class _ArtistMatchSheetState extends ConsumerState<_ArtistMatchSheet> {
             onTap: () => _pick(candidate),
           );
         },
-      ),
-    );
-  }
-}
-
-List<String> _orderedSourceIds(
-  Iterable<String> sourceIds,
-  Map<String, LibrarySource> sources,
-) {
-  final present = sourceIds.toSet();
-  return [
-    for (final id in sources.keys)
-      if (present.contains(id)) id,
-    for (final id in present)
-      if (!sources.containsKey(id)) id,
-  ];
-}
-
-class _MatchSheetScaffold extends StatelessWidget {
-  const _MatchSheetScaffold({
-    required this.title,
-    required this.hasOverride,
-    required this.onReset,
-    required this.searchController,
-    required this.onQueryChanged,
-    required this.onSubmitted,
-    required this.comparison,
-    required this.loading,
-    required this.error,
-    required this.isEmpty,
-    required this.emptyText,
-    required this.resultsList,
-    this.sourceFilter,
-  });
-
-  final String title;
-  final bool hasOverride;
-  final VoidCallback onReset;
-  final TextEditingController searchController;
-  final ValueChanged<String> onQueryChanged;
-  final ValueChanged<String> onSubmitted;
-  final Widget comparison;
-  final Widget? sourceFilter;
-  final bool loading;
-  final Object? error;
-  final bool isEmpty;
-  final String emptyText;
-  final Widget resultsList;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            SolSpace.xl,
-            0,
-            SolSpace.lg,
-            SolSpace.sm,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (hasOverride)
-                TextButton(
-                  onPressed: onReset,
-                  child: Text('favouriteMatchReset'.tr()),
-                ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-          child: comparison,
-        ),
-        const SizedBox(height: SolSpace.md),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
-          child: TextField(
-            controller: searchController,
-            textInputAction: TextInputAction.search,
-            onChanged: onQueryChanged,
-            onSubmitted: onSubmitted,
-            decoration: InputDecoration(
-              hintText: 'favouriteMatchSearchHint'.tr(),
-              prefixIcon: const Icon(Symbols.search_rounded, size: 20),
-              suffixIcon: searchController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Symbols.close_rounded, size: 18),
-                      onPressed: () {
-                        searchController.clear();
-                        onSubmitted('');
-                      },
-                    ),
-              isDense: true,
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(SolRadius.md),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: SolSpace.sm),
-        ?sourceFilter,
-        Expanded(
-          child: loading
-              ? const Center(child: CircularProgressIndicator())
-              : error != null
-              ? EmptyState(
-                  compact: true,
-                  icon: Symbols.error_rounded,
-                  title: 'versionsFailedTitle'.tr(),
-                  message: describeServerError(error!),
-                )
-              : isEmpty
-              ? EmptyState(
-                  compact: true,
-                  icon: Symbols.search_off_rounded,
-                  title: emptyText,
-                  message: '',
-                )
-              : resultsList,
-        ),
-      ],
-    );
-  }
-}
-
-class _ComparisonCard extends StatelessWidget {
-  const _ComparisonCard({
-    required this.reference,
-    required this.current,
-    required this.unmatchedText,
-    this.unmatchedIsWarning = true,
-  });
-
-  final Widget reference;
-  final Widget? current;
-  final String unmatchedText;
-  final bool unmatchedIsWarning;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(SolRadius.md),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.45),
-        ),
-      ),
-      padding: const EdgeInsets.all(SolSpace.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          reference,
-          Divider(
-            height: SolSpace.lg,
-            color: scheme.outlineVariant.withValues(alpha: 0.35),
-          ),
-          if (current != null)
-            current!
-          else
-            Row(
-              children: [
-                Icon(
-                  unmatchedIsWarning
-                      ? Symbols.warning_rounded
-                      : Symbols.check_circle_rounded,
-                  size: 18,
-                  color: unmatchedIsWarning
-                      ? scheme.error
-                      : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: SolSpace.sm),
-                Expanded(
-                  child: Text(
-                    unmatchedText,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: unmatchedIsWarning
-                          ? scheme.error
-                          : scheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ComparisonSection extends StatelessWidget {
-  const _ComparisonSection({
-    required this.label,
-    required this.title,
-    required this.subtitle,
-    required this.artwork,
-  });
-
-  final String label;
-  final String title;
-  final String subtitle;
-  final Widget artwork;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: SolSpace.xs),
-        Row(
-          children: [
-            artwork,
-            const SizedBox(width: SolSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _MiniArtwork extends StatelessWidget {
-  const _MiniArtwork({
-    this.sourceId,
-    this.artId,
-    this.artworkUrl,
-    required this.fallbackIcon,
-    this.circular = false,
-  });
-
-  final String? sourceId;
-  final String? artId;
-  final String? artworkUrl;
-  final IconData fallbackIcon;
-  final bool circular;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final radius = circular ? 18.0 : SolRadius.xs;
-    if (artId != null && artId!.isNotEmpty) {
-      return LibraryArtwork(
-        sourceId: sourceId,
-        artId: artId,
-        size: 36,
-        radius: radius,
-        fallbackIcon: fallbackIcon,
-      );
-    }
-    final fallback = ColoredBox(
-      color: scheme.surfaceContainerHigh,
-      child: Icon(fallbackIcon, size: 18, color: scheme.onSurfaceVariant),
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: SizedBox.square(
-        dimension: 36,
-        child: artworkUrl == null || artworkUrl!.isEmpty
-            ? fallback
-            : CachedNetworkImage(
-                url: artworkUrl!,
-                size: 36,
-                fit: BoxFit.cover,
-                placeholder: fallback,
-                errorBuilder: (_, _, _) => fallback,
-              ),
       ),
     );
   }

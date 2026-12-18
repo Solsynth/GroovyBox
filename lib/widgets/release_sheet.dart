@@ -128,9 +128,7 @@ class ReleaseSheet extends StatelessWidget {
                   // The release page is the fallback whenever this platform
                   // has no artifact: the feed still says what shipped.
                   onPressed: artifact != null || page != null
-                      ? () => _open(
-                          artifact?.downloadUrl ?? page!,
-                        )
+                      ? () => _open(artifact?.downloadUrl ?? page!)
                       : null,
                   icon: Icon(
                     artifact != null
@@ -299,16 +297,16 @@ class _ReleaseCard extends StatelessWidget {
             runSpacing: SolSpace.sm,
             children: [
               if (channel.isNotEmpty)
-                _MetaChip(
+                MetaChip(
                   icon: Symbols.new_releases_rounded,
                   label: 'updatesChannelValue'.tr(args: [channel]),
                 ),
               if (size != null && size > 0)
-                _MetaChip(
+                MetaChip(
                   icon: Symbols.download_rounded,
                   label: 'updatesDownloadSize'.tr(args: [formatBytes(size)]),
                 ),
-              _MetaChip(
+              MetaChip(
                 icon: Symbols.calendar_today_rounded,
                 label: _formatDate(publishedAt),
               ),
@@ -348,7 +346,9 @@ class _VersionTransition extends StatelessWidget {
       children: [
         Text('updatesInstalledVersion'.tr(), style: style),
         const SizedBox(width: SolSpace.xs),
-        Flexible(child: Text(from, style: style, overflow: TextOverflow.ellipsis)),
+        Flexible(
+          child: Text(from, style: style, overflow: TextOverflow.ellipsis),
+        ),
         const SizedBox(width: SolSpace.xs),
         Icon(
           Symbols.arrow_forward_rounded,
@@ -367,44 +367,6 @@ class _VersionTransition extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: SolSpace.sm + 2,
-        vertical: SolSpace.xs + 1,
-      ),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(SolRadius.xs),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: colorScheme.onSurfaceVariant),
-          const SizedBox(width: SolSpace.xs + 2),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

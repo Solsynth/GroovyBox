@@ -9,7 +9,6 @@ import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/solarpass/login_dialog.dart';
 import 'package:groovy_box/solarpass/providers.dart';
-import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -616,21 +615,6 @@ class _ReviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final initial = authorName.isNotEmpty
-        ? authorName.characters.first.toUpperCase()
-        : '?';
-    final fallback = CircleAvatar(
-      radius: 14,
-      backgroundColor: scheme.primaryContainer,
-      child: Text(
-        initial,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: scheme.onPrimaryContainer,
-        ),
-      ),
-    );
     final when = review.updatedAt ?? review.createdAt;
 
     return IslandCard(
@@ -640,19 +624,11 @@ class _ReviewCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              SizedBox.square(
-                dimension: 28,
-                child: avatarUrl != null && avatarUrl!.isNotEmpty
-                    ? ClipOval(
-                        child: CachedNetworkImage(
-                          url: avatarUrl,
-                          size: 28,
-                          fit: BoxFit.cover,
-                          placeholder: fallback,
-                          errorBuilder: (_, _, _) => fallback,
-                        ),
-                      )
-                    : fallback,
+              UserAvatar(
+                name: authorName,
+                url: avatarUrl,
+                size: 28,
+                fontSize: 12,
               ),
               const SizedBox(width: SolSpace.sm),
               Expanded(

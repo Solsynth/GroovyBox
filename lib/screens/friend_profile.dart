@@ -36,9 +36,7 @@ class FriendProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final overview = ref.watch(friendsOverviewProvider).value ?? const [];
-    final friend = overview
-        .where((f) => f.account.id == accountId)
-        .firstOrNull;
+    final friend = overview.where((f) => f.account.id == accountId).firstOrNull;
     final name = friend?.account.displayName ?? displayName ?? handle ?? '?';
     final username = friend?.account.name ?? handle;
     final avatar = friend?.account.avatarUrl ?? avatarUrl;
@@ -120,7 +118,6 @@ class _FriendHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -135,21 +132,12 @@ class _FriendHeader extends ConsumerWidget {
           Row(
             spacing: SolSpace.lg,
             children: [
-              ClipOval(
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  color: scheme.primaryContainer,
-                  child: avatarUrl != null && avatarUrl!.isNotEmpty
-                      ? CachedNetworkImage(
-                          url: avatarUrl,
-                          size: 64,
-                          fit: BoxFit.cover,
-                          placeholder: _initial(scheme, initial),
-                          errorBuilder: (_, _, _) => _initial(scheme, initial),
-                        )
-                      : _initial(scheme, initial),
-                ),
+              UserAvatar(
+                name: name,
+                url: avatarUrl,
+                size: 64,
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
               ),
               Expanded(
                 child: Column(
@@ -248,17 +236,6 @@ class _FriendHeader extends ConsumerWidget {
       ),
     );
   }
-
-  Widget _initial(ColorScheme scheme, String initial) => Center(
-    child: Text(
-      initial,
-      style: TextStyle(
-        color: scheme.onPrimaryContainer,
-        fontWeight: FontWeight.bold,
-        fontSize: 24,
-      ),
-    ),
-  );
 }
 
 class _FriendPlaylistsSection extends StatelessWidget {

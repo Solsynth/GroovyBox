@@ -7,6 +7,8 @@ import '../core/responsive.dart';
 import '../core/theme.dart';
 import '../library/models.dart';
 import '../player/player.dart';
+import 'artwork.dart';
+import 'cached_image.dart';
 import 'format.dart';
 import 'song_menu.dart';
 
@@ -108,10 +110,8 @@ class PageListView extends StatelessWidget {
     // indicator. Zeroing the MediaQuery padding tells [ListView] not to add
     // either a second time.
     return MediaQuery(
-      data: MediaQuery.of(context).removePadding(
-        removeTop: true,
-        removeBottom: true,
-      ),
+      data: MediaQuery.of(context)
+          .removePadding(removeTop: true, removeBottom: true),
       child: ListView(
         padding: padding.copyWith(
           top: padding.top + topInset,
@@ -479,9 +479,7 @@ class TrackRow extends StatelessWidget {
                     // or float above the title.
                     child: Center(child: leading),
                   ),
-                  SizedBox(
-                    width: artwork != null ? SolSpace.sm : SolSpace.md,
-                  ),
+                  SizedBox(width: artwork != null ? SolSpace.sm : SolSpace.md),
                 ],
                 if (artwork != null) ...[
                   artwork!,
@@ -653,6 +651,295 @@ class SongTrackRow extends ConsumerWidget {
   }
 }
 
+/// A compact icon + label chip used in detail headers.
+class MetaChip extends StatelessWidget {
+  const MetaChip({super.key, required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SolSpace.sm + 2,
+        vertical: SolSpace.xs + 1,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(SolRadius.xs),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+          const SizedBox(width: SolSpace.xs + 2),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The shared shelf-card cover: lifts on hover, draws the hairline and shadow
+/// while lifted, and fades in the play badge. The caller supplies the artwork.
+class HoverCover extends StatelessWidget {
+  const HoverCover({
+    super.key,
+    required this.hovered,
+    required this.child,
+    this.showPlayOverlay = true,
+  });
+
+  final bool hovered;
+  final Widget child;
+  final bool showPlayOverlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedScale(
+      scale: hovered ? 1.018 : 1,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.28),
+            width: 0.5,
+          ),
+          boxShadow: hovered
+              ? [
+                  BoxShadow(
+                    color: scheme.shadow.withValues(alpha: 0.22),
+                    blurRadius: 18,
+                    offset: const Offset(0, 8),
+                  ),
+                ]
+              : null,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              if (showPlayOverlay)
+                AnimatedOpacity(
+                  opacity: hovered ? 1 : 0,
+                  duration: const Duration(milliseconds: 150),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: 0.26),
+                        ],
+                      ),
+                    ),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.all(SolSpace.sm),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.58),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Symbols.play_arrow_rounded,
+                            size: 18,
+                            fill: 1,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One compact song row for multi-column shelves, with hover/selection
+/// highlighting and the track's context menu.
+class CompactSongRow extends ConsumerStatefulWidget {
+  final LibrarySong song;
+  final List<LibrarySong> queue;
+  final int queueIndex;
+  final String Function(WidgetRef ref, LibrarySong song) subtitleBuilder;
+
+  const CompactSongRow({
+    super.key,
+    required this.song,
+    required this.queue,
+    required this.queueIndex,
+    required this.subtitleBuilder,
+  });
+
+  @override
+  ConsumerState<CompactSongRow> createState() => _CompactSongRowState();
+}
+
+class _CompactSongRowState extends ConsumerState<CompactSongRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final song = widget.song;
+    final selected = ref.watch(
+      playbackProvider.select((state) => state.isCurrentSong(song)),
+    );
+    final config = SongMenuConfig(
+      queue: widget.queue,
+      queueIndex: widget.queueIndex,
+    );
+
+    final row = MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => ref
+              .read(playbackProvider.notifier)
+              .playQueue(widget.queue, startIndex: widget.queueIndex),
+          borderRadius: BorderRadius.circular(SolRadius.sm),
+          hoverColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            height: 60,
+            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
+            decoration: BoxDecoration(
+              color: selected
+                  ? colorScheme.secondaryContainer.withValues(alpha: 0.55)
+                  : _hovered
+                  ? colorScheme.surfaceContainerHigh.withValues(alpha: 0.45)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(SolRadius.sm),
+            ),
+            child: Row(
+              children: [
+                LibraryArtwork(
+                  sourceId: song.sourceId,
+                  artId: song.artId,
+                  size: 44,
+                  radius: SolRadius.xs,
+                ),
+                const SizedBox(width: SolSpace.md),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.playing.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? colorScheme.onSecondaryContainer
+                              : colorScheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        widget.subtitleBuilder(ref, song),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: selected
+                              ? colorScheme.onSecondaryContainer.withValues(
+                                  alpha: 0.8,
+                                )
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SongMoreMenuButton(song: song, config: config),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return SongContextMenu(song: song, config: config, child: row);
+  }
+}
+
+/// A circular user avatar with the account's initial as placeholder/fallback.
+class UserAvatar extends StatelessWidget {
+  const UserAvatar({
+    super.key,
+    required this.name,
+    this.url,
+    this.size = 32,
+    this.fontSize,
+    this.fontWeight = FontWeight.w700,
+  });
+
+  final String name;
+  final String? url;
+  final double size;
+  final double? fontSize;
+  final FontWeight fontWeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
+    final fallback = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      color: scheme.primaryContainer,
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: scheme.onPrimaryContainer,
+          fontWeight: fontWeight,
+          fontSize: fontSize ?? size * 0.42,
+        ),
+      ),
+    );
+    if (url == null || url!.isEmpty) return ClipOval(child: fallback);
+    return ClipOval(
+      child: SizedBox.square(
+        dimension: size,
+        child: CachedNetworkImage(
+          url: url,
+          size: size,
+          fit: BoxFit.cover,
+          placeholder: fallback,
+          errorBuilder: (_, _, _) => fallback,
+        ),
+      ),
+    );
+  }
+}
+
 /// Turns any thrown value into a line the UI can show.
 ///
 /// Server failures carry their own message, and a key when the app diagnosed
@@ -665,4 +952,34 @@ String describeServerError(Object error) {
     return key == null ? error.message : key.tr(args: error.messageArgs);
   }
   return 'commonLibraryUnreachable'.tr();
+}
+
+/// Asks before deleting a playlist the app owns.
+Future<bool> confirmDeletePlaylist(
+  BuildContext context, {
+  required String titleKey,
+  required String messageKey,
+}) async {
+  final agreed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(titleKey.tr()),
+      content: Text(messageKey.tr()),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text('commonCancel'.tr()),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text('commonDelete'.tr()),
+        ),
+      ],
+    ),
+  );
+  return agreed == true;
 }

@@ -19,6 +19,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/reviews_sheet.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/selection_actions.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -162,10 +163,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         : 0.0;
 
     final displayTitle =
-        albumName ??
-        title ??
-        info?.name ??
-        'albumsDetailTitleFallback'.tr();
+        albumName ?? title ?? info?.name ?? 'albumsDetailTitleFallback'.tr();
     final heroYear = firstSong?.year ?? info?.year;
 
     void openAlbumMatch() {
@@ -341,16 +339,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                     ),
                     if (filtered.isEmpty)
                       SliverToBoxAdapter(
-                        child: EmptyState(
-                          compact: true,
-                          icon: Symbols.search_off_rounded,
-                          title: 'playlistSearchNoMatchesTitle'.tr(),
-                          message: 'playlistSearchNoMatchesMessage'.tr(),
-                          action: TextButton(
-                            onPressed: _clearSearch,
-                            child: Text('commonClear'.tr()),
-                          ),
-                        ),
+                        child: playlistSearchNoMatches(onClear: _clearSearch),
                       )
                     else
                       SliverList.builder(
@@ -378,9 +367,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                               rowKey: key,
                               child: Text(
                                 '${song.track ?? entry.indexInDisc + 1}',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelMedium
+                                style: Theme.of(context).textTheme.labelMedium
                                     ?.copyWith(
                                       color: Theme.of(context)
                                           .colorScheme
@@ -391,8 +378,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                                     ),
                               ),
                             ),
-                            subtitle:
-                                song.artist ?? 'commonUnknownArtist'.tr(),
+                            subtitle: song.artist ?? 'commonUnknownArtist'.tr(),
                             trailing: formatDuration(song.duration),
                             queue: list,
                             queueIndex: index,
@@ -426,34 +412,18 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                       ),
                   ];
                 },
-                loading: () => const [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(SolSpace.huge),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  ),
-                ],
+                loading: () => [playlistLoadingSliver()],
                 error: (error, _) => [
-                  SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Symbols.error_rounded,
-                      title: 'albumsDetailLoadError'.tr(),
-                      message: describeServerError(error),
-                      iconColor: Theme.of(context).colorScheme.error,
-                      action: FilledButton(
-                        onPressed: () {
-                          ref.invalidate(albumSongsProvider(ref0));
-                          ref.invalidate(
-                            albumTracksProvider((
-                              album: ref0,
-                              title: albumName,
-                            )),
-                          );
-                        },
-                        child: Text('commonTryAgain'.tr()),
-                      ),
-                    ),
+                  playlistLoadErrorSliver(
+                    context: context,
+                    titleKey: 'albumsDetailLoadError',
+                    error: error,
+                    onRetry: () {
+                      ref.invalidate(albumSongsProvider(ref0));
+                      ref.invalidate(
+                        albumTracksProvider((album: ref0, title: albumName)),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -479,9 +449,9 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         '${track.position == 0 ? entry.indexInDisc + 1 : track.position}',
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
                               ],
@@ -497,10 +467,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        AlbumDiscHeader(
-                          disc: entry.disc,
-                          isFirst: index == 0,
-                        ),
+                        AlbumDiscHeader(disc: entry.disc, isFirst: index == 0),
                         row,
                       ],
                     );
@@ -554,28 +521,12 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
     ref.read(playbackProvider.notifier).playQueue(songs);
   }
 
-  Future<void> _downloadSelected(List<LibrarySong> list) async {
+  Future<void> _downloadSelected(List<LibrarySong> list) {
     final songs = [
       for (final song in list)
-        if (_selection.contains(DownloadsController.keyOf(song)) &&
-            !song.isRadio)
-          song,
+        if (_selection.contains(DownloadsController.keyOf(song))) song,
     ];
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final added = await ref
-        .read(downloadsControllerProvider.notifier)
-        .downloadAll(songs);
-    if (!mounted) return;
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          added == 0
-              ? 'downloadsNothingNew'.tr()
-              : 'downloadsAdded'.plural(added),
-        ),
-      ),
-    );
+    return downloadSongsWithFeedback(context, ref, songs);
   }
 
   Future<void> _removeSelectedDownloads(List<LibrarySong> list) async {

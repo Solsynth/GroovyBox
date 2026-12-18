@@ -2,7 +2,6 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/player/player.dart';
@@ -16,7 +15,7 @@ import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
-import 'package:groovy_box/widgets/playlist_picker.dart';
+import 'package:groovy_box/widgets/selection_actions.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
@@ -85,16 +84,9 @@ class _PulsarPlaylistDetailScreenState
   }
 
   bool _matchesRow(PlaylistItem item, LibrarySong? song, String rawQuery) {
-    final q = rawQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    if (song != null && matchesPlaylistQuery(song, q)) return true;
+    if (song != null && matchesPlaylistQuery(song, rawQuery)) return true;
     final track = item.catalogItem;
-    if (track != null) {
-      if (track.title.toLowerCase().contains(q)) return true;
-      final sub = track.subtitle?.toLowerCase();
-      if (sub != null && sub.contains(q)) return true;
-    }
-    return false;
+    return matchesPlaylistText(track?.title, track?.subtitle, rawQuery);
   }
 
   void _onSelectionChanged() {
@@ -123,28 +115,12 @@ class _PulsarPlaylistDetailScreenState
 
   Future<void> _confirmDelete() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final agreed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('pulsarPlaylistDeleteTitle'.tr()),
-        content: Text('pulsarPlaylistDeleteMessage'.tr()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonDelete'.tr()),
-          ),
-        ],
-      ),
+    final agreed = await confirmDeletePlaylist(
+      context,
+      titleKey: 'pulsarPlaylistDeleteTitle',
+      messageKey: 'pulsarPlaylistDeleteMessage',
     );
-    if (agreed != true) return;
+    if (!agreed) return;
     final playlist = ref
         .read(pulsarPlaylistsProvider)
         .value
@@ -227,66 +203,20 @@ class _PulsarPlaylistDetailScreenState
   }
 
   /// The ticked rows' playable copies, in playlist order.
-  List<LibrarySong> _selectedSongs(
-    List<(PlaylistItem, LibrarySong?)> pairs,
-  ) => [
-    for (final (item, song) in pairs)
-      if (_selection.contains(item.id)) ?song,
-  ];
+  List<LibrarySong> _selectedSongs(List<(PlaylistItem, LibrarySong?)> pairs) =>
+      [
+        for (final (item, song) in pairs)
+          if (_selection.contains(item.id)) ?song,
+      ];
 
   /// Puts the ticked tracks into another playlist. Rows the libraries cannot
   /// name carry no song, so they are not offered: there is nothing to write.
-  Future<void> _addSelected(
-    List<(PlaylistItem, LibrarySong?)> pairs,
-  ) async {
-    final songs = _selectedSongs(pairs);
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    try {
-      final result = await addTracksToPlaylist(context, songs: songs);
-      if (result == null) return;
-      _selection.end();
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            'playlistSelectionAdded'.plural(
-              result.added,
-              args: [result.name],
-            ),
-          ),
-        ),
-      );
-    } catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(describeServerError(error))),
-      );
-    }
-  }
+  Future<void> _addSelected(List<(PlaylistItem, LibrarySong?)> pairs) =>
+      addSelectedSongsToPlaylist(context, _selection, _selectedSongs(pairs));
 
   /// Keeps the ticked tracks on this device.
-  Future<void> _downloadSelected(
-    List<(PlaylistItem, LibrarySong?)> pairs,
-  ) async {
-    final songs = [
-      for (final song in _selectedSongs(pairs))
-        if (!song.isRadio) song,
-    ];
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final added = await ref
-        .read(downloadsControllerProvider.notifier)
-        .downloadAll(songs);
-    if (!mounted) return;
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          added == 0
-              ? 'downloadsNothingNew'.tr()
-              : 'downloadsAdded'.plural(added),
-        ),
-      ),
-    );
-  }
+  Future<void> _downloadSelected(List<(PlaylistItem, LibrarySong?)> pairs) =>
+      downloadSongsWithFeedback(context, ref, _selectedSongs(pairs));
 
   @override
   Widget build(BuildContext context) {
@@ -303,7 +233,8 @@ class _PulsarPlaylistDetailScreenState
         playlist == null ||
         playlist.accountId == null ||
         playlist.accountId == myAccount?.id;
-    final creator = widget.ownerName ?? (isOwner ? myAccount?.displayName : null);
+    final creator =
+        widget.ownerName ?? (isOwner ? myAccount?.displayName : null);
 
     // The bar floats outside the scroll view, so it reads the same resolved
     // list the rows do. Both are derived from the same two providers; a null
@@ -469,15 +400,8 @@ class _PulsarPlaylistDetailScreenState
                         ),
                         if (filteredRows.isEmpty)
                           SliverToBoxAdapter(
-                            child: EmptyState(
-                              compact: true,
-                              icon: Symbols.search_off_rounded,
-                              title: 'playlistSearchNoMatchesTitle'.tr(),
-                              message: 'playlistSearchNoMatchesMessage'.tr(),
-                              action: TextButton(
-                                onPressed: _clearSearch,
-                                child: Text('commonClear'.tr()),
-                              ),
+                            child: playlistSearchNoMatches(
+                              onClear: _clearSearch,
                             ),
                           )
                         else
@@ -598,53 +522,25 @@ class _PulsarPlaylistDetailScreenState
                           ),
                       ];
                     },
-                    loading: () => const [
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.all(SolSpace.huge),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                      ),
-                    ],
+                    loading: () => [playlistLoadingSliver()],
                     error: (error, _) => [
-                      SliverToBoxAdapter(
-                        child: EmptyState(
-                          icon: Symbols.error_rounded,
-                          title: 'playlistsDetailLoadError'.tr(),
-                          message: describeServerError(error),
-                          iconColor: Theme.of(context).colorScheme.error,
-                          action: FilledButton(
-                            onPressed: () => ref.invalidate(
-                              pulsarPlaylistDetailProvider(widget.playlistId),
-                            ),
-                            child: Text('commonTryAgain'.tr()),
-                          ),
+                      playlistLoadErrorSliver(
+                        context: context,
+                        error: error,
+                        onRetry: () => ref.invalidate(
+                          pulsarPlaylistDetailProvider(widget.playlistId),
                         ),
                       ),
                     ],
                   );
                 },
-                loading: () => const [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(SolSpace.huge),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  ),
-                ],
+                loading: () => [playlistLoadingSliver()],
                 error: (error, _) => [
-                  SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Symbols.error_rounded,
-                      title: 'playlistsDetailLoadError'.tr(),
-                      message: describeServerError(error),
-                      iconColor: Theme.of(context).colorScheme.error,
-                      action: FilledButton(
-                        onPressed: () => ref.invalidate(
-                          pulsarPlaylistDetailProvider(widget.playlistId),
-                        ),
-                        child: Text('commonTryAgain'.tr()),
-                      ),
+                  playlistLoadErrorSliver(
+                    context: context,
+                    error: error,
+                    onRetry: () => ref.invalidate(
+                      pulsarPlaylistDetailProvider(widget.playlistId),
                     ),
                   ),
                 ],

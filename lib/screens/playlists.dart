@@ -169,16 +169,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   ),
                   if (filtered.isEmpty)
                     SliverToBoxAdapter(
-                      child: EmptyState(
-                        compact: true,
-                        icon: Symbols.search_off_rounded,
-                        title: 'playlistSearchNoMatchesTitle'.tr(),
-                        message: 'playlistSearchNoMatchesMessage'.tr(),
-                        action: TextButton(
-                          onPressed: _clearSearch,
-                          child: Text('commonClear'.tr()),
-                        ),
-                      ),
+                      child: playlistSearchNoMatches(onClear: _clearSearch),
                     )
                   else
                     SliverList.builder(
@@ -208,30 +199,13 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     ),
                 ];
               },
-              loading: () => const [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(SolSpace.huge),
-                    child: Center(child: CircularProgressIndicator()),
-                  ),
-                ),
-              ],
+              loading: () => [playlistLoadingSliver()],
               error: (error, _) => [
-                SliverToBoxAdapter(
-                  child: EmptyState(
-                    icon: Symbols.error_rounded,
-                    title: 'playlistsDetailLoadError'.tr(),
-                    message: describeServerError(error),
-                    iconColor: Theme.of(context).colorScheme.error,
-                    action: FilledButton(
-                      onPressed: () => ref.invalidate(
-                        playlistSongsProvider((
-                          sourceId: sourceId,
-                          id: playlistId,
-                        )),
-                      ),
-                      child: Text('commonTryAgain'.tr()),
-                    ),
+                playlistLoadErrorSliver(
+                  context: context,
+                  error: error,
+                  onRetry: () => ref.invalidate(
+                    playlistSongsProvider((sourceId: sourceId, id: playlistId)),
                   ),
                 ),
               ],

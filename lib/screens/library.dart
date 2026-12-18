@@ -1496,34 +1496,16 @@ List<List<CollectionMenuItem>> buildPlaylistMenuSections(
 
   Future<void> delete() async {
     final cloud = entry is CloudPlaylistEntry;
-    final agreed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          (cloud ? 'pulsarPlaylistDeleteTitle' : 'ownedPlaylistDeleteTitle')
-              .tr(),
-        ),
-        content: Text(
-          (cloud ? 'pulsarPlaylistDeleteMessage' : 'ownedPlaylistDeleteMessage')
-              .tr(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonDelete'.tr()),
-          ),
-        ],
-      ),
+    final agreed = await confirmDeletePlaylist(
+      context,
+      titleKey: cloud
+          ? 'pulsarPlaylistDeleteTitle'
+          : 'ownedPlaylistDeleteTitle',
+      messageKey: cloud
+          ? 'pulsarPlaylistDeleteMessage'
+          : 'ownedPlaylistDeleteMessage',
     );
-    if (agreed != true) return;
+    if (!agreed) return;
     switch (entry) {
       case OwnedPlaylistEntry(:final playlist):
         await container

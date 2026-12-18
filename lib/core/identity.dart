@@ -16,6 +16,19 @@ const String kAppName = 'GroovyBox';
 /// services look at. Keep it in step with `pubspec.yaml`.
 const String kAppVersion = '2.0.0';
 
+/// The lowercase platform name used in wire identities and device ids.
+String get platformName {
+  if (kIsWeb) return 'web';
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.android => 'android',
+    TargetPlatform.iOS => 'ios',
+    TargetPlatform.macOS => 'macos',
+    TargetPlatform.linux => 'linux',
+    TargetPlatform.windows => 'windows',
+    TargetPlatform.fuchsia => '',
+  };
+}
+
 String get _platformLabel {
   if (kIsWeb) return 'web';
   return switch (defaultTargetPlatform) {

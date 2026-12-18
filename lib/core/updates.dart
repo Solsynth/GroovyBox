@@ -11,6 +11,7 @@ library;
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:groovy_box/core/identity.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -70,14 +71,15 @@ class AppTarget {
 Future<AppTarget?> resolveAppTarget() async {
   if (kIsWeb) return null;
   try {
-    final platform = _platformName();
+    final platform = platformName;
     final architecture = await _currentArchitecture();
     final info = await PackageInfo.fromPlatform();
     final target = AppTarget(
       platform: platform,
       architecture: architecture,
       osVersion: await _currentOSVersion(),
-      version: '${info.version}+'
+      version:
+          '${info.version}+'
           '${canonicalBuildNumber(info.buildNumber, platform, architecture)}',
     );
     return target.isSupported ? target : null;
@@ -86,15 +88,6 @@ Future<AppTarget?> resolveAppTarget() async {
     return null;
   }
 }
-
-String _platformName() => switch (defaultTargetPlatform) {
-  TargetPlatform.android => 'android',
-  TargetPlatform.iOS => 'ios',
-  TargetPlatform.macOS => 'macos',
-  TargetPlatform.linux => 'linux',
-  TargetPlatform.windows => 'windows',
-  TargetPlatform.fuchsia => '',
-};
 
 /// Strips the ABI offset Flutter's Gradle plugin adds to `--split-per-abi`
 /// Android builds, so a split APK's code compares against the release tag.
@@ -160,7 +153,9 @@ Future<String> _currentArchitecture() async {
 Future<String> _currentOSVersion() async {
   try {
     final deviceInfo = DeviceInfoPlugin();
-    if (Platform.isAndroid) return (await deviceInfo.androidInfo).version.release;
+    if (Platform.isAndroid) {
+      return (await deviceInfo.androidInfo).version.release;
+    }
     if (Platform.isIOS) return (await deviceInfo.iosInfo).systemVersion;
     if (Platform.isMacOS) return (await deviceInfo.macOsInfo).osRelease;
     if (Platform.isLinux) return (await deviceInfo.linuxInfo).version ?? '';

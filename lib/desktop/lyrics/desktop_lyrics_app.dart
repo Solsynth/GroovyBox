@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/desktop/lyrics/settings.dart';
@@ -12,6 +11,7 @@ import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/player/lyrics_clock.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
@@ -32,7 +32,8 @@ class DesktopLyricsApp extends ConsumerWidget {
   const DesktopLyricsApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => const DesktopLyricsHome();
+  Widget build(BuildContext context, WidgetRef ref) =>
+      const DesktopLyricsHome();
 }
 
 /// The desktop lyrics window controller, or null outside a multiview tree.
@@ -91,7 +92,9 @@ class _DesktopLyricsHomeState extends ConsumerState<DesktopLyricsHome> {
             ..setAsFrameless()
             ..setBackgroundColor(Colors.transparent);
         } catch (error) {
-          debugPrint('[Window] Could not configure Wayland lyrics view: $error');
+          debugPrint(
+            '[Window] Could not configure Wayland lyrics view: $error',
+          );
         }
       }
     });
@@ -138,77 +141,20 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
     with SingleTickerProviderStateMixin {
   bool _hovered = false;
 
-  late final ValueNotifier<Duration> _positionNotifier;
-  late final Ticker _clockTicker;
-
-  Duration _anchorPosition = Duration.zero;
-  Duration? _anchorElapsed;
-  Duration _trackDuration = Duration.zero;
-  bool _playing = false;
-  bool _buffering = false;
+  late final LyricsPositionClock _clock;
 
   @override
   void initState() {
     super.initState();
-    final initial = ref.read(playbackProvider);
-    _anchorPosition = initial.position;
-    _trackDuration = _resolveDuration(initial);
-    _playing = initial.playing;
-    _buffering = initial.buffering;
-    _positionNotifier = ValueNotifier<Duration>(initial.position);
-    _clockTicker = createTicker(_onClockTick);
-    _syncClock();
-  }
-
-  Duration _resolveDuration(PlaybackState state) =>
-      state.duration > Duration.zero
-      ? state.duration
-      : (state.current?.duration ?? Duration.zero);
-
-  void _syncClock() {
-    final shouldTick = _playing && !_buffering;
-    if (shouldTick) {
-      if (!_clockTicker.isActive) {
-        _anchorElapsed = null;
-        _clockTicker.start();
-      }
-    } else if (_clockTicker.isActive) {
-      _clockTicker.stop();
-      _anchorElapsed = null;
-    }
-  }
-
-  void _onClockTick(Duration elapsed) {
-    if (_anchorElapsed == null) {
-      _anchorElapsed = elapsed;
-      return;
-    }
-    var next = _anchorPosition + (elapsed - _anchorElapsed!);
-    if (_trackDuration > Duration.zero && next > _trackDuration) {
-      next = _trackDuration;
-    }
-    if (next < Duration.zero) next = Duration.zero;
-    _positionNotifier.value = next;
-  }
-
-  void _onPositionUpdate(Duration reported) {
-    final current = _positionNotifier.value;
-    final delta = reported - current;
-    if (_playing &&
-        !_buffering &&
-        delta < Duration.zero &&
-        delta > const Duration(milliseconds: -250)) {
-      return;
-    }
-    _anchorPosition = reported;
-    _anchorElapsed = null;
-    _positionNotifier.value = reported;
+    _clock = LyricsPositionClock(
+      vsync: this,
+      initial: ref.read(playbackProvider),
+    );
   }
 
   @override
   void dispose() {
-    _clockTicker.dispose();
-    _positionNotifier.dispose();
+    _clock.dispose();
     super.dispose();
   }
 
@@ -223,30 +169,12 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<Duration>(
-      playbackProvider.select((state) => state.position),
-      (_, next) => _onPositionUpdate(next),
-    );
-    ref.listen<(bool, bool, Duration)>(
-      playbackProvider.select(
-        (state) => (state.playing, state.buffering, _resolveDuration(state)),
-      ),
-      (_, next) {
-        final (playing, buffering, duration) = next;
-        _playing = playing;
-        _buffering = buffering;
-        _trackDuration = duration;
-        if (!playing || buffering) {
-          final pos = ref.read(playbackProvider).position;
-          _anchorPosition = pos;
-          _positionNotifier.value = pos;
-        }
-        _syncClock();
-      },
-    );
+    _clock.listen(ref);
 
     final song = ref.watch(playbackProvider.select((state) => state.current));
-    final duration = ref.watch(playbackProvider.select(_resolveDuration));
+    final duration = ref.watch(
+      playbackProvider.select(LyricsPositionClock.resolveDuration),
+    );
     final playing = ref.watch(
       playbackProvider.select((state) => state.playing),
     );
@@ -260,12 +188,12 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
     });
     // A placement picked in settings while this window is open moves it now;
     // the same choice is the window's opening alignment next time.
-    ref.listen<DesktopLyricsPlacement>(
-      desktopLyricsPlacementProvider,
-      (_, next) {
-        unawaited(moveDesktopLyrics(next));
-      },
-    );
+    ref.listen<DesktopLyricsPlacement>(desktopLyricsPlacementProvider, (
+      _,
+      next,
+    ) {
+      unawaited(moveDesktopLyrics(next));
+    });
     // Locked lyrics have no controls to reveal: the pointer belongs to the
     // app underneath, and any chrome left from before the lock falls away.
     final chromeVisible = _hovered && !locked;
@@ -329,7 +257,7 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
                         song: song,
                         playing: playing,
                         duration: duration,
-                        positionListenable: _positionNotifier,
+                        positionListenable: _clock.position,
                         showTranslation: showTranslation,
                         onToggleTranslation: () => unawaited(
                           ref
@@ -354,7 +282,7 @@ class _DesktopLyricsViewState extends ConsumerState<DesktopLyricsView>
                       DesktopLyricsAlign.right => Alignment.centerRight,
                     },
                     child: ValueListenableBuilder<Duration>(
-                      valueListenable: _positionNotifier,
+                      valueListenable: _clock.position,
                       builder: (context, position, _) => _CurrentLyricDisplay(
                         song: song,
                         timeline: timeline,

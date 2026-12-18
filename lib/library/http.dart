@@ -1,6 +1,61 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:dio/dio.dart';
 
 import 'models.dart';
+
+/// Serializes outbound requests with a minimum gap between them and a shared
+/// `Retry-After` / backoff window. A blocked queue returns each caller's
+/// fallback without sending.
+class RateLimitedQueue {
+  RateLimitedQueue({required this.gap});
+
+  final Duration gap;
+
+  Future<void> _tail = Future.value();
+  DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _blockedUntil;
+
+  bool get isBlocked {
+    final blocked = _blockedUntil;
+    return blocked != null && blocked.isAfter(DateTime.now());
+  }
+
+  void blockFor(Duration duration) {
+    _blockedUntil = DateTime.now().add(duration);
+  }
+
+  /// Runs [task] after the previous request and [gap], or returns [fallback]
+  /// while a rate limit is in force or when [task] throws.
+  Future<T> run<T>(T fallback, Future<T> Function() task) {
+    final completer = Completer<T>();
+    _tail = _tail.then((_) async {
+      if (isBlocked) {
+        completer.complete(fallback);
+        return;
+      }
+      final wait = _lastRequest.add(gap).difference(DateTime.now());
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+      try {
+        completer.complete(await task());
+      } catch (_) {
+        completer.complete(fallback);
+      } finally {
+        _lastRequest = DateTime.now();
+      }
+    });
+    return completer.future;
+  }
+}
+
+/// `Retry-After` seconds plus up to 30% jitter, defaulting to 30 seconds.
+Duration retryAfter(Headers headers) {
+  final raw = headers.value('retry-after');
+  final seconds = int.tryParse(raw?.trim() ?? '') ?? 30;
+  final jitter = math.Random().nextDouble() * seconds * 0.3;
+  return Duration(milliseconds: (seconds * 1000 + jitter * 1000).round());
+}
 
 /// Ensures a scheme, strips trailing slashes, and appends [suffix] when absent.
 ///

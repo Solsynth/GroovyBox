@@ -2,7 +2,6 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -11,7 +10,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
-import 'package:groovy_box/widgets/playlist_picker.dart';
+import 'package:groovy_box/widgets/selection_actions.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
@@ -80,28 +79,12 @@ class _OwnedPlaylistDetailScreenState
   }
 
   Future<void> _confirmDelete() async {
-    final agreed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('ownedPlaylistDeleteTitle'.tr()),
-        content: Text('ownedPlaylistDeleteMessage'.tr()),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text('commonCancel'.tr()),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('commonDelete'.tr()),
-          ),
-        ],
-      ),
+    final agreed = await confirmDeletePlaylist(
+      context,
+      titleKey: 'ownedPlaylistDeleteTitle',
+      messageKey: 'ownedPlaylistDeleteMessage',
     );
-    if (agreed != true) return;
+    if (!agreed) return;
     await ref.read(ownedPlaylistsProvider.notifier).delete(widget.playlistId);
     if (mounted) context.router.maybePop();
   }
@@ -154,57 +137,22 @@ class _OwnedPlaylistDetailScreenState
 
   /// Puts every ticked track into another playlist, one write per track for a
   /// cloud target and one transaction for a device one.
-  Future<void> _addSelected(List<OwnedPlaylistEntry> list) async {
+  Future<void> _addSelected(List<OwnedPlaylistEntry> list) {
     final songs = [
       for (final entry in list)
         if (_selection.contains('${entry.entryId}')) entry.song,
     ];
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    try {
-      final result = await addTracksToPlaylist(context, songs: songs);
-      if (result == null) return;
-      _selection.end();
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            'playlistSelectionAdded'.plural(
-              result.added,
-              args: [result.name],
-            ),
-          ),
-        ),
-      );
-    } catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(describeServerError(error))),
-      );
-    }
+    return addSelectedSongsToPlaylist(context, _selection, songs);
   }
 
   /// Keeps the ticked tracks on this device. The controller reports its own
   /// failures per track, so the bar only says how many landed.
-  Future<void> _downloadSelected(List<OwnedPlaylistEntry> list) async {
+  Future<void> _downloadSelected(List<OwnedPlaylistEntry> list) {
     final songs = [
       for (final entry in list)
-        if (_selection.contains('${entry.entryId}') && !entry.song.isRadio)
-          entry.song,
+        if (_selection.contains('${entry.entryId}')) entry.song,
     ];
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final added = await ref
-        .read(downloadsControllerProvider.notifier)
-        .downloadAll(songs);
-    if (!mounted) return;
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          added == 0
-              ? 'downloadsNothingNew'.tr()
-              : 'downloadsAdded'.plural(added),
-        ),
-      ),
-    );
+    return downloadSongsWithFeedback(context, ref, songs);
   }
 
   @override
@@ -343,16 +291,7 @@ class _OwnedPlaylistDetailScreenState
                     ),
                     if (filtered.isEmpty)
                       SliverToBoxAdapter(
-                        child: EmptyState(
-                          compact: true,
-                          icon: Symbols.search_off_rounded,
-                          title: 'playlistSearchNoMatchesTitle'.tr(),
-                          message: 'playlistSearchNoMatchesMessage'.tr(),
-                          action: TextButton(
-                            onPressed: _clearSearch,
-                            child: Text('commonClear'.tr()),
-                          ),
-                        ),
+                        child: playlistSearchNoMatches(onClear: _clearSearch),
                       )
                     else
                       SliverList.builder(
@@ -371,13 +310,11 @@ class _OwnedPlaylistDetailScreenState
                               // the tick.
                               leading: Text(
                                 '${entry.position + 1}',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelMedium
+                                style: Theme.of(context).textTheme.labelMedium
                                     ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurfaceVariant,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                       fontFeatures: const [
                                         FontFeature.tabularFigures(),
                                       ],
@@ -417,27 +354,13 @@ class _OwnedPlaylistDetailScreenState
                       ),
                   ];
                 },
-                loading: () => const [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(SolSpace.huge),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  ),
-                ],
+                loading: () => [playlistLoadingSliver()],
                 error: (error, _) => [
-                  SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Symbols.error_rounded,
-                      title: 'playlistsDetailLoadError'.tr(),
-                      message: describeServerError(error),
-                      iconColor: Theme.of(context).colorScheme.error,
-                      action: FilledButton(
-                        onPressed: () => ref.invalidate(
-                          ownedPlaylistEntriesProvider(playlistId),
-                        ),
-                        child: Text('commonTryAgain'.tr()),
-                      ),
+                  playlistLoadErrorSliver(
+                    context: context,
+                    error: error,
+                    onRetry: () => ref.invalidate(
+                      ownedPlaylistEntriesProvider(playlistId),
                     ),
                   ),
                 ],

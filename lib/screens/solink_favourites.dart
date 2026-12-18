@@ -4,7 +4,6 @@ import 'package:groovy_box/core/activity.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
-import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -17,7 +16,7 @@ import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/favourite_match_sheet.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
-import 'package:groovy_box/widgets/playlist_picker.dart';
+import 'package:groovy_box/widgets/selection_actions.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
@@ -81,14 +80,9 @@ class _SolinkFavouritesScreenState
   /// copy when it has one and the account's description when it does not: a
   /// recording no library holds still has a title and an artist to find.
   bool _matchesRow(PlaylistItem item, LibrarySong? song, String rawQuery) {
-    final q = rawQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    if (song != null && matchesPlaylistQuery(song, q)) return true;
+    if (song != null && matchesPlaylistQuery(song, rawQuery)) return true;
     final track = item.catalogItem;
-    if (track == null) return false;
-    if (track.title.toLowerCase().contains(q)) return true;
-    final subtitle = track.subtitle?.toLowerCase();
-    return subtitle != null && subtitle.contains(q);
+    return matchesPlaylistText(track?.title, track?.subtitle, rawQuery);
   }
 
   /// The ticked rows' playable copies, in the account's order.
@@ -107,53 +101,17 @@ class _SolinkFavouritesScreenState
   Future<void> _addSelected(
     List<PlaylistItem> list,
     List<LibrarySong?> resolved,
-  ) async {
-    final songs = _selectedSongs(list, resolved);
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    try {
-      final result = await addTracksToPlaylist(context, songs: songs);
-      if (result == null) return;
-      _selection.end();
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            'playlistSelectionAdded'.plural(result.added, args: [result.name]),
-          ),
-        ),
-      );
-    } catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(describeServerError(error))),
-      );
-    }
-  }
+  ) => addSelectedSongsToPlaylist(
+    context,
+    _selection,
+    _selectedSongs(list, resolved),
+  );
 
   /// Keeps the ticked recordings on this device.
   Future<void> _downloadSelected(
     List<PlaylistItem> list,
     List<LibrarySong?> resolved,
-  ) async {
-    final songs = [
-      for (final song in _selectedSongs(list, resolved))
-        if (!song.isRadio) song,
-    ];
-    if (songs.isEmpty) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final added = await ref
-        .read(downloadsControllerProvider.notifier)
-        .downloadAll(songs);
-    if (!mounted) return;
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          added == 0
-              ? 'downloadsNothingNew'.tr()
-              : 'downloadsAdded'.plural(added),
-        ),
-      ),
-    );
-  }
+  ) => downloadSongsWithFeedback(context, ref, _selectedSongs(list, resolved));
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +138,7 @@ class _SolinkFavouritesScreenState
       }
       return songsNotifier.cachedSong(item.catalogId);
     }
+
     // The catalog id is a recording's identity here: it is what a removal
     // names, and it exists whether or not this device holds a copy. An album
     // or playlist row opens its page and is never part of a batch.
@@ -257,14 +216,10 @@ class _SolinkFavouritesScreenState
                       .where((url) => url.isNotEmpty)
                       .firstOrNull;
                   final dpr = MediaQuery.devicePixelRatioOf(context);
-                  warmArtwork(
-                    ref,
-                    [
-                      for (final song in playable)
-                        (sourceId: song.sourceId, artId: song.artId),
-                    ],
-                    size: LibraryArtwork.pixelsFor(48, dpr),
-                  );
+                  warmArtwork(ref, [
+                    for (final song in playable)
+                      (sourceId: song.sourceId, artId: song.artId),
+                  ], size: LibraryArtwork.pixelsFor(48, dpr));
                   warmCachedImages(ref, [
                     for (final item in rows) item.catalogItem?.artworkUrl,
                   ]);
@@ -313,16 +268,7 @@ class _SolinkFavouritesScreenState
                       ),
                       if (filteredTracks.isEmpty)
                         SliverToBoxAdapter(
-                          child: EmptyState(
-                            compact: true,
-                            icon: Symbols.search_off_rounded,
-                            title: 'playlistSearchNoMatchesTitle'.tr(),
-                            message: 'playlistSearchNoMatchesMessage'.tr(),
-                            action: TextButton(
-                              onPressed: _clearSearch,
-                              child: Text('commonClear'.tr()),
-                            ),
-                          ),
+                          child: playlistSearchNoMatches(onClear: _clearSearch),
                         )
                       else
                         SliverList.builder(
@@ -404,27 +350,12 @@ class _SolinkFavouritesScreenState
                     ],
                   ];
                 },
-                loading: () => const [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(SolSpace.huge),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  ),
-                ],
+                loading: () => [playlistLoadingSliver()],
                 error: (error, _) => [
-                  SliverToBoxAdapter(
-                    child: EmptyState(
-                      icon: Symbols.error_rounded,
-                      title: 'playlistsDetailLoadError'.tr(),
-                      message: describeServerError(error),
-                      iconColor: Theme.of(context).colorScheme.error,
-                      action: FilledButton(
-                        onPressed: () =>
-                            ref.invalidate(pulsarFavouritesProvider),
-                        child: Text('commonTryAgain'.tr()),
-                      ),
-                    ),
+                  playlistLoadErrorSliver(
+                    context: context,
+                    error: error,
+                    onRetry: () => ref.invalidate(pulsarFavouritesProvider),
                   ),
                 ],
               ),

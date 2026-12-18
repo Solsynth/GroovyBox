@@ -23,7 +23,6 @@ import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/sheet_scaffold.dart';
-import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -194,7 +193,10 @@ class _BodyState extends ConsumerState<_Body> {
     final matchedArtist = ref.watch(
       manualMatchesProvider.select(
         (state) =>
-            state.artists[ManualMatches.artistKey(widget.sourceId, widget.artistId)],
+            state.artists[ManualMatches.artistKey(
+              widget.sourceId,
+              widget.artistId,
+            )],
       ),
     );
     final albums = widget.albums;
@@ -217,7 +219,8 @@ class _BodyState extends ConsumerState<_Body> {
     final fallbackAlbumArt = albums
         .where((album) => album.artId != null && album.artId!.isNotEmpty)
         .firstOrNull;
-    final artId = matchedArtist?.artId ?? listed?.artId ?? fallbackAlbumArt?.artId;
+    final artId =
+        matchedArtist?.artId ?? listed?.artId ?? fallbackAlbumArt?.artId;
     final artSourceId =
         matchedArtist?.coverSourceId ??
         listed?.coverSourceId ??
@@ -1119,10 +1122,11 @@ class _TopSongsSection extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = start; i < end; i++)
-                      _CompactTopSongRow(
+                      CompactSongRow(
                         song: songs[i],
                         queue: songs,
                         queueIndex: i,
+                        subtitleBuilder: _topSongSubtitle,
                       ),
                   ],
                 ),
@@ -1135,117 +1139,14 @@ class _TopSongsSection extends StatelessWidget {
   }
 }
 
-/// One compact row inside the artist page's multi-column Top Songs grid.
-class _CompactTopSongRow extends ConsumerStatefulWidget {
-  final LibrarySong song;
-  final List<LibrarySong> queue;
-  final int queueIndex;
-
-  const _CompactTopSongRow({
-    required this.song,
-    required this.queue,
-    required this.queueIndex,
-  });
-
-  @override
-  ConsumerState<_CompactTopSongRow> createState() => _CompactTopSongRowState();
-}
-
-class _CompactTopSongRowState extends ConsumerState<_CompactTopSongRow> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final song = widget.song;
-    final selected = ref.watch(
-      playbackProvider.select((state) => state.isCurrentSong(song)),
-    );
-    final config = SongMenuConfig(
-      queue: widget.queue,
-      queueIndex: widget.queueIndex,
-    );
-    final subtitle = [
-      if (song.album != null && song.album!.isNotEmpty) song.album!,
-      if (song.year != null) '${song.year}',
-    ].join(' · ');
-
-    final row = MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => ref
-              .read(playbackProvider.notifier)
-              .playQueue(widget.queue, startIndex: widget.queueIndex),
-          borderRadius: BorderRadius.circular(SolRadius.sm),
-          hoverColor: Colors.transparent,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
-            decoration: BoxDecoration(
-              color: selected
-                  ? colorScheme.secondaryContainer.withValues(alpha: 0.55)
-                  : _hovered
-                  ? colorScheme.surfaceContainerHigh.withValues(alpha: 0.45)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(SolRadius.sm),
-            ),
-            child: Row(
-              children: [
-                LibraryArtwork(
-                  sourceId: song.sourceId,
-                  artId: song.artId,
-                  size: 44,
-                  radius: SolRadius.xs,
-                ),
-                const SizedBox(width: SolSpace.md),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.playing.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: selected
-                              ? colorScheme.onSecondaryContainer
-                              : colorScheme.onSurface,
-                        ),
-                      ),
-                      Text(
-                        subtitle.isEmpty
-                            ? (song.artist ?? 'commonUnknownArtist'.tr())
-                            : subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: selected
-                              ? colorScheme.onSecondaryContainer.withValues(
-                                  alpha: 0.8,
-                                )
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SongMoreMenuButton(song: song, config: config),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return SongContextMenu(song: song, config: config, child: row);
-  }
+String _topSongSubtitle(WidgetRef ref, LibrarySong song) {
+  final subtitle = [
+    if (song.album != null && song.album!.isNotEmpty) song.album!,
+    if (song.year != null) '${song.year}',
+  ].join(' · ');
+  return subtitle.isEmpty
+      ? (song.artist ?? 'commonUnknownArtist'.tr())
+      : subtitle;
 }
 
 /// What the fleet holds for this artist that this device cannot see: the

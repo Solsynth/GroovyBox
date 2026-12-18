@@ -1,10 +1,10 @@
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
-import 'package:flutter/scheduler.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/screen_awake.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/lyrics.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/player/lyrics_clock.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/widgets/lyric_widgets.dart';
 import 'package:groovy_box/widgets/lyrics_picker.dart';
@@ -40,83 +40,24 @@ class SongLyricsPane extends ConsumerStatefulWidget {
 
 class _SongLyricsPaneState extends ConsumerState<SongLyricsPane>
     with SingleTickerProviderStateMixin {
-  late final ValueNotifier<Duration> _positionNotifier;
-  late final Ticker _clockTicker;
-
-  Duration _anchorPosition = Duration.zero;
-  Duration? _anchorElapsed;
-  Duration _trackDuration = Duration.zero;
-  bool _playing = false;
-  bool _buffering = false;
+  late final LyricsPositionClock _clock;
 
   @override
   void initState() {
     super.initState();
-    final initial = ref.read(playbackProvider);
-    _anchorPosition = initial.position;
-    _trackDuration = _resolveDuration(initial);
-    _playing = initial.playing;
-    _buffering = initial.buffering;
-    _positionNotifier = ValueNotifier<Duration>(initial.position);
-    _clockTicker = createTicker(_onClockTick);
-    _syncClock();
+    _clock = LyricsPositionClock(
+      vsync: this,
+      initial: ref.read(playbackProvider),
+    );
     // Words are read, not watched from a distance: a phone left on the lyric
     // sheet must not dim. The pane's own lifetime is the whole condition —
     // closed, it hands the screen back to the system's timeout.
     ScreenAwake.acquire();
   }
 
-  Duration _resolveDuration(PlaybackState state) =>
-      state.duration > Duration.zero
-      ? state.duration
-      : (state.current?.duration ?? Duration.zero);
-
-  void _syncClock() {
-    final shouldTick = _playing && !_buffering;
-    if (shouldTick) {
-      if (!_clockTicker.isActive) {
-        _anchorElapsed = null;
-        _clockTicker.start();
-      }
-    } else if (_clockTicker.isActive) {
-      _clockTicker.stop();
-      _anchorElapsed = null;
-    }
-  }
-
-  void _onClockTick(Duration elapsed) {
-    if (_anchorElapsed == null) {
-      _anchorElapsed = elapsed;
-      return;
-    }
-    var next = _anchorPosition + (elapsed - _anchorElapsed!);
-    if (_trackDuration > Duration.zero && next > _trackDuration) {
-      next = _trackDuration;
-    }
-    if (next < Duration.zero) next = Duration.zero;
-    _positionNotifier.value = next;
-  }
-
-  void _onPositionUpdate(Duration reported) {
-    final current = _positionNotifier.value;
-    final delta = reported - current;
-    // Ignore tiny backward jitter from audio-engine polling or mini-player IPC
-    // while actively playing so the karaoke sweep never stutters backward.
-    if (_playing &&
-        !_buffering &&
-        delta < Duration.zero &&
-        delta > const Duration(milliseconds: -250)) {
-      return;
-    }
-    _anchorPosition = reported;
-    _anchorElapsed = null;
-    _positionNotifier.value = reported;
-  }
-
   @override
   void dispose() {
-    _clockTicker.dispose();
-    _positionNotifier.dispose();
+    _clock.dispose();
     // Counted, so a pane closing behind another one on screen does not let
     // the display sleep under the one still showing words.
     ScreenAwake.release();
@@ -126,32 +67,13 @@ class _SongLyricsPaneState extends ConsumerState<SongLyricsPane>
   @override
   Widget build(BuildContext context) {
     // Subscribe to position via ref.listen so audio ticks never rebuild this
-    // widget tree; only the active lyric/interlude item listens to
-    // _positionNotifier.
-    ref.listen<Duration>(
-      playbackProvider.select((state) => state.position),
-      (_, next) => _onPositionUpdate(next),
-    );
-    ref.listen<(bool, bool, Duration)>(
-      playbackProvider.select(
-        (state) => (state.playing, state.buffering, _resolveDuration(state)),
-      ),
-      (_, next) {
-        final (playing, buffering, duration) = next;
-        _playing = playing;
-        _buffering = buffering;
-        _trackDuration = duration;
-        if (!playing || buffering) {
-          final pos = ref.read(playbackProvider).position;
-          _anchorPosition = pos;
-          _positionNotifier.value = pos;
-        }
-        _syncClock();
-      },
-    );
+    // widget tree; only the active lyric/interlude item listens to the clock.
+    _clock.listen(ref);
 
     final song = ref.watch(playbackProvider.select((state) => state.current));
-    final duration = ref.watch(playbackProvider.select(_resolveDuration));
+    final duration = ref.watch(
+      playbackProvider.select(LyricsPositionClock.resolveDuration),
+    );
     final theme = Theme.of(context);
 
     Widget status(
@@ -185,9 +107,7 @@ class _SongLyricsPaneState extends ConsumerState<SongLyricsPane>
             Icon(
               icon,
               size: 26,
-              color: theme.colorScheme.onSurfaceVariant.withValues(
-                alpha: 0.65,
-              ),
+              color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
             ),
             const SizedBox(height: SolSpace.sm),
             Text(
@@ -222,9 +142,8 @@ class _SongLyricsPaneState extends ConsumerState<SongLyricsPane>
                           .read(lyricsMaintenanceProvider.notifier)
                           .refresh(
                             LyricsRequest.of(song!),
-                            languageCode: Localizations.localeOf(
-                              context,
-                            ).languageCode,
+                            languageCode: Localizations.localeOf(context)
+                                .languageCode,
                           ),
                       icon: const Icon(Symbols.refresh_rounded, size: 18),
                       label: Text('lyricsAskAgain'.tr()),
@@ -315,7 +234,7 @@ class _SongLyricsPaneState extends ConsumerState<SongLyricsPane>
           height: widget.height,
           child: LyricsView(
             lyrics: shown,
-            positionListenable: _positionNotifier,
+            positionListenable: _clock.position,
             trackDuration: duration > Duration.zero ? duration : null,
             padding: widget.padding,
             fade: widget.fade,

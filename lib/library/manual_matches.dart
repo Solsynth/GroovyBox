@@ -41,19 +41,22 @@ class ManualMatchState {
   );
 }
 
-/// Reads persisted manual song match overrides, skipping any corrupt entry.
-Map<String, LibrarySong> readManualSongMatchOverrides(SharedPreferences prefs) {
-  final raw = prefs.getString(manualSongMatchOverridesKey);
+Map<String, T> _readOverrides<T>(
+  SharedPreferences prefs,
+  String key,
+  T Function(Map<String, dynamic> json) fromJson,
+) {
+  final raw = prefs.getString(key);
   if (raw == null || raw.isEmpty) return const {};
   try {
     final decoded = jsonDecode(raw);
     if (decoded is! Map) return const {};
-    final result = <String, LibrarySong>{};
+    final result = <String, T>{};
     for (final entry in decoded.entries) {
       final value = entry.value;
       if (entry.key is String && value is Map) {
         try {
-          result[entry.key as String] = LibrarySong.fromJson(
+          result[entry.key as String] = fromJson(
             Map<String, dynamic>.from(value),
           );
         } catch (_) {}
@@ -64,92 +67,73 @@ Map<String, LibrarySong> readManualSongMatchOverrides(SharedPreferences prefs) {
     return const {};
   }
 }
+
+Future<void> _writeOverrides<T>(
+  SharedPreferences prefs,
+  String key,
+  Map<String, T> overrides,
+  Object Function(T value) toJson,
+) => prefs.setString(
+  key,
+  jsonEncode({
+    for (final entry in overrides.entries) entry.key: toJson(entry.value),
+  }),
+);
+
+/// Reads persisted manual song match overrides, skipping any corrupt entry.
+Map<String, LibrarySong> readManualSongMatchOverrides(
+  SharedPreferences prefs,
+) => _readOverrides(prefs, manualSongMatchOverridesKey, LibrarySong.fromJson);
 
 /// Persists [overrides] under [manualSongMatchOverridesKey].
 Future<void> writeManualSongMatchOverrides(
   SharedPreferences prefs,
   Map<String, LibrarySong> overrides,
-) => prefs.setString(
+) => _writeOverrides(
+  prefs,
   manualSongMatchOverridesKey,
-  jsonEncode({
-    for (final entry in overrides.entries) entry.key: entry.value.toJson(),
-  }),
+  overrides,
+  (song) => song.toJson(),
 );
 
 /// Reads persisted manual album match overrides, skipping any corrupt entry.
 Map<String, LibraryAlbum> readManualAlbumMatchOverrides(
   SharedPreferences prefs,
-) {
-  final raw = prefs.getString(manualAlbumMatchOverridesKey);
-  if (raw == null || raw.isEmpty) return const {};
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map) return const {};
-    final result = <String, LibraryAlbum>{};
-    for (final entry in decoded.entries) {
-      final value = entry.value;
-      if (entry.key is String && value is Map) {
-        try {
-          result[entry.key as String] = SnapshotAlbumJson.fromSnapshotJson(
-            Map<String, dynamic>.from(value),
-          );
-        } catch (_) {}
-      }
-    }
-    return result;
-  } on FormatException {
-    return const {};
-  }
-}
+) => _readOverrides(
+  prefs,
+  manualAlbumMatchOverridesKey,
+  SnapshotAlbumJson.fromSnapshotJson,
+);
 
 /// Persists [overrides] under [manualAlbumMatchOverridesKey].
 Future<void> writeManualAlbumMatchOverrides(
   SharedPreferences prefs,
   Map<String, LibraryAlbum> overrides,
-) => prefs.setString(
+) => _writeOverrides(
+  prefs,
   manualAlbumMatchOverridesKey,
-  jsonEncode({
-    for (final entry in overrides.entries)
-      entry.key: entry.value.toSnapshotJson(),
-  }),
+  overrides,
+  (album) => album.toSnapshotJson(),
 );
 
 /// Reads persisted manual artist match overrides, skipping any corrupt entry.
 Map<String, LibraryArtist> readManualArtistMatchOverrides(
   SharedPreferences prefs,
-) {
-  final raw = prefs.getString(manualArtistMatchOverridesKey);
-  if (raw == null || raw.isEmpty) return const {};
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! Map) return const {};
-    final result = <String, LibraryArtist>{};
-    for (final entry in decoded.entries) {
-      final value = entry.value;
-      if (entry.key is String && value is Map) {
-        try {
-          result[entry.key as String] = SnapshotArtistJson.fromSnapshotJson(
-            Map<String, dynamic>.from(value),
-          );
-        } catch (_) {}
-      }
-    }
-    return result;
-  } on FormatException {
-    return const {};
-  }
-}
+) => _readOverrides(
+  prefs,
+  manualArtistMatchOverridesKey,
+  SnapshotArtistJson.fromSnapshotJson,
+);
 
 /// Persists [overrides] under [manualArtistMatchOverridesKey].
 Future<void> writeManualArtistMatchOverrides(
   SharedPreferences prefs,
   Map<String, LibraryArtist> overrides,
-) => prefs.setString(
+) => _writeOverrides(
+  prefs,
   manualArtistMatchOverridesKey,
-  jsonEncode({
-    for (final entry in overrides.entries)
-      entry.key: entry.value.toSnapshotJson(),
-  }),
+  overrides,
+  (artist) => artist.toSnapshotJson(),
 );
 
 /// Manages user-chosen manual matches for songs, albums and artists across

@@ -6,9 +6,8 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:groovy_box/core/identity.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _kStateKey = 'library_sync_state';
@@ -184,10 +183,5 @@ class LibrarySyncStateStore {
 
   String _newDeviceId() =>
       deviceId ??
-      '${_platformName()}-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
-
-  static String _platformName() {
-    if (kIsWeb) return 'web';
-    return Platform.operatingSystem;
-  }
+      '$platformName-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
 }

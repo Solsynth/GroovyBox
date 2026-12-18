@@ -5,6 +5,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/models.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
+import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -228,88 +229,23 @@ class _FriendRecentCardState extends ConsumerState<_FriendRecentCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AnimatedScale(
-                  scale: _hovered ? 1.018 : 1,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(SolRadius.sm),
-                      border: Border.all(
-                        color: theme.colorScheme.outlineVariant.withValues(
-                          alpha: 0.28,
-                        ),
-                        width: 0.5,
-                      ),
-                      boxShadow: _hovered
-                          ? [
-                              BoxShadow(
-                                color: theme.colorScheme.shadow.withValues(
-                                  alpha: 0.22,
-                                ),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(SolRadius.sm),
-                      child: SizedBox.square(
-                        dimension: 160,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            _CoverImage(url: resolvedArt),
-                            AnimatedOpacity(
-                              opacity: _hovered ? 1 : 0,
-                              duration: const Duration(milliseconds: 150),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.transparent,
-                                      Colors.black.withValues(alpha: 0.26),
-                                    ],
-                                  ),
-                                ),
-                                child: Align(
-                                  alignment: Alignment.bottomLeft,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(SolSpace.sm),
-                                    child: Container(
-                                      width: 30,
-                                      height: 30,
-                                      decoration: BoxDecoration(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.58,
-                                        ),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        Symbols.play_arrow_rounded,
-                                        size: 18,
-                                        fill: 1,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                SizedBox.square(
+                  dimension: 160,
+                  child: HoverCover(
+                    hovered: _hovered,
+                    child: _CoverImage(url: resolvedArt),
                   ),
                 ),
                 const SizedBox(height: SolSpace.sm),
                 Row(
                   children: [
                     if (account != null) ...[
-                      _MiniAvatar(account: account),
+                      UserAvatar(
+                        name: account.displayName,
+                        url: account.avatarUrl,
+                        size: 18,
+                        fontSize: 10,
+                      ),
                       const SizedBox(width: 6),
                     ],
                     Expanded(
@@ -379,46 +315,6 @@ class _CoverImage extends StatelessWidget {
       fit: BoxFit.cover,
       placeholder: placeholder,
       errorBuilder: (_, _, _) => placeholder,
-    );
-  }
-}
-
-class _MiniAvatar extends StatelessWidget {
-  final FriendAccount account;
-
-  const _MiniAvatar({required this.account});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final initial = account.displayName.isEmpty
-        ? '?'
-        : account.displayName.characters.first.toUpperCase();
-    final fallback = CircleAvatar(
-      radius: 9,
-      backgroundColor: scheme.primaryContainer,
-      child: Text(
-        initial,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: scheme.onPrimaryContainer,
-        ),
-      ),
-    );
-    final url = account.avatarUrl;
-    if (url == null || url.isEmpty) return fallback;
-    return ClipOval(
-      child: SizedBox.square(
-        dimension: 18,
-        child: CachedNetworkImage(
-          url: url,
-          size: 18,
-          fit: BoxFit.cover,
-          placeholder: fallback,
-          errorBuilder: (_, _, _) => fallback,
-        ),
-      ),
     );
   }
 }

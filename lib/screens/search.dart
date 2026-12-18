@@ -973,10 +973,11 @@ class _MultiColumnSongsShelf extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = start; i < end; i++)
-                  _CompactSearchSongRow(
+                  CompactSongRow(
                     song: songs[i],
                     queue: fullQueue,
                     queueIndex: i,
+                    subtitleBuilder: songRowSubtitle,
                   ),
               ],
             ),
@@ -984,114 +985,6 @@ class _MultiColumnSongsShelf extends StatelessWidget {
         },
       ),
     );
-  }
-}
-
-/// Compact song tile inside the multi-column Search songs shelf.
-class _CompactSearchSongRow extends ConsumerStatefulWidget {
-  final LibrarySong song;
-  final List<LibrarySong> queue;
-  final int queueIndex;
-
-  const _CompactSearchSongRow({
-    required this.song,
-    required this.queue,
-    required this.queueIndex,
-  });
-
-  @override
-  ConsumerState<_CompactSearchSongRow> createState() =>
-      _CompactSearchSongRowState();
-}
-
-class _CompactSearchSongRowState extends ConsumerState<_CompactSearchSongRow> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final song = widget.song;
-    final selected = ref.watch(
-      playbackProvider.select((state) => state.isCurrentSong(song)),
-    );
-    final config = SongMenuConfig(
-      queue: widget.queue,
-      queueIndex: widget.queueIndex,
-    );
-
-    final row = MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => ref
-              .read(playbackProvider.notifier)
-              .playQueue(widget.queue, startIndex: widget.queueIndex),
-          borderRadius: BorderRadius.circular(SolRadius.sm),
-          hoverColor: Colors.transparent,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: SolSpace.xs),
-            decoration: BoxDecoration(
-              color: selected
-                  ? colorScheme.secondaryContainer.withValues(alpha: 0.55)
-                  : _hovered
-                  ? colorScheme.surfaceContainerHigh.withValues(alpha: 0.45)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(SolRadius.sm),
-            ),
-            child: Row(
-              children: [
-                LibraryArtwork(
-                  sourceId: song.sourceId,
-                  artId: song.artId,
-                  size: 44,
-                  radius: SolRadius.xs,
-                ),
-                const SizedBox(width: SolSpace.md),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.playing.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: selected
-                              ? colorScheme.onSecondaryContainer
-                              : colorScheme.onSurface,
-                        ),
-                      ),
-                      Text(
-                        songRowSubtitle(ref, song),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: selected
-                              ? colorScheme.onSecondaryContainer.withValues(
-                                  alpha: 0.8,
-                                )
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SongMoreMenuButton(song: song, config: config),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return SongContextMenu(song: song, config: config, child: row);
   }
 }
 

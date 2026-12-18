@@ -593,37 +593,37 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
                       spacing: SolSpace.sm,
                       runSpacing: SolSpace.sm,
                       children: [
-                        _MetaChip(
+                        MetaChip(
                           icon: Symbols.extension_rounded,
                           label: 'marketplaceKindPlugin'.tr(),
                         ),
                         if (release != null && release.version.isNotEmpty)
-                          _MetaChip(
+                          MetaChip(
                             icon: Symbols.tag_rounded,
                             label: release.version,
                           ),
                         if (installedVersion != null &&
                             installedVersion.isNotEmpty)
-                          _MetaChip(
+                          MetaChip(
                             icon: Symbols.check_circle_rounded,
                             label: 'marketplaceInstalledVersion'.tr(
                               args: [installedVersion],
                             ),
                           ),
                         if (updateAvailable && release != null)
-                          _MetaChip(
+                          MetaChip(
                             icon: Symbols.system_update_rounded,
                             label: 'marketplaceUpdateAvailable'.tr(
                               args: [installedVersion ?? '—', release.version],
                             ),
                           ),
                         if ((artifact?.size ?? 0) > 0)
-                          _MetaChip(
+                          MetaChip(
                             icon: Symbols.download_rounded,
                             label: formatBytes(artifact!.size),
                           ),
                         if ((release?.downloadCount ?? 0) > 0)
-                          _MetaChip(
+                          MetaChip(
                             icon: Symbols.groups_rounded,
                             label: 'marketplaceDownloads'.tr(
                               args: ['${release!.downloadCount}'],
@@ -760,46 +760,6 @@ class _MarketplaceItemSheetState extends State<MarketplaceItemSheet> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// The one-line facts a detail header carries, drawn like the release
-/// sheet's own meta chips.
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: SolSpace.sm + 2,
-        vertical: SolSpace.xs + 1,
-      ),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(SolRadius.xs),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: scheme.onSurfaceVariant),
-          const SizedBox(width: SolSpace.xs + 2),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

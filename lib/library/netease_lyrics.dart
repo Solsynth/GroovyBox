@@ -13,12 +13,11 @@
 /// [baseUrl] gateway/proxy.
 library;
 
-import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 
+import 'http.dart';
 import 'lyrics.dart';
 import 'lyrics_match.dart';
 import 'lyrics_query.dart';
@@ -31,7 +30,7 @@ class NeteaseLyrics implements LyricsQuerySource {
     String baseUrl = defaultBaseUrl,
     Dio? dio,
     Duration? requestGap,
-  }) : _requestGap = requestGap ?? defaultRequestGap,
+  }) : _queue = RateLimitedQueue(gap: requestGap ?? defaultRequestGap),
        _dio =
            dio ??
            Dio(
@@ -71,11 +70,8 @@ class NeteaseLyrics implements LyricsQuerySource {
   static const _maxSongIdCacheEntries = 512;
 
   final Dio _dio;
-  final Duration _requestGap;
 
-  Future<void> _queue = Future.value();
-  DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime? _blockedUntil;
+  final RateLimitedQueue _queue;
 
   /// In-memory `trackFingerprint -> chosen song` cache so repeated lookups
   /// for the same track skip `/api/search/get` without losing the match
@@ -101,7 +97,7 @@ class NeteaseLyrics implements LyricsQuerySource {
     // first query's answers.
     final queries = [credit, if (title != credit) title];
 
-    return _serialized(LyricsLookup.unknown, () async {
+    return _queue.run(LyricsLookup.unknown, () async {
       final fingerprint = trackFingerprint(
         title: title,
         artist: artist,
@@ -147,13 +143,13 @@ class NeteaseLyrics implements LyricsQuerySource {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return Future.value(const []);
 
-    return _serialized(null, () async {
+    return _queue.run(null, () async {
       final search = await _searchSongs(trimmed, limit: 8);
       if (!search.settled) return null;
 
       final candidates = <LyricsCandidate>[];
       for (final song in search.songs) {
-        if (_isBlocked) break;
+        if (_queue.isBlocked) break;
         final fetched = await _fetchLyric(song.id);
         final lyrics = fetched.lyrics;
         if (lyrics == null || lyrics.isEmpty) continue;
@@ -180,26 +176,6 @@ class NeteaseLyrics implements LyricsQuerySource {
     _songIdCache[fingerprint] = song;
   }
 
-  Future<T> _serialized<T>(T fallback, Future<T> Function() task) {
-    final completer = Completer<T>();
-    _queue = _queue.then((_) async {
-      if (_isBlocked) {
-        completer.complete(fallback);
-        return;
-      }
-      final wait = _lastRequest.add(_requestGap).difference(DateTime.now());
-      if (wait > Duration.zero) await Future<void>.delayed(wait);
-      try {
-        completer.complete(await task());
-      } catch (_) {
-        completer.complete(fallback);
-      } finally {
-        _lastRequest = DateTime.now();
-      }
-    });
-    return completer.future;
-  }
-
   Future<_SearchResult> _searchSongs(String query, {required int limit}) async {
     final body = await _getJson('/api/search/get', {
       's': query,
@@ -211,7 +187,7 @@ class NeteaseLyrics implements LyricsQuerySource {
 
     final code = (body['code'] as num?)?.toInt();
     if (_isRateLimitCode(code)) {
-      _blockFor(_riskControlBackoff);
+      _queue.blockFor(_riskControlBackoff);
       return const _SearchResult(songs: [], settled: false);
     }
     if (code != null && code != 200) {
@@ -245,7 +221,7 @@ class NeteaseLyrics implements LyricsQuerySource {
 
     final code = (body['code'] as num?)?.toInt();
     if (_isRateLimitCode(code)) {
-      _blockFor(_riskControlBackoff);
+      _queue.blockFor(_riskControlBackoff);
       return const _LyricResult(lyrics: null, settled: false);
     }
     if (code != null && code != 200) {
@@ -343,11 +319,11 @@ class NeteaseLyrics implements LyricsQuerySource {
     String path,
     Map<String, Object> query,
   ) async {
-    if (_isBlocked) return null;
+    if (_queue.isBlocked) return null;
     try {
       final response = await _dio.get<dynamic>(path, queryParameters: query);
       if (response.statusCode == 429) {
-        _blockFor(_retryAfter(response.headers));
+        _queue.blockFor(retryAfter(response.headers));
         return null;
       }
       if (response.statusCode != 200) return null;
@@ -361,7 +337,7 @@ class NeteaseLyrics implements LyricsQuerySource {
     } on DioException catch (error) {
       final response = error.response;
       if (response?.statusCode == 429) {
-        _blockFor(_retryAfter(response!.headers));
+        _queue.blockFor(retryAfter(response!.headers));
       }
       return null;
     } on FormatException {
@@ -369,24 +345,8 @@ class NeteaseLyrics implements LyricsQuerySource {
     }
   }
 
-  bool get _isBlocked {
-    final blocked = _blockedUntil;
-    return blocked != null && blocked.isAfter(DateTime.now());
-  }
-
-  void _blockFor(Duration duration) {
-    _blockedUntil = DateTime.now().add(duration);
-  }
-
   static bool _isRateLimitCode(int? code) =>
       code == -460 || code == 405 || code == 406 || code == 429 || code == 503;
-
-  static Duration _retryAfter(Headers headers) {
-    final raw = headers.value('retry-after');
-    final seconds = int.tryParse(raw?.trim() ?? '') ?? 30;
-    final jitter = math.Random().nextDouble() * seconds * 0.3;
-    return Duration(milliseconds: (seconds * 1000 + jitter * 1000).round());
-  }
 
   static String? _nestedLyric(Object? section) {
     if (section is! Map) return null;
