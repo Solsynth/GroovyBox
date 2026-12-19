@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/track_filter.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artist_navigation.dart';
@@ -128,6 +130,36 @@ Future<void> addCollectionToPlaylist(
   );
 }
 
+/// Reads [album]'s tracks and starts them, applying the user's skip
+/// preference for instrumental and off-vocal titles. Returns false when the
+/// album has no tracks to play.
+Future<bool> playAlbumNow(
+  LibraryAlbum album,
+  ProviderContainer container,
+) async {
+  final provider = albumTracksProvider((
+    album: (sourceId: album.sourceId, id: album.id),
+    title: album.name,
+  ));
+  // The provider is auto-disposed; keep it alive until its answer arrives.
+  final held = container.listen(provider, (_, _) {});
+  try {
+    final songs = await container.read(provider.future);
+    if (songs.isEmpty) return false;
+    await container
+        .read(playbackProvider.notifier)
+        .playQueue(
+          playableTracks(
+            songs,
+            skip: container.read(skipInstrumentalTracksEnabledProvider),
+          ),
+        );
+    return true;
+  } finally {
+    held.close();
+  }
+}
+
 /// The menu for one album card.
 ///
 /// An album is a sequence, so every play command loads its tracks first. The
@@ -159,16 +191,20 @@ List<List<CollectionMenuItem>> buildAlbumMenuSections(
   }
 
   Future<void> play({bool shuffle = false}) async {
-    final songs = await tracks();
-    if (songs.isEmpty) return;
-    await playback.playQueue(songs);
+    final started = await playAlbumNow(album, container);
+    if (!started) return;
     if (shuffle) await playback.setShuffle(true);
   }
 
   Future<void> playNext() async {
     final songs = await tracks();
     if (songs.isEmpty) return;
-    await playback.playNext(songs);
+    await playback.playNext(
+      playableTracks(
+        songs,
+        skip: container.read(skipInstrumentalTracksEnabledProvider),
+      ),
+    );
   }
 
   Future<void> addToQueue() async {

@@ -308,6 +308,16 @@ class _PlaybackSection extends ConsumerWidget {
             title: Text('settingsInfinitePlayback'.tr()),
             subtitle: Text('settingsInfinitePlaybackSubtitle'.tr()),
           ),
+          SwitchListTile(
+            contentPadding: _rowPadding,
+            value: ref.watch(skipInstrumentalTracksEnabledProvider),
+            onChanged: (value) => ref
+                .read(skipInstrumentalTracksEnabledProvider.notifier)
+                .set(value),
+            secondary: const Icon(Symbols.mic_off_rounded),
+            title: Text('settingsSkipInstrumentalTracks'.tr()),
+            subtitle: Text('settingsSkipInstrumentalTracksSubtitle'.tr()),
+          ),
           const _PreferredSourceTile(),
         ],
       ),

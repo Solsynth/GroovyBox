@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/dashboard_layout.dart';
 import 'package:groovy_box/core/router.gr.dart';
@@ -7,6 +8,7 @@ import 'package:groovy_box/core/tab_navigation.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/track_filter.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
@@ -238,7 +240,14 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           // The cards play from the one they touch; this is the whole mix.
           onPressed: queue.isEmpty
               ? null
-              : () => ref.read(playbackProvider.notifier).playQueue(queue),
+              : () => ref
+                    .read(playbackProvider.notifier)
+                    .playQueue(
+                      playableTracks(
+                        queue,
+                        skip: ref.read(skipInstrumentalTracksEnabledProvider),
+                      ),
+                    ),
           icon: const Icon(Symbols.play_arrow_rounded),
         ),
         IconButton(

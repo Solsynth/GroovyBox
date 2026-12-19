@@ -86,6 +86,7 @@ const _kLyricsPronunciationKey = 'app_lyrics_pronunciation';
 const _kLyricsTranslationKey = 'app_lyrics_translation';
 const _kLyricsLlmModelKey = 'app_lyrics_llm_model';
 const _kInfinitePlaybackKey = 'app_infinite_playback';
+const _kSkipInstrumentalTracksKey = 'app_skip_instrumental_tracks';
 const _kDynamicColorKey = 'app_dynamic_color';
 const _kPreferredPlaybackSourceKey = 'app_preferred_playback_source';
 const _kSeamlessPlaybackKey = 'app_seamless_playback';
@@ -260,6 +261,30 @@ class InfinitePlaybackEnabled extends Notifier<bool> {
         .setBool(_kInfinitePlaybackKey, enabled);
   }
 }
+
+/// Whether "Play all" on the dashboard and album playback skip tracks whose
+/// titles mark them as instrumental, karaoke, accompaniment, or off-vocal.
+/// On by default.
+class SkipInstrumentalTracksEnabled extends Notifier<bool> {
+  @override
+  bool build() =>
+      ref
+          .watch(sharedPreferencesProvider)
+          .getBool(_kSkipInstrumentalTracksKey) ??
+      true;
+
+  Future<void> set(bool enabled) async {
+    state = enabled;
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(_kSkipInstrumentalTracksKey, enabled);
+  }
+}
+
+final skipInstrumentalTracksEnabledProvider =
+    NotifierProvider<SkipInstrumentalTracksEnabled, bool>(
+      SkipInstrumentalTracksEnabled.new,
+    );
 
 /// The player's tone and transition controls, kept as one document.
 ///

@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
@@ -7,6 +8,7 @@ import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/manual_matches.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/track_filter.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
@@ -257,13 +259,28 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   fallbackIcon: Symbols.album,
                   onPlay: list.isEmpty
                       ? null
-                      : () =>
-                            ref.read(playbackProvider.notifier).playQueue(list),
+                      : () => ref
+                            .read(playbackProvider.notifier)
+                            .playQueue(
+                              playableTracks(
+                                list,
+                                skip: ref.read(
+                                  skipInstrumentalTracksEnabledProvider,
+                                ),
+                              ),
+                            ),
                   onShuffle: list.isEmpty
                       ? null
                       : () {
                           final notifier = ref.read(playbackProvider.notifier);
-                          notifier.playQueue(list);
+                          notifier.playQueue(
+                            playableTracks(
+                              list,
+                              skip: ref.read(
+                                skipInstrumentalTracksEnabledProvider,
+                              ),
+                            ),
+                          );
                           notifier.setShuffle(true);
                         },
                   quickActions: [

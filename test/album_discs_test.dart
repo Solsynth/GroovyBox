@@ -17,8 +17,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Idle extends Playback {
+  final queues = <List<LibrarySong>>[];
+
   @override
   PlaybackState build() => const PlaybackState();
+
+  @override
+  Future<void> playQueue(List<LibrarySong> songs, {int startIndex = 0}) async {
+    queues.add(songs);
+    state = state.copyWith(queue: songs, currentIndex: startIndex);
+  }
 }
 
 class _StubAlbumSongs extends AlbumSongs {
@@ -76,11 +84,12 @@ Future<void> _pumpAlbum(
   WidgetTester tester,
   List<LibrarySong> songs, {
   PulsarEntityMetadata? profile,
+  Map<String, Object> prefsOverride = const {},
 }) async {
   tester.view.physicalSize = const Size(1100, 2000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefsOverride);
   final prefs = await SharedPreferences.getInstance();
 
   const ref0 = (sourceId: 'apple', id: 'transform-1');
@@ -114,6 +123,60 @@ Future<void> _pumpAlbum(
 }
 
 void main() {
+  testWidgets('album Play skips instrumental and off-vocal tracks', (
+    tester,
+  ) async {
+    final songs = [
+      _track('1', 'Kansas', track: 1),
+      _track('2', 'Kansas (Instrumental)', track: 2),
+      _track('3', 'Daytona Sand (Off Vocal)', track: 3),
+      _track('4', '晴天 (伴奏)', track: 4),
+      _track('5', 'Daytona Sand', track: 5),
+    ];
+    await _pumpAlbum(
+      tester,
+      songs,
+      prefsOverride: const {'app_skip_instrumental_tracks': true},
+    );
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(AlbumDetailScreen)),
+    ).read(playbackProvider.notifier) as _Idle;
+
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(playback.queues.last.map((song) => song.title), [
+      'Kansas',
+      'Daytona Sand',
+    ]);
+  });
+
+  testWidgets(
+    'album Play includes instrumental tracks when preference is off',
+    (tester) async {
+      final songs = [
+        _track('1', 'Kansas', track: 1),
+        _track('2', 'Kansas (Instrumental)', track: 2),
+      ];
+      await _pumpAlbum(
+        tester,
+        songs,
+        prefsOverride: const {'app_skip_instrumental_tracks': false},
+      );
+
+      final playback = ProviderScope.containerOf(
+        tester.element(find.byType(AlbumDetailScreen)),
+      ).read(playbackProvider.notifier) as _Idle;
+
+      await tester.tap(find.text('Play'));
+      await tester.pumpAndSettle();
+      expect(playback.queues.last.map((song) => song.title), [
+        'Kansas',
+        'Kansas (Instrumental)',
+      ]);
+    },
+  );
+
   group('resolveAlbumDiscs', () {
     test('sorts interleaved multi-disc tracks into Disc 1 then Disc 2', () {
       final songs = [

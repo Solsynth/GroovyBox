@@ -85,11 +85,12 @@ Future<void> _pump(
   _AccountSource source,
   Widget page, {
   List<Override> overrides = const [],
+  Map<String, Object> initialPrefs = const {},
 }) async {
   tester.view.physicalSize = const Size(1000, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(initialPrefs);
   final prefs = await SharedPreferences.getInstance();
 
   await tester.pumpWidget(
@@ -275,6 +276,168 @@ void main() {
       'Daytona Sand',
     ]);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an album card play button starts the album skipping extras', (
+    tester,
+  ) async {
+    const playable = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-vocal',
+      title: 'Kansas',
+      duration: Duration(minutes: 3),
+    );
+    const instrumental = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-instrumental',
+      title: 'Kansas (Instrumental)',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(
+        null,
+        [
+          LandingShelf(
+            title: 'Recommended albums',
+            sourceId: 'apple-1',
+            albums: const [
+              LibraryAlbum(
+                sourceId: 'apple-1',
+                id: 'album-1',
+                name: 'Bronco',
+                duration: Duration.zero,
+              ),
+            ],
+          ),
+        ],
+        albumTracks: const {
+          'album-1': [playable, instrumental],
+        },
+      ),
+      const ExploreScreen(),
+    );
+
+    await tester.tap(find.byTooltip('Play').first);
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.map((song) => song.title), ['Kansas']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('play all skips instrumental and off-vocal titles', (
+    tester,
+  ) async {
+    const karaoke = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-instrumental',
+      title: 'Kansas (Instrumental)',
+      duration: Duration(minutes: 3),
+    );
+    const offVocal = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-off-vocal',
+      title: 'Daytona Sand (Off Vocal)',
+      duration: Duration(minutes: 3),
+    );
+    const accompaniment = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-accompaniment',
+      title: '晴天 (伴奏)',
+      duration: Duration(minutes: 3),
+    );
+    const playable = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-vocal',
+      title: 'Daytona Sand',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(
+        null,
+        const [],
+        albumTracks: const {
+          'album-1': [karaoke, playable, offVocal, accompaniment],
+        },
+      ),
+      const ExploreScreen(),
+      overrides: [
+        recentAlbumsProvider.overrideWith(
+          () => _FakeRecentAlbums(const [
+            LibraryAlbum(
+              sourceId: 'apple-1',
+              id: 'album-1',
+              name: 'Bronco',
+              duration: Duration.zero,
+            ),
+          ]),
+        ),
+      ],
+    );
+
+    await tester.tap(find.text('Play all').last);
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.map((song) => song.title), ['Daytona Sand']);
+  });
+
+  testWidgets('turning off the skip preference plays every shelf track', (
+    tester,
+  ) async {
+    const instrumental = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-instrumental',
+      title: 'Kansas (Instrumental)',
+      duration: Duration(minutes: 3),
+    );
+    const playable = LibrarySong(
+      sourceId: 'apple-1',
+      id: 'song-vocal',
+      title: 'Daytona Sand',
+      duration: Duration(minutes: 3),
+    );
+    await _pump(
+      tester,
+      _AccountSource(
+        null,
+        const [],
+        albumTracks: const {
+          'album-1': [instrumental, playable],
+        },
+      ),
+      const ExploreScreen(),
+      initialPrefs: const {'app_skip_instrumental_tracks': false},
+      overrides: [
+        recentAlbumsProvider.overrideWith(
+          () => _FakeRecentAlbums(const [
+            LibraryAlbum(
+              sourceId: 'apple-1',
+              id: 'album-1',
+              name: 'Bronco',
+              duration: Duration.zero,
+            ),
+          ]),
+        ),
+      ],
+    );
+
+    await tester.tap(find.text('Play all').last);
+    await tester.pumpAndSettle();
+
+    final playback = ProviderScope.containerOf(
+      tester.element(find.byType(ExploreScreen)),
+    ).read(playbackProvider.notifier) as _IdlePlayback;
+    expect(playback.queues.last.map((song) => song.title), [
+      'Kansas (Instrumental)',
+      'Daytona Sand',
+    ]);
   });
 
   testWidgets('the made-for-you shelf plays its whole draw', (tester) async {

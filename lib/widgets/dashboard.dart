@@ -10,6 +10,8 @@ import 'package:groovy_box/library/local_import.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/library/track_filter.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/album_card.dart';
@@ -485,13 +487,19 @@ class _ShelfPlayAllButtonState extends ConsumerState<ShelfPlayAllButton> {
         // on, or a deluxe and its standard edition. Play it once.
         if (seen.add('${song.sourceId}\u0000${song.id}')) queue.add(song);
       }
-      if (queue.isEmpty) {
+      // Leave accompaniment and off-vocal takes out unless the user turned
+      // the preference off; when every track is one of those, play them all
+      // so a deliberate "Play all" never becomes a silent empty state.
+      final playable = ref.read(skipInstrumentalTracksEnabledProvider)
+          ? playableTracks(queue, skip: true)
+          : queue;
+      if (playable.isEmpty) {
         ScaffoldMessenger.maybeOf(
           context,
         )?.showSnackBar(SnackBar(content: Text('dashboardPlayAllEmpty'.tr())));
         return;
       }
-      ref.read(playbackProvider.notifier).playQueue(queue);
+      ref.read(playbackProvider.notifier).playQueue(playable);
     } finally {
       for (final subscription in held) {
         subscription.close();

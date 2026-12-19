@@ -45,6 +45,28 @@ class AlbumCard extends ConsumerStatefulWidget {
 
 class _AlbumCardState extends ConsumerState<AlbumCard> {
   bool _hovered = false;
+  bool _playing = false;
+
+  Future<void> _play() async {
+    if (_playing) return;
+    setState(() => _playing = true);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final started = await playAlbumNow(widget.album, container);
+      if (!started && mounted) {
+        messenger?.showSnackBar(SnackBar(content: Text('albumPlayEmpty'.tr())));
+      }
+    } catch (error) {
+      if (mounted) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(describeServerError(error))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _playing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,6 +104,7 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                     aspectRatio: 1,
                     child: HoverCover(
                       hovered: _hovered,
+                      showPlayOverlay: false,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -151,6 +174,41 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                               radius: 0,
                               fallbackIcon: Symbols.album,
                             ),
+                          Positioned(
+                            right: SolSpace.sm,
+                            bottom: SolSpace.sm,
+                            child: IconButton(
+                              tooltip: 'commonPlay'.tr(),
+                              onPressed: _playing ? null : _play,
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black.withValues(
+                                  alpha: 0.58,
+                                ),
+                                disabledBackgroundColor: Colors.black
+                                    .withValues(alpha: 0.58),
+                                foregroundColor: Colors.white,
+                                disabledForegroundColor: Colors.white,
+                                fixedSize: const Size.square(32),
+                                minimumSize: const Size.square(32),
+                                maximumSize: const Size.square(32),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: _playing
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Symbols.play_arrow_rounded,
+                                      size: 20,
+                                      fill: 1,
+                                    ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
