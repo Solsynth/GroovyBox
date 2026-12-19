@@ -220,13 +220,89 @@ class PlaylistAnimatedRow extends StatelessWidget {
   }
 }
 
+/// Size shared by every icon control in a [PlaylistHero]'s action deck.
+const double _kHeroActionSize = 44;
+
+/// One labelled command in a [PlaylistHero]'s overflow menu.
+class HeroMenuAction {
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  /// Destructive commands (deleting a playlist) draw in the error colour.
+  final bool destructive;
+
+  /// A command that reflects an active state (an adjusted match) tints the
+  /// same way the quick actions do.
+  final bool active;
+
+  const HeroMenuAction({
+    required this.label,
+    required this.icon,
+    this.onPressed,
+    this.destructive = false,
+    this.active = false,
+  });
+}
+
+/// A compact icon control that lives inside a [PlaylistHero]'s action pod.
+///
+/// It draws no surface of its own: the pod supplies the one tonal capsule the
+/// controls share, so favourite, download and More read as one object rather
+/// than three differently-weighted buttons.
+class HeroIconButton extends StatelessWidget {
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final IconData icon;
+  final bool active;
+  final bool? isSelected;
+
+  const HeroIconButton({
+    super.key,
+    required this.tooltip,
+    required this.onPressed,
+    required this.icon,
+    this.active = false,
+    this.isSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final disabled = colorScheme.onSurface.withValues(alpha: 0.35);
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      isSelected: isSelected,
+      iconSize: 20,
+      style:
+          IconButton.styleFrom(
+            fixedSize: const Size(_kHeroActionSize, _kHeroActionSize),
+            minimumSize: const Size(_kHeroActionSize, _kHeroActionSize),
+            padding: EdgeInsets.zero,
+            backgroundColor: Colors.transparent,
+            shape: const CircleBorder(),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ).copyWith(
+            foregroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.disabled)) return disabled;
+              if (active || (isSelected ?? false)) return colorScheme.primary;
+              return colorScheme.onSurface;
+            }),
+          ),
+      icon: Icon(icon),
+    );
+  }
+}
+
 /// Apple Music-inspired playlist hero header.
 ///
 /// On wide viewports (`>= 700px`), renders a large rounded-square cover on the
-/// left with the title, metadata, and bottom-aligned action bar (circular
-/// shuffle, high-contrast pill Play button, and secondary circular actions) on
-/// the right. On narrow viewports, centers the cover above the title and
-/// controls.
+/// left with the title, metadata, and bottom-aligned action deck on the right:
+/// a high-contrast Play pill, a circular Shuffle button, and one tonal pod
+/// holding the quick collection actions beside a `More` menu for everything
+/// that does not need to stand in the row. On narrow viewports, centers the
+/// cover above the title and controls.
 class PlaylistHero extends StatelessWidget {
   final String? sourceId;
   final String? artId;
@@ -237,7 +313,16 @@ class PlaylistHero extends StatelessWidget {
   final IconData fallbackIcon;
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
-  final List<Widget> secondaryActions;
+
+  /// When set, the subtitle is drawn as a link (album → artist).
+  final VoidCallback? onSubtitleTap;
+
+  /// Stateful, glanceable controls shown in the action pod (favourite,
+  /// download). They must draw themselves with [HeroIconButton].
+  final List<Widget> quickActions;
+
+  /// Everything else, folded into the pod's `More` menu.
+  final List<HeroMenuAction> menuActions;
 
   const PlaylistHero({
     super.key,
@@ -250,7 +335,9 @@ class PlaylistHero extends StatelessWidget {
     this.fallbackIcon = Symbols.playlist_play,
     this.onPlay,
     this.onShuffle,
-    this.secondaryActions = const [],
+    this.onSubtitleTap,
+    this.quickActions = const [],
+    this.menuActions = const [],
   });
 
   @override
@@ -273,6 +360,11 @@ class PlaylistHero extends StatelessWidget {
       ),
     );
 
+    final podChildren = [
+      ...quickActions,
+      if (menuActions.isNotEmpty) _HeroMoreButton(actions: menuActions),
+    ];
+
     final actions = FadeSlideEntrance(
       duration: const Duration(milliseconds: 420),
       delayFraction: 0.22,
@@ -283,12 +375,6 @@ class PlaylistHero extends StatelessWidget {
         alignment: wide ? WrapAlignment.start : WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (onShuffle != null)
-            _CircleActionButton(
-              tooltip: 'libraryShuffle'.tr(),
-              onPressed: onShuffle,
-              icon: Symbols.shuffle_rounded,
-            ),
           InteractiveScale(
             enabled: onPlay != null,
             hoverScale: 1.03,
@@ -304,11 +390,12 @@ class PlaylistHero extends StatelessWidget {
                 disabledForegroundColor: colorScheme.onSurface.withValues(
                   alpha: 0.38,
                 ),
-                minimumSize: const Size(124, 42),
+                minimumSize: const Size(124, _kHeroActionSize),
                 padding: const EdgeInsets.symmetric(
                   horizontal: SolSpace.xl,
-                  vertical: 10,
+                  vertical: 0,
                 ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: const StadiumBorder(),
                 textStyle: theme.textTheme.labelLarge?.copyWith(
                   fontWeight: FontWeight.w700,
@@ -319,10 +406,34 @@ class PlaylistHero extends StatelessWidget {
               label: Text('commonPlay'.tr()),
             ),
           ),
-          ...secondaryActions,
+          if (onShuffle != null)
+            _CircleActionButton(
+              tooltip: 'libraryShuffle'.tr(),
+              onPressed: onShuffle,
+              icon: Symbols.shuffle_rounded,
+            ),
+          if (podChildren.isNotEmpty) _HeroActionPod(children: podChildren),
         ],
       ),
     );
+
+    final subtitleWidget = subtitle == null || subtitle!.isEmpty
+        ? null
+        : onSubtitleTap != null
+        ? _HeroSubtitleLink(
+            text: subtitle!,
+            onTap: onSubtitleTap!,
+            textAlign: wide ? TextAlign.start : TextAlign.center,
+          )
+        : Text(
+            subtitle!,
+            textAlign: wide ? TextAlign.start : TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          );
 
     final titleStyle =
         (wide ? theme.textTheme.headlineMedium : theme.textTheme.headlineSmall)
@@ -357,17 +468,9 @@ class PlaylistHero extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: titleStyle,
                   ),
-                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  if (subtitleWidget != null) ...[
                     const SizedBox(height: SolSpace.xs),
-                    Text(
-                      subtitle!,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                    subtitleWidget,
                   ],
                   if (meta != null && meta!.isNotEmpty) ...[
                     const SizedBox(height: SolSpace.xs),
@@ -428,16 +531,9 @@ class PlaylistHero extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: titleStyle,
                           ),
-                          if (subtitle != null && subtitle!.isNotEmpty) ...[
+                          if (subtitleWidget != null) ...[
                             const SizedBox(height: SolSpace.xs + 2),
-                            Text(
-                              subtitle!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
+                            subtitleWidget,
                           ],
                           if (meta != null && meta!.isNotEmpty) ...[
                             const SizedBox(height: SolSpace.xs),
@@ -582,14 +678,141 @@ class _CircleActionButton extends StatelessWidget {
       child: IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
-        style: IconButton.styleFrom(
-          backgroundColor: colorScheme.surfaceContainerHigh.withValues(
-            alpha: 0.85,
-          ),
-          foregroundColor: colorScheme.onSurface,
-          fixedSize: const Size(42, 42),
-        ),
+        style:
+            IconButton.styleFrom(
+              foregroundColor: colorScheme.onSurface,
+              fixedSize: const Size(_kHeroActionSize, _kHeroActionSize),
+              shape: const CircleBorder(),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ).copyWith(
+              backgroundColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.pressed)) {
+                  return colorScheme.surfaceContainerHighest;
+                }
+                return colorScheme.surfaceContainerHigh.withValues(alpha: 0.85);
+              }),
+            ),
         icon: Icon(icon, size: 20),
+      ),
+    );
+  }
+}
+
+/// The tonal capsule that gathers quick actions and the More menu beside the
+/// transport controls.
+class _HeroActionPod extends StatelessWidget {
+  final List<Widget> children;
+
+  const _HeroActionPod({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.85),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+}
+
+/// The `More` menu at the end of the action pod: every collection verb that
+/// does not earn a permanent seat in the hero row.
+class _HeroMoreButton extends StatelessWidget {
+  final List<HeroMenuAction> actions;
+
+  const _HeroMoreButton({required this.actions});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return MenuAnchor(
+      animated: true,
+      alignmentOffset: const Offset(0, 6),
+      menuChildren: [
+        for (final action in actions)
+          MenuItemButton(
+            leadingIcon: Icon(
+              action.icon,
+              color: action.destructive
+                  ? colorScheme.error
+                  : action.active
+                  ? colorScheme.primary
+                  : null,
+            ),
+            onPressed: action.onPressed,
+            child: Text(
+              action.label,
+              style: action.destructive
+                  ? TextStyle(color: colorScheme.error)
+                  : null,
+            ),
+          ),
+      ],
+      builder: (context, controller, child) => HeroIconButton(
+        tooltip: 'playerMore'.tr(),
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: Symbols.more_horiz_rounded,
+      ),
+    );
+  }
+}
+
+/// A hero subtitle that navigates somewhere (the album's artist credit).
+class _HeroSubtitleLink extends StatefulWidget {
+  final String text;
+  final VoidCallback onTap;
+  final TextAlign textAlign;
+
+  const _HeroSubtitleLink({
+    required this.text,
+    required this.onTap,
+    required this.textAlign,
+  });
+
+  @override
+  State<_HeroSubtitleLink> createState() => _HeroSubtitleLinkState();
+}
+
+class _HeroSubtitleLinkState extends State<_HeroSubtitleLink> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final color = _hovered ? colorScheme.primary : colorScheme.onSurfaceVariant;
+    return Tooltip(
+      message: 'playerGoToArtist'.tr(),
+      child: InkWell(
+        onTap: widget.onTap,
+        onHover: (hovered) => setState(() => _hovered = hovered),
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  widget.text,
+                  textAlign: widget.textAlign,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: color,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Symbols.chevron_right_rounded, size: 18, color: color),
+            ],
+          ),
+        ),
       ),
     );
   }

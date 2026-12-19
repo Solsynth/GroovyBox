@@ -14,6 +14,7 @@ import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/widgets/format.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -93,9 +94,9 @@ class TrackDownloadMenuItem extends ConsumerWidget {
 
 /// The hero action that downloads a whole collection.
 ///
-/// Sits beside Play and Shuffle because it is the third way into the same
-/// collection, and reports progress in place: a modal would hide the list the
-/// user is watching fill up.
+/// Rides in the hero's action pod beside the heart because it is the third way
+/// into the same collection, and reports progress in place: a modal would hide
+/// the list the user is watching fill up.
 class CollectionDownloadButton extends ConsumerWidget {
   final List<LibrarySong> songs;
 
@@ -115,10 +116,11 @@ class CollectionDownloadButton extends ConsumerWidget {
       ),
     );
 
-    return IconButton.filledTonal(
+    return HeroIconButton(
       tooltip: running > 0
           ? 'downloadsRunning'.plural(running)
           : 'downloadsDownloadAll'.tr(),
+      active: running > 0,
       onPressed: () async {
         final container = ProviderScope.containerOf(context, listen: false);
         final messenger = ScaffoldMessenger.maybeOf(context);
@@ -143,8 +145,8 @@ class CollectionDownloadButton extends ConsumerWidget {
         );
       },
       icon: running > 0
-          ? const Icon(Symbols.downloading_rounded)
-          : const Icon(Symbols.download_rounded),
+          ? Symbols.downloading_rounded
+          : Symbols.download_rounded,
     );
   }
 }

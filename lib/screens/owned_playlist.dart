@@ -15,6 +15,7 @@ import 'package:groovy_box/widgets/section.dart';
 import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:groovy_box/pulsar/links.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/pulsar_upload.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -164,6 +165,9 @@ class _OwnedPlaylistDetailScreenState
       ),
     );
     final entries = ref.watch(ownedPlaylistEntriesProvider(playlistId));
+    final signedIn = ref.watch(
+      pulsarSessionProvider.select((session) => session.value != null),
+    );
     // The bar floats above the page, so the list reserves its height too:
     // the last row must be able to scroll out from under it.
     final barOffset = solFloatingBarOffset(context);
@@ -248,35 +252,57 @@ class _OwnedPlaylistDetailScreenState
                           notifier.playQueue(trackList);
                           notifier.setShuffle(true);
                         },
-                        secondaryActions: [
-                          // Editing lives beside the thing it edits, not
-                          // in a bar above it: rename, delete and the
-                          // cloud push all act on this one playlist.
-                          IconButton(
-                            tooltip: 'ownedPlaylistRename'.tr(),
+                        menuActions: [
+                          // Editing lives beside the thing it edits, not in a
+                          // bar above it: rename, the cloud push and delete
+                          // all act on this one playlist, with delete last
+                          // and drawn as the destructive command it is.
+                          HeroMenuAction(
+                            label: 'ownedPlaylistRename'.tr(),
+                            icon: Symbols.edit_rounded,
                             onPressed: playlist == null
                                 ? null
                                 : () => _rename(playlist.name),
-                            icon: const Icon(Symbols.edit_rounded),
                           ),
-                          IconButton(
-                            tooltip: 'commonDelete'.tr(),
-                            onPressed: _confirmDelete,
-                            icon: const Icon(Symbols.delete_rounded),
-                          ),
-                          PulsarUploadButton(
-                            localKey: PulsarPlaylistLinks.deviceKey(playlistId),
-                            suggestedName:
-                                playlist?.name ?? widget.playlistName ?? '',
-                            songs: (ref) =>
-                                PulsarUpload.deviceSongs(ref, playlistId),
-                          ),
+                          if (signedIn)
+                            HeroMenuAction(
+                              label: 'pulsarUploadAction'.tr(),
+                              icon: Symbols.cloud_upload_rounded,
+                              onPressed: () => PulsarUpload.uploadOrSync(
+                                context,
+                                ref,
+                                localKey: PulsarPlaylistLinks.deviceKey(
+                                  playlistId,
+                                ),
+                                suggestedName:
+                                    playlist?.name ?? widget.playlistName ?? '',
+                                songs: (ref) =>
+                                    PulsarUpload.deviceSongs(ref, playlistId),
+                              ),
+                            ),
                           if (SongActionsRunner.canCreateStation(
                             ref,
                             trackList,
                           ))
-                            CreateStationButton(songs: trackList),
-                          SelectionToggleButton(selection: _selection),
+                            HeroMenuAction(
+                              label: 'playerCreateStation'.tr(),
+                              icon: Symbols.radio_rounded,
+                              onPressed: () => SongActionsRunner.startStation(
+                                context,
+                                trackList,
+                              ),
+                            ),
+                          HeroMenuAction(
+                            label: 'playlistsSelectMode'.tr(),
+                            icon: Symbols.checklist_rounded,
+                            onPressed: _selection.begin,
+                          ),
+                          HeroMenuAction(
+                            label: 'commonDelete'.tr(),
+                            icon: Symbols.delete_rounded,
+                            destructive: true,
+                            onPressed: _confirmDelete,
+                          ),
                         ],
                       ),
                     ),

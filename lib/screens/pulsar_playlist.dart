@@ -357,25 +357,7 @@ class _PulsarPlaylistDetailScreenState
                                     notifier.playQueue(playable);
                                     notifier.setShuffle(true);
                                   },
-                            secondaryActions: [
-                              if (isOwner) ...[
-                                IconButton(
-                                  tooltip: 'ownedPlaylistRename'.tr(),
-                                  onPressed: () => _rename(playlist.name),
-                                  icon: const Icon(Symbols.edit_rounded),
-                                ),
-                                IconButton(
-                                  tooltip: 'commonDelete'.tr(),
-                                  onPressed: _confirmDelete,
-                                  icon: const Icon(Symbols.delete_rounded),
-                                ),
-                              ],
-                              if (SongActionsRunner.canCreateStation(
-                                ref,
-                                playable,
-                              ))
-                                CreateStationButton(songs: playable),
-                              SelectionToggleButton(selection: _selection),
+                            quickActions: [
                               // A Solink playlist is a favourite in its own
                               // right: its source is [kSolinkSourceId], since
                               // no library behind it can be asked.
@@ -385,6 +367,39 @@ class _PulsarPlaylistDetailScreenState
                                   cover: cover,
                                 ),
                               ),
+                            ],
+                            menuActions: [
+                              if (isOwner)
+                                HeroMenuAction(
+                                  label: 'ownedPlaylistRename'.tr(),
+                                  icon: Symbols.edit_rounded,
+                                  onPressed: () => _rename(playlist.name),
+                                ),
+                              if (SongActionsRunner.canCreateStation(
+                                ref,
+                                playable,
+                              ))
+                                HeroMenuAction(
+                                  label: 'playerCreateStation'.tr(),
+                                  icon: Symbols.radio_rounded,
+                                  onPressed: () =>
+                                      SongActionsRunner.startStation(
+                                        context,
+                                        playable,
+                                      ),
+                                ),
+                              HeroMenuAction(
+                                label: 'playlistsSelectMode'.tr(),
+                                icon: Symbols.checklist_rounded,
+                                onPressed: _selection.begin,
+                              ),
+                              if (isOwner)
+                                HeroMenuAction(
+                                  label: 'commonDelete'.tr(),
+                                  icon: Symbols.delete_rounded,
+                                  destructive: true,
+                                  onPressed: _confirmDelete,
+                                ),
                             ],
                           ),
                         ),

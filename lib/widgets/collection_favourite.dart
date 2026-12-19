@@ -9,6 +9,7 @@ import '../library/providers.dart';
 import '../pulsar/models.dart';
 import '../pulsar/providers.dart';
 import 'common.dart';
+import 'playlist_detail_ui.dart';
 
 /// Flips [favourite]'s heart: the device's own record first, the fleet's copy
 /// after.
@@ -74,8 +75,8 @@ Future<void> toggleCollectionFavourite(
 /// list when signed in, the device's row when signed out — because a heart set
 /// on another device is the answer the user expects to see here.
 ///
-/// It is a button in the hero's action row rather than page chrome: what it
-/// says is about the collection the hero names, so it belongs beside Play.
+/// It is a quick action in the hero's action pod rather than page chrome: what
+/// it says is about the collection the hero names, so it belongs beside Play.
 class CollectionFavouriteButton extends ConsumerStatefulWidget {
   /// The album or playlist this button hearts.
   final CollectionFavourite favourite;
@@ -109,17 +110,16 @@ class _CollectionFavouriteButtonState
   Widget build(BuildContext context) {
     final favourited = ref.watch(collectionFavouriteStateProvider(_key)).value;
     final filled = favourited ?? false;
-    return IconButton.filledTonal(
+    return HeroIconButton(
       tooltip: filled
           ? 'collectionFavourited'.tr()
           : 'collectionFavourite'.tr(),
+      active: filled,
       isSelected: filled,
       onPressed: _busy ? null : _toggle,
       // The account has not answered yet: drawing an outline says "not a
       // favourite", which may be wrong. A disabled button says "asking".
-      icon: Icon(
-        filled ? Symbols.favorite_rounded : Symbols.favorite_border_rounded,
-      ),
+      icon: filled ? Symbols.favorite_rounded : Symbols.favorite_border_rounded,
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/links.dart';
+import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
@@ -71,6 +72,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             .firstOrNull,
       ),
     );
+    final signedIn = ref.watch(
+      pulsarSessionProvider.select((session) => session.value != null),
+    );
     final title =
         widget.playlistName ??
         playlist?.name ??
@@ -127,19 +131,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                         notifier.playQueue(list);
                         notifier.setShuffle(true);
                       },
-                      secondaryActions: [
-                        CollectionDownloadButton(songs: list),
-                        if (SongActionsRunner.canCreateStation(ref, list))
-                          CreateStationButton(songs: list),
-                        PulsarUploadButton(
-                          localKey: PulsarPlaylistLinks.sourceKey(
-                            sourceId,
-                            playlistId,
-                          ),
-                          suggestedName:
-                              widget.playlistName ?? 'playlistsKind'.tr(),
-                          songs: (_) async => list,
-                        ),
+                      quickActions: [
                         // The heart is the list's own, not its tracks':
                         // a playlist is the thing the account keeps.
                         CollectionFavouriteButton(
@@ -155,6 +147,33 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                             artId: list.first.artId,
                           ),
                         ),
+                        if (list.isNotEmpty)
+                          CollectionDownloadButton(songs: list),
+                      ],
+                      menuActions: [
+                        if (SongActionsRunner.canCreateStation(ref, list))
+                          HeroMenuAction(
+                            label: 'playerCreateStation'.tr(),
+                            icon: Symbols.radio_rounded,
+                            onPressed: () =>
+                                SongActionsRunner.startStation(context, list),
+                          ),
+                        if (signedIn)
+                          HeroMenuAction(
+                            label: 'pulsarUploadAction'.tr(),
+                            icon: Symbols.cloud_upload_rounded,
+                            onPressed: () => PulsarUpload.uploadOrSync(
+                              context,
+                              ref,
+                              localKey: PulsarPlaylistLinks.sourceKey(
+                                sourceId,
+                                playlistId,
+                              ),
+                              suggestedName:
+                                  widget.playlistName ?? 'playlistsKind'.tr(),
+                              songs: (_) async => list,
+                            ),
+                          ),
                       ],
                     ),
                   ),

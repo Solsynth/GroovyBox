@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
+import 'package:groovy_box/core/router.dart';
+import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
@@ -8,6 +10,7 @@ import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
+import 'package:groovy_box/screens/artists.dart';
 import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,29 +47,27 @@ class _Source extends LibrarySource {
   dynamic noSuchMethod(Invocation i) => throw UnimplementedError();
 }
 
-LibrarySong _track(
-  String id,
-  String title, {
-  int? track,
-  int? discNumber,
-}) => LibrarySong(
-  sourceId: 'apple',
-  id: id,
-  title: title,
-  artist: 'DECO*27',
-  album: 'TRANSFORM',
-  albumId: 'transform-1',
-  duration: const Duration(minutes: 3),
-  track: track,
-  discNumber: discNumber,
-  year: 2024,
-);
+LibrarySong _track(String id, String title, {int? track, int? discNumber}) =>
+    LibrarySong(
+      sourceId: 'apple',
+      id: id,
+      title: title,
+      artist: 'DECO*27',
+      artistId: 'artist-deco',
+      album: 'TRANSFORM',
+      albumId: 'transform-1',
+      duration: const Duration(minutes: 3),
+      track: track,
+      discNumber: discNumber,
+      year: 2024,
+    );
 
 const _transformAlbum = LibraryAlbum(
   sourceId: 'apple',
   id: 'transform-1',
   name: 'TRANSFORM',
   artist: 'DECO*27',
+  artistId: 'artist-deco',
   duration: Duration(minutes: 66),
   year: 2024,
 );
@@ -129,32 +130,32 @@ void main() {
       );
 
       expect(layout.isMultiDisc, isTrue);
-      expect(
-        layout.ordered.map((s) => s.id),
-        ['d1-1', 'd1-2', 'd2-1', 'd2-2'],
-      );
+      expect(layout.ordered.map((s) => s.id), ['d1-1', 'd1-2', 'd2-1', 'd2-2']);
       expect(layout.entries.map((e) => e.disc), [1, 1, 2, 2]);
       expect(layout.entries.map((e) => e.indexInDisc), [0, 1, 0, 1]);
     });
 
-    test('infers Disc 1 and Disc 2 when discNumber is absent and tracks reset', () {
-      final songs = [
-        _track('1', 'Track 1', track: 1),
-        _track('2', 'Track 2', track: 2),
-        _track('3', 'Disc 2 Track 1', track: 1),
-        _track('4', 'Disc 2 Track 2', track: 2),
-      ];
+    test(
+      'infers Disc 1 and Disc 2 when discNumber is absent and tracks reset',
+      () {
+        final songs = [
+          _track('1', 'Track 1', track: 1),
+          _track('2', 'Track 2', track: 2),
+          _track('3', 'Disc 2 Track 1', track: 1),
+          _track('4', 'Disc 2 Track 2', track: 2),
+        ];
 
-      final layout = resolveAlbumDiscs(
-        songs,
-        discOf: (s) => s.discNumber,
-        trackOf: (s) => s.track,
-      );
+        final layout = resolveAlbumDiscs(
+          songs,
+          discOf: (s) => s.discNumber,
+          trackOf: (s) => s.track,
+        );
 
-      expect(layout.isMultiDisc, isTrue);
-      expect(layout.ordered.map((s) => s.id), ['1', '2', '3', '4']);
-      expect(layout.entries.map((e) => e.disc), [1, 1, 2, 2]);
-    });
+        expect(layout.isMultiDisc, isTrue);
+        expect(layout.ordered.map((s) => s.id), ['1', '2', '3', '4']);
+        expect(layout.entries.map((e) => e.disc), [1, 1, 2, 2]);
+      },
+    );
 
     test('keeps single-disc album as non-multi-disc', () {
       final songs = [
@@ -180,24 +181,25 @@ void main() {
     expect(decoded.discNumber, 2);
   });
 
-  testWidgets('AlbumDetailScreen shows Disc 1 and Disc 2 headers for multi-disc albums', (
-    tester,
-  ) async {
-    await _pumpAlbum(tester, [
-      _track('d1-1', 'Rookie', track: 1, discNumber: 1),
-      _track('d1-2', 'Rabbit Hole', track: 2, discNumber: 1),
-      _track('d2-1', 'Volt Tackle', track: 1, discNumber: 2),
-      _track('d2-2', 'Sad Girl Sex', track: 2, discNumber: 2),
-    ]);
+  testWidgets(
+    'AlbumDetailScreen shows Disc 1 and Disc 2 headers for multi-disc albums',
+    (tester) async {
+      await _pumpAlbum(tester, [
+        _track('d1-1', 'Rookie', track: 1, discNumber: 1),
+        _track('d1-2', 'Rabbit Hole', track: 2, discNumber: 1),
+        _track('d2-1', 'Volt Tackle', track: 1, discNumber: 2),
+        _track('d2-2', 'Sad Girl Sex', track: 2, discNumber: 2),
+      ]);
 
-    expect(find.byType(AlbumDiscHeader), findsNWidgets(2));
-    final headers = tester
-        .widgetList<AlbumDiscHeader>(find.byType(AlbumDiscHeader))
-        .toList();
-    expect(headers.map((h) => h.disc), [1, 2]);
-    expect(find.text('Rookie'), findsOneWidget);
-    expect(find.text('Volt Tackle'), findsOneWidget);
-  });
+      expect(find.byType(AlbumDiscHeader), findsNWidgets(2));
+      final headers = tester
+          .widgetList<AlbumDiscHeader>(find.byType(AlbumDiscHeader))
+          .toList();
+      expect(headers.map((h) => h.disc), [1, 2]);
+      expect(find.text('Rookie'), findsOneWidget);
+      expect(find.text('Volt Tackle'), findsOneWidget);
+    },
+  );
 
   testWidgets('AlbumDetailScreen omits disc headers for single-disc albums', (
     tester,
@@ -231,5 +233,82 @@ void main() {
         .widgetList<AlbumDiscHeader>(find.byType(AlbumDiscHeader))
         .toList();
     expect(headers.map((h) => h.disc), [1, 2]);
+  });
+
+  testWidgets('album hero keeps quick actions and folds the rest into More', (
+    tester,
+  ) async {
+    await _pumpAlbum(tester, [_track('1', 'Rookie', track: 1)]);
+
+    expect(find.byTooltip('Download all'), findsOneWidget);
+    expect(find.byTooltip('Reviews'), findsNothing);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlaylistHero),
+        matching: find.byTooltip('More'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Select tracks'), findsOneWidget);
+    expect(find.text('Reviews'), findsOneWidget);
+    expect(find.text('Adjust match'), findsOneWidget);
+  });
+
+  testWidgets('the album artist credit opens the artist page', (tester) async {
+    tester.view.physicalSize = const Size(1100, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    const ref0 = (sourceId: 'apple', id: 'transform-1');
+    final router = AppRouter();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          localLibrariesProvider.overrideWithValue(const []),
+          librarySourcesProvider.overrideWithValue([_Source()]),
+          librarySourceByIdProvider.overrideWithValue({'apple': _Source()}),
+          playbackProvider.overrideWith(_Idle.new),
+          albumSongsProvider(ref0).overrideWith(
+            () => _StubAlbumSongs([_track('1', 'Rookie', track: 1)]),
+          ),
+          albumInfoProvider(ref0).overrideWith((ref) async => _transformAlbum),
+          pulsarAlbumProfileProvider(
+            title: 'TRANSFORM',
+            artist: 'DECO*27',
+            language: 'en',
+          ).overrideWith((ref) async => null),
+          artistAlbumsProvider((sourceId: 'apple', id: 'artist-deco'))
+              .overrideWith((ref) async => const <LibraryAlbum>[]),
+          pulsarArtistProfileProvider(
+            'DECO*27',
+            language: 'en',
+          ).overrideWith((ref) async => null),
+        ],
+        child: MaterialApp.router(
+          theme: createAppThemeSet().light,
+          routerConfig: router.config(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    router.push(
+      AlbumDetailRoute(
+        sourceId: 'apple',
+        albumId: 'transform-1',
+        albumName: 'TRANSFORM',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlbumDetailScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Go to artist'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ArtistDetailScreen), findsOneWidget);
   });
 }

@@ -251,8 +251,12 @@ class _SolinkFavouritesScreenState
                                   notifier.playQueue(playable);
                                   notifier.setShuffle(true);
                                 },
-                          secondaryActions: [
-                            SelectionToggleButton(selection: _selection),
+                          menuActions: [
+                            HeroMenuAction(
+                              label: 'playlistsSelectMode'.tr(),
+                              icon: Symbols.checklist_rounded,
+                              onPressed: _selection.begin,
+                            ),
                           ],
                         ),
                       ),

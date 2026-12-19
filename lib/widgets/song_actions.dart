@@ -400,38 +400,35 @@ abstract final class SongActionsRunner {
     final container = ProviderScope.containerOf(context, listen: false);
     // The indicator starts at the tap: the deciding read and both writes are
     // one action to the reader, even though they are two layers underneath.
-    await container.read(globalActivityProvider.notifier).track(
-      'activitySavingFavourite',
-      () async {
-        final favourites = container.read(favouritesProvider);
-        // Solar Network answers first, exactly as the bar reads it: the menu and
-        // the bar must never disagree about a heart.
-        final value = await container.read(
-          solarFavouriteStateProvider(actions.song).future,
-        );
-        final next = !value;
-        final error = await favourites.set(actions.song, value: next);
-        // The fleet copy, same as the bar's: the two surfaces answer a tap
-        // identically, so neither may be the one that forgets the account.
-        Object? fleetError;
-        if (!actions.song.isRadio) {
-          try {
-            await container
-                .read(pulsarFavouritesProvider.notifier)
-                .set(actions.song, value: next);
-          } catch (error) {
-            fleetError = error;
-          }
+    await container.read(globalActivityProvider.notifier).track('activitySavingFavourite', () async {
+      final favourites = container.read(favouritesProvider);
+      // Solar Network answers first, exactly as the bar reads it: the menu and
+      // the bar must never disagree about a heart.
+      final value = await container.read(
+        solarFavouriteStateProvider(actions.song).future,
+      );
+      final next = !value;
+      final error = await favourites.set(actions.song, value: next);
+      // The fleet copy, same as the bar's: the two surfaces answer a tap
+      // identically, so neither may be the one that forgets the account.
+      Object? fleetError;
+      if (!actions.song.isRadio) {
+        try {
+          await container
+              .read(pulsarFavouritesProvider.notifier)
+              .set(actions.song, value: next);
+        } catch (error) {
+          fleetError = error;
         }
-        if (!context.mounted) return;
-        // The state is the provider, not any widget's field: dropping the family
-        // entry is what turns the prefix heart and the menu item together.
-        container.invalidate(favouriteStateProvider(actions.song));
-        container.invalidate(solarFavouriteStateProvider(actions.song));
-        if (error != null) _report(context, error);
-        if (fleetError != null) _report(context, fleetError);
-      },
-    );
+      }
+      if (!context.mounted) return;
+      // The state is the provider, not any widget's field: dropping the family
+      // entry is what turns the prefix heart and the menu item together.
+      container.invalidate(favouriteStateProvider(actions.song));
+      container.invalidate(solarFavouriteStateProvider(actions.song));
+      if (error != null) _report(context, error);
+      if (fleetError != null) _report(context, fleetError);
+    });
   }
 
   /// Opens the playlist picker and puts the track where it was chosen.
@@ -454,10 +451,7 @@ abstract final class SongActionsRunner {
 
   /// Hands a public Pulsar link for the track to the OS share sheet, with
   /// [anchor] as the popover origin where the platform wants one.
-  static Future<void> share(
-    BuildContext context,
-    LibrarySong song,
-  ) async {
+  static Future<void> share(BuildContext context, LibrarySong song) async {
     if (!context.mounted) return;
     final container = ProviderScope.containerOf(context, listen: false);
     try {
@@ -540,29 +534,5 @@ abstract final class SongActionsRunner {
   static void _report(BuildContext context, Object error) {
     ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(SnackBar(content: Text(describeServerError(error))));
-  }
-}
-
-/// "Create station" beside a collection whose tracks can seed one.
-///
-/// Draws nothing when the collection is mixed across libraries or its library
-/// has no station capability, so an ordinary local album keeps the same header
-/// it had before. The control is one tap and no dialog: the service's own
-/// station is the answer, and the player page opens on it.
-class CreateStationButton extends ConsumerWidget {
-  final List<LibrarySong> songs;
-
-  const CreateStationButton({super.key, required this.songs});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!SongActionsRunner.canCreateStation(ref, songs)) {
-      return const SizedBox.shrink();
-    }
-    return IconButton(
-      tooltip: 'playerCreateStation'.tr(),
-      onPressed: () => SongActionsRunner.startStation(context, songs),
-      icon: const Icon(Symbols.radio_rounded),
-    );
   }
 }

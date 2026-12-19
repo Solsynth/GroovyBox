@@ -10,6 +10,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
 import 'package:groovy_box/pulsar/providers.dart';
+import 'package:groovy_box/widgets/artist_navigation.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/download_actions.dart';
@@ -110,6 +111,15 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
     final firstSong = tracks.value?.firstOrNull;
     final artist = firstSong?.artist ?? info?.artist;
     final title = info?.name ?? albumName ?? firstSong?.album;
+    // The artist page is addressed per source; the credit comes from whichever
+    // copy of the record is playing, falling back to the album itself. The id
+    // and its source stay paired: an id minted by the album's own source is
+    // not valid for a fallback copy from another library.
+    final trackArtistId = firstSong?.artistId;
+    final artistSourceId = trackArtistId != null
+        ? firstSong!.sourceId
+        : effectiveSourceId;
+    final artistId = trackArtistId ?? info?.artistId;
     final source = ref.watch(librarySourceByIdProvider)[sourceId];
     final catalogId =
         source is AppleMusicSource && RegExp(r'^\d+$').hasMatch(albumId)
@@ -220,6 +230,14 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                       : null,
                   title: displayTitle,
                   subtitle: artist ?? 'commonUnknownArtist'.tr(),
+                  onSubtitleTap: artistId == null || artist == null
+                      ? null
+                      : () => openArtistFromCredit(
+                          context,
+                          sourceId: artistSourceId,
+                          artistId: artistId,
+                          artistName: artist,
+                        ),
                   meta: [
                     // The fleet knows the release date even when the library's
                     // tags carry no year.
@@ -248,12 +266,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                           notifier.playQueue(list);
                           notifier.setShuffle(true);
                         },
-                  secondaryActions: [
-                    CollectionDownloadButton(songs: list),
-                    if (SongActionsRunner.canCreateStation(ref, list))
-                      CreateStationButton(songs: list),
-                    if (list.isNotEmpty && !_selection.active)
-                      SelectionToggleButton(selection: _selection),
+                  quickActions: [
                     // The heart is outside the playable guard: a record the
                     // device cannot stream is still one the user may like, and
                     // the account is where that opinion lives.
@@ -277,8 +290,25 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                             : null,
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'reviewsTitle'.tr(),
+                    if (list.isNotEmpty) CollectionDownloadButton(songs: list),
+                  ],
+                  menuActions: [
+                    if (SongActionsRunner.canCreateStation(ref, list))
+                      HeroMenuAction(
+                        label: 'playerCreateStation'.tr(),
+                        icon: Symbols.radio_rounded,
+                        onPressed: () =>
+                            SongActionsRunner.startStation(context, list),
+                      ),
+                    if (list.isNotEmpty && !_selection.active)
+                      HeroMenuAction(
+                        label: 'playlistsSelectMode'.tr(),
+                        icon: Symbols.checklist_rounded,
+                        onPressed: _selection.begin,
+                      ),
+                    HeroMenuAction(
+                      label: 'reviewsTitle'.tr(),
+                      icon: Symbols.rate_review_rounded,
                       onPressed: () => showAlbumReviewsSheet(
                         context,
                         title: displayTitle,
@@ -288,15 +318,12 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                         sourceId: sourceId,
                         albumId: albumId,
                       ),
-                      icon: const Icon(Symbols.rate_review_rounded),
                     ),
-                    IconButton(
-                      tooltip: 'favouriteMatchTitle'.tr(),
+                    HeroMenuAction(
+                      label: 'favouriteMatchTitle'.tr(),
+                      icon: Symbols.tune_rounded,
+                      active: matchedAlbum != null,
                       onPressed: openAlbumMatch,
-                      color: matchedAlbum != null
-                          ? Theme.of(context).colorScheme.primary
-                          : null,
-                      icon: const Icon(Symbols.tune_rounded),
                     ),
                   ],
                 ),

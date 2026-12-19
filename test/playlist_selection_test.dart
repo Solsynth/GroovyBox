@@ -10,6 +10,7 @@ import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/owned_playlist.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/playlist_detail_ui.dart';
 import 'package:groovy_box/widgets/track_selection.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -69,10 +70,9 @@ Future<void> _pump(WidgetTester tester, LibraryCatalog catalog, int id) async {
   );
   await tester.pumpAndSettle();
 }
-Finder _rowOf(String title) => find.ancestor(
-  of: find.text(title),
-  matching: find.byType(SongTrackRow),
-);
+
+Finder _rowOf(String title) =>
+    find.ancestor(of: find.text(title), matching: find.byType(SongTrackRow));
 
 Finder _coverOf(String title) =>
     find.descendant(of: _rowOf(title), matching: find.byType(SelectionCover));
@@ -81,6 +81,19 @@ Finder _barCount(String value) => find.descendant(
   of: find.byType(SelectionToolbar),
   matching: find.text(value),
 );
+
+/// Selection lives in the hero's More menu now, not in the row of buttons.
+Future<void> _startSelection(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(PlaylistHero),
+      matching: find.byTooltip('playerMore'.tr()),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('playlistsSelectMode'.tr()));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   testWidgets('a device playlist names itself in the hero', (tester) async {
@@ -106,8 +119,7 @@ void main() {
     expect(find.byTooltip('libraryShuffle'.tr()), findsOneWidget);
     expect(find.byType(SelectionToolbar), findsNothing);
 
-    await tester.tap(find.byTooltip('playlistsSelectMode'.tr()));
-    await tester.pumpAndSettle();
+    await _startSelection(tester);
 
     expect(find.byType(SelectionToolbar), findsOneWidget);
     expect(find.byTooltip('libraryShuffle'.tr()), findsOneWidget);
@@ -123,8 +135,7 @@ void main() {
     // Positions keep their own column whether or not the mode is on: the
     // tick lives on the artwork instead of taking a slot.
     expect(find.text('1'), findsOneWidget);
-    await tester.tap(find.byTooltip('playlistsSelectMode'.tr()));
-    await tester.pumpAndSettle();
+    await _startSelection(tester);
     expect(find.text('1'), findsOneWidget);
     expect(find.byType(SelectionCover), findsNWidgets(2));
     expect(_barCount('0'), findsOneWidget);
@@ -163,8 +174,7 @@ void main() {
     final id = (await catalog.ownedPlaylists()).single.id;
     await _pump(tester, catalog, id);
 
-    await tester.tap(find.byTooltip('playlistsSelectMode'.tr()));
-    await tester.pumpAndSettle();
+    await _startSelection(tester);
     await tester.tap(_coverOf('Yellow'));
     await tester.pumpAndSettle();
 
