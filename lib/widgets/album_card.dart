@@ -17,6 +17,11 @@ import 'package:material_ui/material_ui.dart';
 /// way to say "this is a target".
 class AlbumCard extends ConsumerStatefulWidget {
   final LibraryAlbum album;
+
+  /// A cover URL for an album whose heart only remembers the URL, such as a
+  /// favourite synced from another device before the library's own art handle
+  /// was resolved. Used when [LibraryAlbum.artId] is absent.
+  final String? artworkUrl;
   final VoidCallback onTap;
 
   /// Pixels every album tile asks for.
@@ -27,7 +32,12 @@ class AlbumCard extends ConsumerStatefulWidget {
   /// of guessing from each window's layout.
   static const int coverPixels = 640;
 
-  const AlbumCard({super.key, required this.album, required this.onTap});
+  const AlbumCard({
+    super.key,
+    required this.album,
+    required this.onTap,
+    this.artworkUrl,
+  });
 
   @override
   ConsumerState<AlbumCard> createState() => _AlbumCardState();
@@ -41,7 +51,9 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
     final theme = Theme.of(context);
     final hasOwnArt =
         widget.album.artId != null && widget.album.artId!.isNotEmpty;
-    final fallbackUrl = hasOwnArt
+    final remoteArt = widget.artworkUrl;
+    final hasRemoteArt = remoteArt != null && remoteArt.isNotEmpty;
+    final fallbackUrl = hasOwnArt || hasRemoteArt
         ? null
         : ref
               .watch(

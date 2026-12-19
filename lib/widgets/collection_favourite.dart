@@ -58,7 +58,8 @@ Future<void> toggleCollectionFavourite(
   container
     ..invalidate(collectionFavouriteStateProvider(favourite.key))
     ..invalidate(deviceCollectionFavouriteStateProvider(favourite.key))
-    ..invalidate(solarCollectionFavouritesProvider);
+    ..invalidate(solarCollectionFavouritesProvider)
+    ..invalidate(libraryFavouriteCollectionsProvider);
   final failure = deviceError ?? fleetError;
   if (failure != null) {
     messenger?.showSnackBar(

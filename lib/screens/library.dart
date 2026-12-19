@@ -8,6 +8,7 @@ import 'package:groovy_box/library/catalog.dart';
 import 'package:groovy_box/library/downloads.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
+import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/pulsar/models.dart';
@@ -19,6 +20,7 @@ import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/common.dart';
+import 'package:groovy_box/widgets/dashboard.dart' show SongShelf;
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/section.dart';
@@ -27,8 +29,9 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The collection, as one page: recently added above, the playlist lists
-/// below, artists between them.
+/// The collection, as one page: the user's favourites above everything else,
+/// then recently added records, the people behind them, and the playlist
+/// lists.
 ///
 /// Albums, artists and playlists used to be three tabs behind a segmented
 /// switch, and the switch made the shell say something untrue — they are not
@@ -67,6 +70,7 @@ enum _SongSort { title, time, artist, album, genre, favourite, plays }
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   /// Section ids double as the remembered fold state, so they name the shelf
   /// rather than its position: reordering the page never moves a fold.
+  static const _favourites = 'favourites';
   static const _albums = 'albums';
   static const _artists = 'artists';
   static const _playlists = 'playlists';
@@ -158,6 +162,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ];
     final dir = _songSortAscending ? 1 : -1;
     filtered.sort((a, b) {
+      // Hearts stay above everything else, whatever column is sorting the
+      // rest. The favourite column itself flips the two groups.
+      final favourite = (b.favourite ? 1 : 0).compareTo(a.favourite ? 1 : 0);
+      if (_songSort != _SongSort.favourite && favourite != 0) {
+        return favourite;
+      }
       final cmp = switch (_songSort) {
         _SongSort.title => a.song.title.toLowerCase().compareTo(
           b.song.title.toLowerCase(),
@@ -198,15 +208,23 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ref.read(recentAlbumsProvider.notifier).refresh();
     ref.read(playlistsProvider.notifier).refresh();
     ref.invalidate(librarySongsProvider);
+    ref.invalidate(libraryFavouriteCollectionsProvider);
   }
 
   @override
   Widget build(BuildContext context) {
     final albums = ref.watch(recentAlbumsProvider);
     final artists = ref.watch(libraryArtistsProvider);
-    final songs = _tab == _LibraryTab.songs
+    final songs = _tab == _LibraryTab.all || _tab == _LibraryTab.songs
         ? ref.watch(librarySongsProvider)
         : const AsyncValue<List<LibrarySongEntry>>.data([]);
+    final favourites =
+        _tab == _LibraryTab.all ||
+            _tab == _LibraryTab.albums ||
+            _tab == _LibraryTab.playlists
+        ? (ref.watch(libraryFavouriteCollectionsProvider).value ??
+              const <CollectionFavourite>[])
+        : const <CollectionFavourite>[];
 
     return Scaffold(
       body: RefreshIndicator(
@@ -215,6 +233,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           await ref.read(recentAlbumsProvider.notifier).refresh();
           await ref.read(playlistsProvider.notifier).refresh();
           ref.invalidate(librarySongsProvider);
+          ref.invalidate(libraryFavouriteCollectionsProvider);
         },
         child: ContentFrame(
           child: PageScrollView(
@@ -239,8 +258,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ),
               ),
               ...switch (_tab) {
-                _LibraryTab.all => _buildAllSlivers(albums, artists),
-                _LibraryTab.albums => _buildAlbumsOnlySlivers(albums),
+                _LibraryTab.all => _buildAllSlivers(
+                  albums,
+                  artists,
+                  songs,
+                  favourites,
+                ),
+                _LibraryTab.albums => _buildAlbumsOnlySlivers(
+                  albums,
+                  favourites,
+                ),
                 _LibraryTab.songs => _buildSongsSlivers(songs),
                 _LibraryTab.artists => _buildArtistsOnlySlivers(artists),
                 _LibraryTab.playlists => _buildPlaylistsOnlySlivers(),
@@ -332,11 +359,119 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     _SongSort.plays => 'libraryColumnPlays'.tr(),
   };
 
+  bool _matchesCollection(CollectionFavourite favourite, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return favourite.name.toLowerCase().contains(q) ||
+        (favourite.subtitle?.toLowerCase().contains(q) ?? false);
+  }
+
+  LibraryAlbum _albumFromFavourite(CollectionFavourite favourite) =>
+      LibraryAlbum(
+        sourceId: favourite.sourceId,
+        id: favourite.id,
+        name: favourite.name,
+        artist: favourite.subtitle,
+        artId: favourite.artId,
+        duration: Duration.zero,
+      );
+
+  List<Widget> _favouriteSlivers(
+    List<CollectionFavourite> albums,
+    List<CollectionFavourite> playlists,
+    List<LibrarySongEntry> songs,
+  ) {
+    if (albums.isNotEmpty) {
+      warmAlbumCovers(ref, albums.map(_albumFromFavourite));
+      warmCachedImages(ref, albums.map((album) => album.artworkUrl));
+    }
+    return [
+      if (albums.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: _FavouritesGroupHeader(title: 'libraryAlbums'.tr()),
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 232,
+            child: HoverHorizontalScrollList(
+              padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+              itemCount: albums.length,
+              separatorWidth: SolSpace.md,
+              itemBuilder: (context, index) {
+                final album = _albumFromFavourite(albums[index]);
+                return SizedBox(
+                  width: 168,
+                  child: AlbumCard(
+                    album: album,
+                    artworkUrl: albums[index].artworkUrl,
+                    onTap: () => _openAlbum(context, album),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+      if (playlists.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: _FavouritesGroupHeader(title: 'libraryPlaylists'.tr()),
+        ),
+        _PlaylistRows(
+          query: _query,
+          favourites: playlists,
+          favouritesOnly: true,
+        ),
+      ],
+      if (songs.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: _FavouritesGroupHeader(title: 'librarySongs'.tr()),
+        ),
+        SliverToBoxAdapter(
+          child: SongShelf(songs: [for (final entry in songs) entry.song]),
+        ),
+      ],
+    ];
+  }
+
   List<Widget> _buildAllSlivers(
     AsyncValue<List<LibraryAlbum>> albums,
     AsyncValue<List<LibraryArtist>> artists,
+    AsyncValue<List<LibrarySongEntry>> songs,
+    List<CollectionFavourite> favourites,
   ) {
+    final q = _query.trim().toLowerCase();
+    final favouriteAlbums = [
+      for (final favourite in favourites)
+        if (favourite.kind == FavouriteKind.album &&
+            _matchesCollection(favourite, q))
+          favourite,
+    ];
+    final favouritePlaylists = [
+      for (final favourite in favourites)
+        if (favourite.kind == FavouriteKind.playlist &&
+            _matchesCollection(favourite, q))
+          favourite,
+    ];
+    final favouriteSongs = _filterAndSortSongs([
+      for (final entry in songs.value ?? const <LibrarySongEntry>[])
+        if (entry.favourite) entry,
+    ]);
+    final hasFavourites =
+        favouriteAlbums.isNotEmpty ||
+        favouritePlaylists.isNotEmpty ||
+        favouriteSongs.isNotEmpty;
     return [
+      if (hasFavourites)
+        FoldableSection(
+          page: _page,
+          id: _favourites,
+          title: 'libraryFavourites'.tr(),
+          builder: () => _favouriteSlivers(
+            favouriteAlbums,
+            favouritePlaylists,
+            favouriteSongs,
+          ),
+        ),
       FoldableSection(
         page: _page,
         id: _albums,
@@ -387,19 +522,55 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ];
   }
 
-  List<Widget> _buildAlbumsOnlySlivers(AsyncValue<List<LibraryAlbum>> albums) {
+  List<Widget> _buildAlbumsOnlySlivers(
+    AsyncValue<List<LibraryAlbum>> albums,
+    List<CollectionFavourite> favourites,
+  ) {
     return [
       const SliverToBoxAdapter(child: SizedBox(height: SolSpace.md)),
-      ..._albumGridSlivers(albums),
+      ..._albumGridSlivers(
+        albums,
+        favouriteAlbums: [
+          for (final favourite in favourites)
+            if (favourite.kind == FavouriteKind.album) favourite,
+        ],
+        pinFavourites: true,
+      ),
     ];
   }
 
-  List<Widget> _albumGridSlivers(AsyncValue<List<LibraryAlbum>> albums) {
+  List<Widget> _albumGridSlivers(
+    AsyncValue<List<LibraryAlbum>> albums, {
+    List<CollectionFavourite> favouriteAlbums = const [],
+    bool pinFavourites = false,
+  }) {
     return albums.when(
       data: (list) {
         final visible = _filterAndSortAlbums(list);
-        warmAlbumCovers(ref, visible);
-        if (visible.isEmpty) return const [_EmptyAlbums()];
+        final q = _query.trim().toLowerCase();
+        final pinned = pinFavourites
+            ? [
+                for (final favourite in favouriteAlbums)
+                  if (_matchesCollection(favourite, q)) favourite,
+              ]
+            : const <CollectionFavourite>[];
+        final pinnedKeys = {
+          for (final favourite in pinned)
+            '${favourite.sourceId}\u0000${favourite.id}',
+        };
+        final tiles = <({LibraryAlbum album, String? artworkUrl})>[
+          for (final favourite in pinned)
+            (
+              album: _albumFromFavourite(favourite),
+              artworkUrl: favourite.artworkUrl,
+            ),
+          for (final album in visible)
+            if (!pinnedKeys.contains('${album.sourceId}\u0000${album.id}'))
+              (album: album, artworkUrl: null),
+        ];
+        warmAlbumCovers(ref, tiles.map((tile) => tile.album));
+        warmCachedImages(ref, tiles.map((tile) => tile.artworkUrl));
+        if (tiles.isEmpty) return const [_EmptyAlbums()];
         return [
           SliverPadding(
             padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
@@ -410,11 +581,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 crossAxisSpacing: SolSpace.md,
                 childAspectRatio: 0.72,
               ),
-              itemCount: visible.length,
-              itemBuilder: (context, index) => AlbumCard(
-                album: visible[index],
-                onTap: () => _openAlbum(context, visible[index]),
-              ),
+              itemCount: tiles.length,
+              itemBuilder: (context, index) {
+                final tile = tiles[index];
+                return AlbumCard(
+                  album: tile.album,
+                  artworkUrl: tile.artworkUrl,
+                  onTap: () => _openAlbum(context, tile.album),
+                );
+              },
             ),
           ),
         ];
@@ -519,7 +694,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  List<Widget> _buildPlaylistsOnlySlivers() {
+  List<Widget> _buildPlaylistsOnlySlivers(
+    List<CollectionFavourite> favourites,
+  ) {
     return [
       SliverToBoxAdapter(
         child: Padding(
@@ -535,7 +712,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
       ),
-      _PlaylistRows(query: _query),
+      _PlaylistRows(query: _query, favourites: favourites),
     ];
   }
 
@@ -1350,6 +1527,65 @@ class CloudFavouritesEntry extends PlaylistEntry {
       context.router.push(const SolinkFavouritesRoute());
 }
 
+/// A playlist known only through its heart.
+///
+/// The device and the account remember favourite playlists even when a source
+/// is offline or its list has not loaded yet. Drawing the stored name and
+/// cover keeps the row in the library; the detail page resolves the rest when
+/// it opens.
+class CollectionPlaylistEntry extends PlaylistEntry {
+  final CollectionFavourite favourite;
+
+  const CollectionPlaylistEntry(this.favourite);
+
+  @override
+  String get name => favourite.name;
+
+  @override
+  String get subtitle {
+    final subtitle = favourite.subtitle;
+    if (subtitle != null && subtitle.isNotEmpty) return subtitle;
+    return favourite.sourceId == kSolinkSourceId
+        ? 'pulsarPlaylistKind'.tr()
+        : 'playlistsKind'.tr();
+  }
+
+  @override
+  String? get artworkUrl => favourite.artworkUrl;
+
+  @override
+  String? get artId => favourite.artId;
+
+  @override
+  String? get artSourceId =>
+      favourite.artId == null ? null : favourite.sourceId;
+
+  @override
+  IconData get icon => favourite.sourceId == kSolinkSourceId
+      ? Symbols.cloud_rounded
+      : Symbols.playlist_play;
+
+  @override
+  void open(BuildContext context) {
+    if (favourite.sourceId == kSolinkSourceId) {
+      context.router.push(
+        PulsarPlaylistDetailRoute(
+          playlistId: favourite.id,
+          playlistName: favourite.name,
+        ),
+      );
+      return;
+    }
+    context.router.push(
+      PlaylistDetailRoute(
+        sourceId: favourite.sourceId,
+        playlistId: favourite.id,
+        playlistName: favourite.name,
+      ),
+    );
+  }
+}
+
 /// The tracks a playlist row names, read through whichever layer owns it.
 ///
 /// A device list is its entries, a server list its own read, and a cloud list
@@ -1375,6 +1611,7 @@ Future<List<LibrarySong>> _playlistEntrySongs(
     playlist,
   ),
   CloudFavouritesEntry() => const <LibrarySong>[],
+  CollectionPlaylistEntry() => const <LibrarySong>[],
 };
 
 Future<List<LibrarySong>> _cloudPlaylistSongs(
@@ -1398,8 +1635,26 @@ CollectionFavourite? _playlistFavourite(PlaylistEntry entry) => switch (entry) {
     playlist,
     cover: entry.cover,
   ),
+  CollectionPlaylistEntry(:final favourite) => favourite,
   _ => null,
 };
+
+/// What a playlist row names, for pinning it against its heart.
+CollectionFavouriteKey? _playlistEntryKey(PlaylistEntry entry) =>
+    switch (entry) {
+      ServerPlaylistEntry(:final playlist) => (
+        kind: FavouriteKind.playlist,
+        sourceId: playlist.sourceId,
+        id: playlist.id,
+      ),
+      CloudPlaylistEntry(:final playlist) => (
+        kind: FavouriteKind.playlist,
+        sourceId: kSolinkSourceId,
+        id: playlist.id,
+      ),
+      CollectionPlaylistEntry(:final favourite) => favourite.key,
+      _ => null,
+    };
 
 /// The context menu for one playlist row.
 ///
@@ -1420,6 +1675,7 @@ List<List<CollectionMenuItem>> buildPlaylistMenuSections(
                 .value ??
             false);
   final canEdit = entry is OwnedPlaylistEntry || entry is CloudPlaylistEntry;
+  final playable = entry is! CollectionPlaylistEntry;
 
   void run(Future<void> Function() action) {
     unawaited(runCollectionMenuAction(context, action));
@@ -1523,29 +1779,29 @@ List<List<CollectionMenuItem>> buildPlaylistMenuSections(
       CollectionMenuItem(
         label: 'commonPlay'.tr(),
         icon: Symbols.play_arrow_rounded,
-        onSelected: () => run(play),
+        onSelected: playable ? () => run(play) : null,
       ),
       CollectionMenuItem(
         label: 'libraryShuffle'.tr(),
         icon: Symbols.shuffle_rounded,
-        onSelected: () => run(() => play(shuffle: true)),
+        onSelected: playable ? () => run(() => play(shuffle: true)) : null,
       ),
       CollectionMenuItem(
         label: 'playerPlayNext'.tr(),
         icon: Symbols.skip_next_rounded,
-        onSelected: () => run(playNext),
+        onSelected: playable ? () => run(playNext) : null,
       ),
       CollectionMenuItem(
         label: 'playerAddToQueue'.tr(),
         icon: Symbols.queue_music_rounded,
-        onSelected: () => run(addToQueue),
+        onSelected: playable ? () => run(addToQueue) : null,
       ),
     ],
     [
       CollectionMenuItem(
         label: 'playerAddToPlaylist'.tr(),
         icon: Symbols.playlist_add_rounded,
-        onSelected: () => run(addToPlaylist),
+        onSelected: playable ? () => run(addToPlaylist) : null,
       ),
       if (favourite != null)
         CollectionMenuItem(
@@ -1561,7 +1817,7 @@ List<List<CollectionMenuItem>> buildPlaylistMenuSections(
       CollectionMenuItem(
         label: 'downloadsDownloadAll'.tr(),
         icon: Symbols.download_rounded,
-        onSelected: () => run(download),
+        onSelected: playable ? () => run(download) : null,
       ),
     ],
     [
@@ -1692,14 +1948,26 @@ class PlaylistCard extends StatelessWidget {
 
 /// Every playlist, wherever it lives, as one list.
 ///
-/// Ordering is by origin, not by name: this device's own playlists come first
-/// because they are the ones the app owns and the ones that play without a
-/// server; a server's follow in source order, and the account's Solink lists
-/// close it because they are the lists that follow the account.
+/// Favourite playlists come above everything else. The rest keep their origin
+/// order: this device's own playlists first because they are the ones the app
+/// owns and the ones that play without a server; a server's follow in source
+/// order, and the account's Solink lists close it because they are the lists
+/// that follow the account.
 class _PlaylistRows extends ConsumerWidget {
   final String query;
+  final List<CollectionFavourite> favourites;
+  final bool favouritesOnly;
 
-  const _PlaylistRows({this.query = ''});
+  /// Whether hearts are drawn at the top of this list. False leaves them for
+  /// the Favourites section above, so the All tab never shows a list twice.
+  final bool pinFavourites;
+
+  const _PlaylistRows({
+    this.query = '',
+    this.favourites = const [],
+    this.favouritesOnly = false,
+    this.pinFavourites = true,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1707,7 +1975,7 @@ class _PlaylistRows extends ConsumerWidget {
     final server = ref.watch(playlistsProvider);
     final cloud = ref.watch(pulsarPlaylistsProvider);
     final covers = ref.watch(pulsarPlaylistCoversProvider).value ?? const {};
-    final favourites = ref.watch(pulsarFavouritesProvider);
+    final cloudFavourites = ref.watch(pulsarFavouritesProvider);
     final sources = ref.watch(librarySourceByIdProvider);
 
     final ownedList = owned.value ?? const <OwnedPlaylist>[];
@@ -1733,7 +2001,7 @@ class _PlaylistRows extends ConsumerWidget {
       // The count is recordings only. The same list also holds favourite
       // albums and playlists, and the row's line says "N tracks" — counting
       // them in would make it claim more titles than the page lists.
-      if (favourites.value case final list?)
+      if (cloudFavourites.value case final list?)
         if (list.any((item) => !item.kind.isCollection))
           CloudFavouritesEntry(
             count: list.where((item) => !item.kind.isCollection).length,
@@ -1745,11 +2013,37 @@ class _PlaylistRows extends ConsumerWidget {
           ),
     ];
 
+    final favouritePlaylists = [
+      for (final favourite in favourites)
+        if (favourite.kind == FavouriteKind.playlist) favourite,
+    ];
+    final favouriteEntries = [
+      for (final favourite in favouritePlaylists)
+        _playlistEntryForFavourite(
+              favourite,
+              server: serverList,
+              cloud: cloudList,
+              covers: covers,
+              sources: sources,
+            ) ??
+            CollectionPlaylistEntry(favourite),
+    ];
+    final favouriteKeys = {
+      for (final favourite in favouritePlaylists) favourite.key,
+    };
+    final sourceEntries = favouritesOnly
+        ? favouriteEntries
+        : [
+            if (pinFavourites) ...favouriteEntries,
+            for (final entry in allEntries)
+              if (!favouriteKeys.contains(_playlistEntryKey(entry))) entry,
+          ];
+
     final q = query.trim().toLowerCase();
     final entries = q.isEmpty
-        ? allEntries
+        ? sourceEntries
         : [
-            for (final entry in allEntries)
+            for (final entry in sourceEntries)
               if (entry.name.toLowerCase().contains(q) ||
                   entry.subtitle.toLowerCase().contains(q))
                 entry,
@@ -1769,8 +2063,19 @@ class _PlaylistRows extends ConsumerWidget {
     );
     warmCachedImages(ref, entries.map((entry) => entry.artworkUrl), limit: 32);
 
+    if (favouritesOnly) {
+      if (entries.isEmpty) {
+        return const SliverToBoxAdapter(child: SizedBox.shrink());
+      }
+      return SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, index) => PlaylistCard(entry: entries[index]),
+      );
+    }
+
     // Every list is still loading: a spinner says more than an empty page
     final loading =
+        entries.isEmpty &&
         (owned.isLoading && ownedList.isEmpty) &&
         (server.isLoading && serverList.isEmpty) &&
         (cloud.isLoading && cloudList.isEmpty);
@@ -1839,6 +2144,33 @@ class _PlaylistRows extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// A small heading inside the Favourites section, naming one shape of
+/// collection without competing with the section's own title.
+class _FavouritesGroupHeader extends StatelessWidget {
+  final String title;
+
+  const _FavouritesGroupHeader({required this.title});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.xxl,
+        SolSpace.sm,
+        SolSpace.xxl,
+        SolSpace.xs,
+      ),
+      child: Text(
+        title,
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 }

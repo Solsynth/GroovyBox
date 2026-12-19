@@ -1766,6 +1766,32 @@ class CollectionFavourites {
   }
 }
 
+/// Every album and playlist the user has hearted, from this device and the
+/// account together.
+///
+/// The device's rows answer offline and signed out; the account's list adds
+/// hearts set on another device before the next sync pulls them into the
+/// database. Merged by identity so a heart both describe appears once, newest
+/// decision first.
+final libraryFavouriteCollectionsProvider =
+    FutureProvider<List<CollectionFavourite>>((ref) async {
+      final catalog = ref.watch(libraryCatalogProvider);
+      final device = catalog == null
+          ? const <CollectionFavourite>[]
+          : await catalog.collectionFavourites();
+      final account = await ref
+          .watch(solarCollectionFavouritesProvider.future)
+          .catchError((Object _) => const <CollectionFavourite>[]);
+      final merged = <CollectionFavouriteKey, CollectionFavourite>{
+        for (final favourite in device) favourite.key: favourite,
+      };
+      for (final favourite in account) {
+        merged.putIfAbsent(favourite.key, () => favourite);
+      }
+      return merged.values.toList()
+        ..sort((a, b) => b.decidedAt.compareTo(a.decidedAt));
+    });
+
 /// The device's own playlists, and the source's when the account has any.
 ///
 /// Device playlists exist before a library does and survive every server being
