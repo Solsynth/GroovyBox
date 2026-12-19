@@ -15,7 +15,7 @@ dependencies:
     sdk: flutter
 
   # Design system + routing + state
-  material_ui: ^1.13.0
+  material_ui: ^1.14.0
   material_color_utilities: ^0.13.0
   material_symbols_icons: ^4.2960.0
   # Solsynth's mark ships as SVG: its dark arc has to follow the theme, and a
@@ -29,7 +29,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/island_plugin_foundation
-      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
+      ref: 28dd8633903d60819696979787ed07b123f8763f
   flutter_hooks: ^0.21.4
 
   # Desktop window: one engine, one isolate, one provider container across
@@ -55,7 +55,7 @@ dependencies:
   cupertino_ui: ^1.1.8
   audio_service: ^0.18.19
   audio_session: ^0.2.4
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   path: ^1.9.1
   drift: ^2.36.0
   drift_flutter: ^0.3.1
@@ -63,7 +63,7 @@ dependencies:
   kana_kit: ^2.1.1
   kuromoji: ^1.0.5
   permission_handler: ^13.1.1
-  file_picker: ^13.6.1
+  file_picker: ^13.6.3
   share_plus: ^13.3.1
   # 6.x pulls desktop_webview_window 0.4, which builds against WebKitGTK 4.1 /
   # libsoup3 instead of the 4.0 / libsoup2 pair current Ubuntu no longer ships.
@@ -102,7 +102,7 @@ dependencies:
     git:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
-      ref: 37d08d89ed7badb44d4d20cb50c0852ba663d68e
+      ref: 28dd8633903d60819696979787ed07b123f8763f
   # The app's one answer to "is there a network path": offline mode, the
   # dashboard swap and the scrobble queue all read the same provider.
   connectivity_plus: ^7.3.2
@@ -119,7 +119,7 @@ dev_dependencies:
   # a real directory without a platform channel.
   path_provider_platform_interface: ^2.1.3
   plugin_platform_interface: ^2.1.8
-  build_runner: ^2.16.2
+  build_runner: ^2.16.2+1
   auto_route_generator: ^10.7.0
   riverpod_generator: ^4.0.10
   flutter_launcher_icons: ^0.14.4
