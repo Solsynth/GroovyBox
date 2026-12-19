@@ -82,6 +82,9 @@ dependencies:
   # device_info_plus below 12; the app's update check needs 13, and the one
   # call it makes (Android SDK level) is unchanged there.
   super_context_menu: ^0.9.1
+  # Direct for `core/context_menu_context.dart`, which primes the native menu
+  # context before the first ContextMenuWidget mounts.
+  super_native_extensions: ^0.9.1
   marqueer: ^2.7.0
   package_info_plus: ^10.2.2
   wakelock_plus: ^1.8.2
@@ -114,6 +117,7 @@ dev_dependencies:
     sdk: flutter
   # Drives the scrobbler's timers without waiting wall-clock minutes.
   fake_async: ^1.3.3
+  irondash_message_channel: ^0.7.0
   flutter_lints: ^6.0.0
   # Fakes the app-support directory in the import test, which must write into
   # a real directory without a platform channel.

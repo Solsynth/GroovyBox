@@ -8,6 +8,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
+import 'package:groovy_box/core/context_menu_context.dart';
 import 'package:groovy_box/core/image_cache.dart';
 import 'package:groovy_box/core/lifecycle.dart';
 import 'package:groovy_box/core/update_preferences.dart';
@@ -214,6 +215,9 @@ Future<void> main() async {
       child: child,
     ),
   );
+
+  // Must finish before the first ContextMenuWidget mounts; see the helper.
+  await ensureNativeContextMenuReady();
 
   if (DesktopWindowFrame.isPlatformDesktop) {
     runMultiApp(
