@@ -270,7 +270,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ),
                 _LibraryTab.songs => _buildSongsSlivers(songs),
                 _LibraryTab.artists => _buildArtistsOnlySlivers(artists),
-                _LibraryTab.playlists => _buildPlaylistsOnlySlivers(),
+                _LibraryTab.playlists => _buildPlaylistsOnlySlivers(favourites),
               },
             ],
           ),
@@ -517,7 +517,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         id: _playlists,
         title: 'libraryPlaylists'.tr(),
         trailing: const _NewPlaylistButton(),
-        builder: () => [_PlaylistRows(query: _query)],
+        builder: () => [
+          _PlaylistRows(
+            query: _query,
+            favourites: favourites,
+            pinFavourites: false,
+          ),
+        ],
       ),
     ];
   }
@@ -1944,6 +1950,38 @@ class PlaylistCard extends StatelessWidget {
     color: colorScheme.surfaceContainerHigh,
     child: Icon(icon, color: colorScheme.onSurfaceVariant),
   );
+}
+
+/// Resolves a favourite playlist to the live row that owns it, when one has
+/// loaded. Null leaves the stored favourite to draw itself.
+PlaylistEntry? _playlistEntryForFavourite(
+  CollectionFavourite favourite, {
+  required List<LibraryPlaylist> server,
+  required List<PulsarPlaylist> cloud,
+  required Map<String, String> covers,
+  required Map<String, LibrarySource> sources,
+}) {
+  if (favourite.sourceId == kSolinkSourceId) {
+    for (final playlist in cloud) {
+      if (playlist.id == favourite.id) {
+        return CloudPlaylistEntry(
+          playlist,
+          cover: covers[playlist.id] ?? favourite.artworkUrl,
+        );
+      }
+    }
+    return null;
+  }
+  for (final playlist in server) {
+    if (playlist.id == favourite.id &&
+        playlist.sourceId == favourite.sourceId) {
+      return ServerPlaylistEntry(
+        playlist,
+        origin: sources[playlist.sourceId]?.displayName,
+      );
+    }
+  }
+  return null;
 }
 
 /// Every playlist, wherever it lives, as one list.

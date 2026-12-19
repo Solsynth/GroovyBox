@@ -85,8 +85,45 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (!hasOwnArt &&
-                              fallbackUrl != null &&
+                          if (hasOwnArt)
+                            LibraryArtwork(
+                              sourceId: widget.album.sourceId,
+                              artId: widget.album.artId,
+                              pixelSize: AlbumCard.coverPixels,
+                              radius: 0,
+                              fallbackIcon: Symbols.album,
+                            )
+                          else if (hasRemoteArt)
+                            CachedNetworkImage(
+                              url: remoteArt,
+                              pixelSize: AlbumCard.coverPixels,
+                              fit: BoxFit.cover,
+                              placeholder: ColoredBox(
+                                color:
+                                    theme.colorScheme.surfaceContainerHighest,
+                                child: Center(
+                                  child: Icon(
+                                    Symbols.album,
+                                    size: 48,
+                                    color: theme.colorScheme.onSurfaceVariant
+                                        .withValues(alpha: 0.7),
+                                  ),
+                                ),
+                              ),
+                              errorBuilder: (_, _, _) => ColoredBox(
+                                color:
+                                    theme.colorScheme.surfaceContainerHighest,
+                                child: Center(
+                                  child: Icon(
+                                    Symbols.album,
+                                    size: 48,
+                                    color: theme.colorScheme.onSurfaceVariant
+                                        .withValues(alpha: 0.7),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (fallbackUrl != null &&
                               fallbackUrl.isNotEmpty) ...[
                             ColoredBox(
                               color: theme.colorScheme.surfaceContainerHighest,
