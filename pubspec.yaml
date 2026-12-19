@@ -2,7 +2,7 @@ name: groovy_box
 description: "The LittleSheep's music player"
 publish_to: 'none'
 
-version: 2.2.0+41
+version: 2.2.0+42
 
 environment:
   sdk: ^3.13.5
