@@ -46,6 +46,38 @@ void main() {
     expect(await catalog.favourites(), isEmpty);
   });
 
+  test('an artist is a favourite entry of its own kind', () async {
+    final db = LibraryDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final catalog = LibraryCatalog(db);
+
+    final artist = CollectionFavourite(
+      kind: FavouriteKind.artist,
+      sourceId: 'apple-1',
+      id: 'r.1',
+      name: 'Orville Peck',
+      decidedAt: DateTime.now(),
+    );
+
+    await catalog.setCollectionFavourite(artist, value: true);
+    expect(await catalog.collectionFavouriteOf(artist.key), isTrue);
+    // Same id in another kind is another entry, not this artist.
+    expect(
+      await catalog.collectionFavouriteOf((
+        kind: FavouriteKind.album,
+        sourceId: 'apple-1',
+        id: 'r.1',
+      )),
+      isNull,
+    );
+    final stored = await catalog.collectionFavourites();
+    expect(stored.single.kind, FavouriteKind.artist);
+    expect(stored.single.name, 'Orville Peck');
+
+    await catalog.setCollectionFavourite(artist, value: false);
+    expect(await catalog.collectionFavouriteOf(artist.key), isNull);
+  });
+
   test('the device remembers albums and playlists apart from tracks', () async {
     final db = LibraryDatabase(NativeDatabase.memory());
     addTearDown(db.close);

@@ -328,6 +328,10 @@ List<List<CollectionMenuItem>> buildArtistMenuSections(
 ) {
   final container = ProviderScope.containerOf(context, listen: false);
   final playback = container.read(playbackProvider.notifier);
+  final favourite = artistFavourite(artist);
+  final favourited =
+      container.read(collectionFavouriteStateProvider(favourite.key)).value ??
+      false;
 
   Future<List<LibrarySong>> topTracks() async {
     final albums = await container.read(
@@ -401,6 +405,16 @@ List<List<CollectionMenuItem>> buildArtistMenuSections(
         label: 'playerAddToPlaylist'.tr(),
         icon: Symbols.playlist_add_rounded,
         onSelected: () => run(addToPlaylist),
+      ),
+      CollectionMenuItem(
+        label: favourited
+            ? 'collectionFavourited'.tr()
+            : 'collectionFavourite'.tr(),
+        icon: favourited
+            ? Symbols.favorite_rounded
+            : Symbols.favorite_border_rounded,
+        onSelected: () =>
+            run(() => toggleCollectionFavourite(context, favourite)),
       ),
       CollectionMenuItem(
         label: 'favouriteMatchTitle'.tr(),

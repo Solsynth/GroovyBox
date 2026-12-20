@@ -141,6 +141,9 @@ class _FakeApple {
   bool forbid = false;
   final Map<String, String> lastAuthorization = {};
 
+  /// Every add-to-library query the adapter sent, in order.
+  final libraryAdds = <Map<String, String>>[];
+
   /// The query of the most recent catalog search, which the limit assertion
   /// reads.
   Map<String, String> lastCatalogQuery = const {};
@@ -184,6 +187,12 @@ class _FakeApple {
     }
 
     final path = request.uri.path;
+    if (request.method == 'POST' && path == '/v1/me/library') {
+      libraryAdds.add(request.uri.queryParameters);
+      request.response.statusCode = HttpStatus.accepted;
+      await request.response.close();
+      return;
+    }
     if (request.method == 'POST' && path == '/v1/me/stations/continuous') {
       lastContinuousQuery = request.uri.queryParameters;
       final raw = await utf8.decoder.bind(request).join();
@@ -649,6 +658,23 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'adding an album sends only a store id, never one already held',
+    () async {
+      final source = AppleMusicSource(connected());
+
+      expect(await source.addToLibrary(CatalogKind.albums, ['1607593874']), 1);
+      expect(server.libraryAdds, [
+        {'ids[albums]': '1607593874'},
+      ]);
+
+      // A library album is already in the account; posting its library id would
+      // be a write Apple refuses or ignores.
+      expect(await source.addToLibrary(CatalogKind.albums, ['l.1']), 0);
+      expect(server.libraryAdds, hasLength(1));
+    },
+  );
 
   test('search reads the library search endpoint', () async {
     final source = AppleMusicSource(connected());

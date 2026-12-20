@@ -53,6 +53,17 @@ class _Rated extends LibrarySource implements RatedSource {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+/// A store that records what the favourite heart added to its library.
+class _Store extends _Plain implements ExtendableSource {
+  final adds = <(CatalogKind, List<String>)>[];
+
+  @override
+  Future<int> addToLibrary(CatalogKind kind, List<String> ids) async {
+    adds.add((kind, List.of(ids)));
+    return ids.length;
+  }
+}
+
 /// A connected library with no account of its own, only items to serve.
 class _Plain extends LibrarySource {
   @override
@@ -460,6 +471,54 @@ void main() {
     // against its own connection to the same server.
     expect(key, 'album:subsonic%3Amusic.example.com:al-9');
     expect(harness.solar.added.single['kind'], 'album');
+  });
+
+  test('an album heart adds the album to its source library', () async {
+    final store = _Store();
+    final harness = await _harness(account: const {}, sources: [store]);
+    final album = CollectionFavourite(
+      kind: FavouriteKind.album,
+      sourceId: 'a',
+      id: '1730000001',
+      name: 'Bronco',
+      subtitle: 'Orville Peck',
+      decidedAt: DateTime.now(),
+    );
+
+    final result = await harness.container
+        .read(collectionFavouritesProvider)
+        .set(album, value: true);
+
+    expect(result, isNull);
+    expect(store.adds.single.$1, CatalogKind.albums);
+    expect(store.adds.single.$2, ['1730000001']);
+    expect(
+      await LibraryCatalog(harness.db).collectionFavouriteOf(album.key),
+      isTrue,
+    );
+  });
+
+  test('an artist heart is an entry, not a library add', () async {
+    final store = _Store();
+    final harness = await _harness(account: const {}, sources: [store]);
+    final artist = CollectionFavourite(
+      kind: FavouriteKind.artist,
+      sourceId: 'a',
+      id: 'r.5',
+      name: 'Orville Peck',
+      decidedAt: DateTime.now(),
+    );
+
+    final result = await harness.container
+        .read(collectionFavouritesProvider)
+        .set(artist, value: true);
+
+    expect(result, isNull);
+    expect(store.adds, isEmpty);
+    expect(
+      await LibraryCatalog(harness.db).collectionFavouriteOf(artist.key),
+      isTrue,
+    );
   });
 
   test('an album heart the account holds under another device is read '

@@ -483,6 +483,7 @@ class _FavouriteTrackRow extends ConsumerWidget {
     final fallbackIcon = switch (item.kind) {
       FavouriteKind.album => Symbols.album_rounded,
       FavouriteKind.playlist => Symbols.queue_music_rounded,
+      FavouriteKind.artist => Symbols.person_rounded,
       FavouriteKind.track => Symbols.music_note_rounded,
     };
 

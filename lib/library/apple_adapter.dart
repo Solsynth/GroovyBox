@@ -1004,13 +1004,22 @@ class AppleMusicSource extends LibrarySource
   @override
   Future<int> addToLibrary(CatalogKind kind, List<String> ids) async {
     if (ids.isEmpty) return 0;
+    // A library album (`l.…`) is already in the account's library, so only a
+    // store album (`123…`) is a catalog resource there is anything to add.
+    final targets = kind == CatalogKind.albums
+        ? [
+            for (final id in ids)
+              if (_isCatalogId(id)) id,
+          ]
+        : ids;
+    if (targets.isEmpty) return 0;
     final items = kind.name;
     try {
       await _dio.post<void>(
         '/v1/me/library',
-        queryParameters: {'ids[$items]': ids.join(',')},
+        queryParameters: {'ids[$items]': targets.join(',')},
       );
-      return ids.length;
+      return targets.length;
     } on DioException catch (error) {
       final status = error.response?.statusCode;
       if (status == 401 || status == 403) {

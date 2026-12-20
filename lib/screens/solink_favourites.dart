@@ -686,6 +686,13 @@ class _FavouriteCollectionRow extends ConsumerWidget {
                 albumName: favourite.name,
               ),
             ),
+            FavouriteKind.artist => context.router.push(
+              ArtistDetailRoute(
+                sourceId: favourite.sourceId,
+                artistId: favourite.id,
+                artistName: favourite.name,
+              ),
+            ),
             FavouriteKind.playlist ||
             FavouriteKind.track when isSolink => context.router.push(
               PulsarPlaylistDetailRoute(
@@ -780,6 +787,7 @@ class _FavouriteCollectionRow extends ConsumerWidget {
   IconData get _icon => switch (favourite.kind) {
     FavouriteKind.album => Symbols.album,
     FavouriteKind.playlist => Symbols.playlist_play,
+    FavouriteKind.artist => Symbols.person_rounded,
     FavouriteKind.track => Symbols.music_note_rounded,
   };
 
@@ -789,6 +797,7 @@ class _FavouriteCollectionRow extends ConsumerWidget {
       favourite.sourceId == kSolinkSourceId
           ? 'pulsarPlaylistKind'.tr()
           : 'playlistsKind'.tr(),
+    FavouriteKind.artist => 'artistsEyebrow'.tr(),
     FavouriteKind.track => 'libraryCloudFavouriteTrack'.tr(),
   };
 }

@@ -19,7 +19,16 @@ class ArtistCard extends ConsumerStatefulWidget {
   final LibraryArtist artist;
   final VoidCallback onTap;
 
-  const ArtistCard({super.key, required this.artist, required this.onTap});
+  /// A stored portrait URL for a favourite artist, used when the card has no
+  /// library art handle of its own.
+  final String? artworkUrl;
+
+  const ArtistCard({
+    super.key,
+    required this.artist,
+    required this.onTap,
+    this.artworkUrl,
+  });
 
   @override
   ConsumerState<ArtistCard> createState() => _ArtistCardState();
@@ -35,7 +44,10 @@ class _ArtistCardState extends ConsumerState<ArtistCard> {
         widget.artist.artId != null && widget.artist.artId!.isNotEmpty;
     final fallbackUrl = hasOwnArt
         ? null
-        : ref.watch(artistFallbackArtworkProvider(widget.artist.name)).value;
+        : (widget.artworkUrl ??
+              ref
+                  .watch(artistFallbackArtworkProvider(widget.artist.name))
+                  .value);
     return CollectionContextMenu(
       sections: () => buildArtistMenuSections(context, widget.artist),
       child: MouseRegion(

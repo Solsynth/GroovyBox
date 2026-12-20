@@ -15,6 +15,7 @@ import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/cached_image.dart';
+import 'package:groovy_box/widgets/collection_favourite.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/entity_match_sheet.dart';
 import 'package:groovy_box/widgets/entity_metadata.dart';
@@ -270,6 +271,15 @@ class _BodyState extends ConsumerState<_Body> {
     final latest = _latestAlbum(albums);
     final displayTitle =
         artist ?? widget.name ?? 'artistsDetailTitleFallback'.tr();
+    final favourite = artistFavourite(
+      LibraryArtist(
+        sourceId: widget.sourceId,
+        id: widget.artistId,
+        name: displayTitle,
+        artId: artSourceId == widget.sourceId ? artId : null,
+      ),
+      artworkUrl: portraitUrl,
+    );
     final heroSubtitle = [
       if (profile?.subtitle != null && profile!.subtitle!.isNotEmpty)
         profile.subtitle!,
@@ -369,6 +379,7 @@ class _BodyState extends ConsumerState<_Body> {
                             : null,
                         onMatch: openArtistMatch,
                         matchActive: matchedArtist != null,
+                        favourite: favourite,
                       ),
                     ),
                     if (albums.isEmpty && topTracks.isEmpty)
@@ -684,6 +695,7 @@ class _ArtistHero extends StatelessWidget {
   final VoidCallback? onInfo;
   final VoidCallback? onMatch;
   final bool matchActive;
+  final CollectionFavourite? favourite;
 
   const _ArtistHero({
     required this.title,
@@ -696,6 +708,7 @@ class _ArtistHero extends StatelessWidget {
     this.onInfo,
     this.onMatch,
     this.matchActive = false,
+    this.favourite,
   });
 
   @override
@@ -796,7 +809,8 @@ class _ArtistHero extends StatelessWidget {
           if (onPlay != null ||
               onShuffle != null ||
               onInfo != null ||
-              onMatch != null) ...[
+              onMatch != null ||
+              favourite != null) ...[
             const SizedBox(height: SolSpace.lg),
             FadeSlideEntrance(
               duration: const Duration(milliseconds: 420),
@@ -851,6 +865,10 @@ class _ArtistHero extends StatelessWidget {
                       onPressed: onShuffle,
                     ),
                   ],
+                  if (favourite != null) ...[
+                    const SizedBox(width: SolSpace.lg),
+                    _ArtistFavouriteButton(favourite: favourite!),
+                  ],
                   if (onMatch != null) ...[
                     if (onPlay != null || onShuffle != null || onInfo != null)
                       const SizedBox(width: SolSpace.lg),
@@ -879,6 +897,52 @@ class _ArtistHero extends StatelessWidget {
         size: size * 0.42,
         color: colorScheme.onSurfaceVariant,
       ),
+    );
+  }
+}
+
+/// The artist page's heart: an entry's own favourite, written through the one
+/// collection-heart path so the artist card menu and this button agree.
+class _ArtistFavouriteButton extends ConsumerStatefulWidget {
+  final CollectionFavourite favourite;
+
+  const _ArtistFavouriteButton({required this.favourite});
+
+  @override
+  ConsumerState<_ArtistFavouriteButton> createState() =>
+      _ArtistFavouriteButtonState();
+}
+
+class _ArtistFavouriteButtonState
+    extends ConsumerState<_ArtistFavouriteButton> {
+  bool _busy = false;
+
+  Future<void> _toggle() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await toggleCollectionFavourite(context, widget.favourite);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final favourited =
+        ref
+            .watch(collectionFavouriteStateProvider(widget.favourite.key))
+            .value ??
+        false;
+    return _HeroCircleButton(
+      tooltip: favourited
+          ? 'collectionFavourited'.tr()
+          : 'collectionFavourite'.tr(),
+      icon: favourited
+          ? Symbols.favorite_rounded
+          : Symbols.favorite_border_rounded,
+      active: favourited,
+      onPressed: _busy ? null : _toggle,
     );
   }
 }

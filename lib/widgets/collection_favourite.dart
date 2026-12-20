@@ -30,12 +30,13 @@ Future<void> toggleCollectionFavourite(
       !(container.read(collectionFavouriteStateProvider(favourite.key)).value ??
           false);
   Object? deviceError;
+  Object? sourceError;
   Object? fleetError;
   await container.read(globalActivityProvider.notifier).track(
     'activitySavingFavourite',
     () async {
       try {
-        await container
+        sourceError = await container
             .read(collectionFavouritesProvider)
             .set(favourite, value: value);
       } catch (error) {
@@ -60,7 +61,7 @@ Future<void> toggleCollectionFavourite(
     ..invalidate(deviceCollectionFavouriteStateProvider(favourite.key))
     ..invalidate(solarCollectionFavouritesProvider)
     ..invalidate(libraryFavouriteCollectionsProvider);
-  final failure = deviceError ?? fleetError;
+  final failure = deviceError ?? sourceError ?? fleetError;
   if (failure != null) {
     messenger?.showSnackBar(
       SnackBar(content: Text(describeServerError(failure))),
@@ -137,6 +138,27 @@ CollectionFavourite albumFavourite(
   name: album.name,
   subtitle: album.artist,
   artId: artId ?? album.artId,
+  artworkUrl: artworkUrl,
+  decidedAt: DateTime.now(),
+);
+
+/// The payload for a library artist, as the button and the sync spell it.
+CollectionFavourite artistFavourite(
+  LibraryArtist artist, {
+  String? artId,
+  String? artworkUrl,
+}) => CollectionFavourite(
+  kind: FavouriteKind.artist,
+  sourceId: artist.sourceId,
+  id: artist.id,
+  name: artist.name,
+  // A borrowed portrait handle belongs to another library; without its source
+  // the row cannot resolve it, so only this source's own handle is kept.
+  artId:
+      artId ??
+      (artist.artSourceId == null || artist.artSourceId == artist.sourceId
+          ? artist.artId
+          : null),
   artworkUrl: artworkUrl,
   decidedAt: DateTime.now(),
 );

@@ -52,15 +52,16 @@ bool isStreamingSourceId(String sourceId) =>
 /// thing it names lives.
 const kSolinkSourceId = 'solink';
 
-/// What a favourite names: a recording, a record, or a list.
+/// What a favourite names: a recording, a record, a list, or an artist.
 ///
-/// Albums and playlists are not rows in the local track table — they are
-/// catalog records the account likes in their own right — so the kind is part
-/// of a favourite's identity rather than a decoration on it.
+/// Albums, playlists and artists are not rows in the local track table — they
+/// are catalog records the account likes in their own right — so the kind is
+/// part of a favourite's identity rather than a decoration on it.
 enum FavouriteKind {
   track('track'),
   album('album'),
-  playlist('playlist');
+  playlist('playlist'),
+  artist('artist');
 
   const FavouriteKind(this.value);
 
@@ -72,11 +73,11 @@ enum FavouriteKind {
   static FavouriteKind parse(String? value) =>
       values.where((kind) => kind.value == value).firstOrNull ?? track;
 
-  /// Whether this kind is a container of tracks rather than one.
+  /// Whether this kind is a whole entry rather than one recording.
   bool get isCollection => this != track;
 }
 
-/// One album or playlist the account likes.
+/// One album, playlist or artist the account likes.
 ///
 /// Carries enough to draw its row without asking a library again: the account
 /// is the record, and a row read on a second device has no other source to

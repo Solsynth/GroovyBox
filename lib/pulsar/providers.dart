@@ -1389,7 +1389,7 @@ String fleetCollectionSourceId(
   return source == null ? sourceId : libraryIdentityKey(source.config);
 }
 
-/// The account's favourite albums and playlists, newest decision first.
+/// The account's favourite albums, artists and playlists, newest decision first.
 ///
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
@@ -1420,7 +1420,7 @@ Future<List<CollectionFavourite>> solarCollectionFavourites(Ref ref) async {
   ];
 }
 
-/// Whether this album or playlist is a favourite.
+/// Whether this album, artist or playlist is a favourite.
 ///
 /// The account is the record when signed in, exactly as it is for a track: a
 /// heart set on another device is what every surface draws. Signed out the

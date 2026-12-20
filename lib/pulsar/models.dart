@@ -69,8 +69,8 @@ enum CollectionKind {
 /// `provider_key`, so the same recording never duplicates.
 ///
 /// [kind] is only meaningful on a favourites write: it says whether the
-/// record is a track, an album or a playlist, and the server stores it with
-/// the row so the list can be drawn correctly on any device.
+/// record is a track, an album, a playlist or an artist, and the server
+/// stores it with the row so the list can be drawn correctly on any device.
 class PulsarTrackPayload {
   const PulsarTrackPayload({
     required this.title,

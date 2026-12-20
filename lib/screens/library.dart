@@ -221,6 +221,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final favourites =
         _tab == _LibraryTab.all ||
             _tab == _LibraryTab.albums ||
+            _tab == _LibraryTab.artists ||
             _tab == _LibraryTab.playlists
         ? (ref.watch(libraryFavouriteCollectionsProvider).value ??
               const <CollectionFavourite>[])
@@ -269,7 +270,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   favourites,
                 ),
                 _LibraryTab.songs => _buildSongsSlivers(songs),
-                _LibraryTab.artists => _buildArtistsOnlySlivers(artists),
+                _LibraryTab.artists => _buildArtistsOnlySlivers(
+                  artists,
+                  favourites,
+                ),
                 _LibraryTab.playlists => _buildPlaylistsOnlySlivers(favourites),
               },
             ],
@@ -376,14 +380,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         duration: Duration.zero,
       );
 
+  LibraryArtist _artistFromFavourite(CollectionFavourite favourite) =>
+      LibraryArtist(
+        sourceId: favourite.sourceId,
+        id: favourite.id,
+        name: favourite.name,
+        artId: favourite.artId,
+      );
+
   List<Widget> _favouriteSlivers(
     List<CollectionFavourite> albums,
+    List<CollectionFavourite> artists,
     List<CollectionFavourite> playlists,
     List<LibrarySongEntry> songs,
   ) {
     if (albums.isNotEmpty) {
       warmAlbumCovers(ref, albums.map(_albumFromFavourite));
       warmCachedImages(ref, albums.map((album) => album.artworkUrl));
+    }
+    if (artists.isNotEmpty) {
+      warmCachedImages(ref, artists.map((artist) => artist.artworkUrl));
     }
     return [
       if (albums.isNotEmpty) ...[
@@ -405,6 +421,32 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     album: album,
                     artworkUrl: albums[index].artworkUrl,
                     onTap: () => _openAlbum(context, album),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+      if (artists.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: _FavouritesGroupHeader(title: 'libraryArtists'.tr()),
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 172,
+            child: HoverHorizontalScrollList(
+              padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+              itemCount: artists.length,
+              separatorWidth: SolSpace.md,
+              itemBuilder: (context, index) {
+                final artist = _artistFromFavourite(artists[index]);
+                return SizedBox(
+                  width: 136,
+                  child: ArtistCard(
+                    artist: artist,
+                    artworkUrl: artists[index].artworkUrl,
+                    onTap: () => _openArtist(context, artist),
                   ),
                 );
               },
@@ -446,6 +488,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             _matchesCollection(favourite, q))
           favourite,
     ];
+    final favouriteArtists = [
+      for (final favourite in favourites)
+        if (favourite.kind == FavouriteKind.artist &&
+            _matchesCollection(favourite, q))
+          favourite,
+    ];
     final favouritePlaylists = [
       for (final favourite in favourites)
         if (favourite.kind == FavouriteKind.playlist &&
@@ -458,6 +506,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ]);
     final hasFavourites =
         favouriteAlbums.isNotEmpty ||
+        favouriteArtists.isNotEmpty ||
         favouritePlaylists.isNotEmpty ||
         favouriteSongs.isNotEmpty;
     return [
@@ -468,6 +517,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           title: 'libraryFavourites'.tr(),
           builder: () => _favouriteSlivers(
             favouriteAlbums,
+            favouriteArtists,
             favouritePlaylists,
             favouriteSongs,
           ),
@@ -652,11 +702,33 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   List<Widget> _buildArtistsOnlySlivers(
     AsyncValue<List<LibraryArtist>> artists,
+    List<CollectionFavourite> favourites,
   ) {
     return artists.when(
       data: (list) {
         final visible = _filterArtists(list);
-        if (visible.isEmpty) {
+        final q = _query.trim().toLowerCase();
+        final pinned = [
+          for (final favourite in favourites)
+            if (favourite.kind == FavouriteKind.artist &&
+                _matchesCollection(favourite, q))
+              favourite,
+        ];
+        final pinnedKeys = {
+          for (final favourite in pinned)
+            '${favourite.sourceId}\u0000${favourite.id}',
+        };
+        final tiles = <({LibraryArtist artist, String? artworkUrl})>[
+          for (final favourite in pinned)
+            (
+              artist: _artistFromFavourite(favourite),
+              artworkUrl: favourite.artworkUrl,
+            ),
+          for (final artist in visible)
+            if (!pinnedKeys.contains('${artist.sourceId}\u0000${artist.id}'))
+              (artist: artist, artworkUrl: null),
+        ];
+        if (tiles.isEmpty) {
           return [
             SliverToBoxAdapter(
               child: EmptyState(
@@ -679,11 +751,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 crossAxisSpacing: SolSpace.md,
                 childAspectRatio: 0.78,
               ),
-              itemCount: visible.length,
-              itemBuilder: (context, index) => ArtistCard(
-                artist: visible[index],
-                onTap: () => _openArtist(context, visible[index]),
-              ),
+              itemCount: tiles.length,
+              itemBuilder: (context, index) {
+                final tile = tiles[index];
+                return ArtistCard(
+                  artist: tile.artist,
+                  artworkUrl: tile.artworkUrl,
+                  onTap: () => _openArtist(context, tile.artist),
+                );
+              },
             ),
           ),
         ];

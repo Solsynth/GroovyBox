@@ -614,20 +614,24 @@ class LibraryEditor extends Notifier<void> {
     final library = ref.read(librarySourceByIdProvider)[source.sourceId];
     if (library is! ExtendableSource) return 0;
     final added = await library.addToLibrary(kind, ids);
-    // The read providers would otherwise keep serving the library as it was:
-    // what was just added has to appear without a restart. The search
-    // families are in the list because a held track is what the Library tab
-    // answers with and what the Explore tab filters out — the two must not
-    // disagree about the row that was just added.
-    ref
-      ..invalidate(libraryAggregatorProvider)
-      ..invalidate(recentAlbumsProvider)
-      ..invalidate(landingShelvesProvider)
-      ..invalidate(playlistsProvider)
-      ..invalidate(searchSongsProvider)
-      ..invalidate(catalogSearchProvider);
+    if (added > 0) _invalidateAfterLibraryAdd(ref);
     return added;
   }
+}
+
+/// Refreshes every read that would otherwise keep serving the library as it
+/// was before an add: what was just added has to appear without a restart.
+/// The search families are in the list because a held track is what the
+/// Library tab answers with and what the Explore tab filters out — the two
+/// must not disagree about the row that was just added.
+void _invalidateAfterLibraryAdd(Ref ref) {
+  ref
+    ..invalidate(libraryAggregatorProvider)
+    ..invalidate(recentAlbumsProvider)
+    ..invalidate(landingShelvesProvider)
+    ..invalidate(playlistsProvider)
+    ..invalidate(searchSongsProvider)
+    ..invalidate(catalogSearchProvider);
 }
 
 /// Every connected library's copy of one song, for the "other versions" sheet.
@@ -1737,7 +1741,7 @@ class Favourites {
 @Riverpod(keepAlive: true)
 Favourites favourites(Ref ref) => Favourites(ref);
 
-/// Albums and playlists this device remembers liking.
+/// Albums, playlists and artists this device remembers liking.
 ///
 /// The same shape as [Favourites] and for the same reason: the database is
 /// the record, the widget asks a provider, and the fleet copy is forwarded by
@@ -1750,16 +1754,37 @@ class CollectionFavourites {
 
   final Ref _ref;
 
-  /// Writes the device's answer. Nothing is forwarded here: an album's own
-  /// service has no album rating the app writes, and the account's copy is
-  /// the other half, pushed by the surface that tapped the heart.
-  Future<void> set(CollectionFavourite favourite, {required bool value}) async {
+  /// Writes the device's answer, then forwards an album heart to the source's
+  /// library. The device row is the record; the source write is best effort,
+  /// and the returned error is what the caller shows when the service refused
+  /// the add. The fleet copy is pushed by the caller, the layer that is
+  /// allowed to know about Pulsar.
+  Future<Object?> set(
+    CollectionFavourite favourite, {
+    required bool value,
+  }) async {
     final activity = _ref.read(globalActivityProvider.notifier);
     final token = activity.begin('activitySavingFavourite');
     try {
       await _ref
           .read(libraryCatalogProvider)
           ?.setCollectionFavourite(favourite, value: value);
+      if (!value ||
+          favourite.kind != FavouriteKind.album ||
+          !_ref.read(networkStatusProvider)) {
+        return null;
+      }
+      final source = _ref.read(librarySourceByIdProvider)[favourite.sourceId];
+      if (source is! ExtendableSource) return null;
+      try {
+        final added = await source.addToLibrary(CatalogKind.albums, [
+          favourite.id,
+        ]);
+        if (added > 0) _invalidateAfterLibraryAdd(_ref);
+        return null;
+      } catch (error) {
+        return error;
+      }
     } finally {
       activity.end(token);
     }
