@@ -14,9 +14,9 @@ list(APPEND FLUTTER_PLUGIN_LIST
   multiview_desktop
   music_kit
   permission_handler_windows
-  share_plus
   super_native_extensions
   url_launcher_windows
+  share_plus
   web_cookie_auth
   window_to_front
 )
