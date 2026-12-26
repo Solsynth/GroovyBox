@@ -58,105 +58,69 @@ Future<void> main() async {
   // the session evicting the images it just decoded.
   configureImageCache();
 
-  // Read once before the first frame: an offline launch must open in offline
-  // mode, not paint the online dashboard for a frame and then replace it.
-  // The provider keeps listening from here, so this is only the starting
-  // answer; a platform without the channel stays optimistically online.
-  final connectivity = Connectivity();
-  var initiallyOnline = true;
-  try {
-    // A platform whose radio takes a while to answer must not hold the first
-    // frame: the stream corrects the guess as soon as it reports.
-    final results = await connectivity.checkConnectivity().timeout(
-      const Duration(milliseconds: 500),
-    );
-    initiallyOnline = results.any(
-      (result) => result != ConnectivityResult.none,
-    );
-  } catch (error) {
-    debugPrint('[Network] Initial connectivity unavailable: $error');
-  }
-
-  // Reads the saved locale and the device locale from prefs before the first
-  // frame, so the first frame is already in the user's language.
-  await EasyLocalization.ensureInitialized();
-
   // libmpv has to be loaded before the first Player is constructed, which the
   // shell does as soon as it mounts.
   MediaKit.ensureInitialized();
 
-  // Configure mobile/desktop audio session category for background playback
-  // and system media focus before initializing AudioService.
-  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
-    try {
-      final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration.music());
-    } catch (error) {
-      debugPrint('[AudioSession] Pre-init error: $error');
-    }
-  }
+  // Everything the first frame needs is independent I/O, so it all starts at
+  // once: the window waits for the slowest read instead of their sum.
+  final connectivity = Connectivity();
+  final connectivityFuture = _initialConnectivity(connectivity);
+  final localizationFuture = EasyLocalization.ensureInitialized();
+  final prefsFuture = SharedPreferences.getInstance();
+  final libraryFuture = _openLibrary();
+  final localLibraryFuture = _resolveLocalLibraryPath();
+  final supportFuture = _resolveSupportDirectory();
+  final audioSessionFuture = _configureAudioSession();
+  final mockFuture = kMockMode ? MockAssets.prepare() : Future<void>.value();
 
   // The media session comes up before the UI: the platform can hand a media
   // button to an app whose first frame has not been drawn, and the handler has
   // to exist to take it. Playback attaches itself once the shell mounts.
-  final audioHandler = await AudioService.init(
-    builder: GroovyBoxAudioHandler.new,
-    config: AudioServiceConfig(
-      androidNotificationChannelId: 'dev.solsynth.rhythmBox.channel.audio',
-      // The channel name is what the OS settings screen shows. It is resolved
-      // before the widget tree exists, so the singleton translator is used;
-      // Android keeps the name from the first run anyway.
-      androidNotificationChannelName: 'notificationChannelName'.tr(),
-      // The status bar draws small icons as a tinted alpha mask, so the
-      // full-colour launcher icon would come out as a solid blob. The drawable
-      // is the same transparent mono note used for Android 13 themed icons.
-      androidNotificationIcon: 'drawable/ic_stat_groovy',
-      androidNotificationOngoing: true,
-      // Covers are served by the library at whatever size is asked for; the
-      // notification never needs more than a thumbnail.
-      artDownscaleWidth: 512,
-      artDownscaleHeight: 512,
-    ),
-  );
+  //
+  // Its channel name is translated and the audio session category has to be
+  // configured first, so it waits for those two reads and overlaps with the
+  // rest of the startup.
+  final audioHandlerFuture =
+      Future.wait([localizationFuture, audioSessionFuture]).then(
+        (_) => AudioService.init(
+          builder: GroovyBoxAudioHandler.new,
+          config: AudioServiceConfig(
+            androidNotificationChannelId:
+                'dev.solsynth.rhythmBox.channel.audio',
+            // The channel name is what the OS settings screen shows. It is resolved
+            // before the widget tree exists, so the singleton translator is used;
+            // Android keeps the name from the first run anyway.
+            androidNotificationChannelName: 'notificationChannelName'.tr(),
+            // The status bar draws small icons as a tinted alpha mask, so the
+            // full-colour launcher icon would come out as a solid blob. The drawable
+            // is the same transparent mono note used for Android 13 themed icons.
+            androidNotificationIcon: 'drawable/ic_stat_groovy',
+            androidNotificationOngoing: true,
+            // Covers are served by the library at whatever size is asked for; the
+            // notification never needs more than a thumbnail.
+            artDownscaleWidth: 512,
+            artDownscaleHeight: 512,
+          ),
+        ),
+      );
 
-  // The local library is opened before the first frame for the same reason
-  // prefs are: the player records a play as soon as a track starts, and a
-  // database still opening would surface as a stutter on the first song. The
-  // first query runs here on purpose — drift opens lazily, so a file the
-  // platform refuses would otherwise only surface as a failed write mid-song.
-  // A machine that refuses the file still plays: it just keeps no history and
-  // asks the network for lyrics every time.
-  if (kMockMode) {
-    await MockAssets.prepare();
-  }
-
-  LibraryDatabase? library;
-  if (!kMockMode) {
-    try {
-      library = LibraryDatabase();
-      await library.customSelect('SELECT 1').getSingle();
-    } catch (error) {
-      debugPrint('[Library] Database unavailable: $error');
-      library = null;
-    }
-  }
-  final prefs = await SharedPreferences.getInstance();
+  // Read once before the first frame: an offline launch must open in offline
+  // mode, not paint the online dashboard for a frame and then replace it.
+  // The provider keeps listening from here, so this is only the starting
+  // answer; a platform without the channel stays optimistically online.
+  final initiallyOnline = await connectivityFuture;
+  final prefs = await prefsFuture;
+  final library = await libraryFuture;
+  final localLibraryPath = await localLibraryFuture;
+  final support = await supportFuture;
+  final audioHandler = await audioHandlerFuture;
+  await mockFuture;
 
   // The plugin runtime resolves its own translation tables before the first
   // frame, so the saved language has to be known here rather than only once
   // the widget tree mounts.
   currentAppLocaleTag = _startupLocaleTag(prefs);
-
-  // Imported files live in the app's own support directory. Resolving it
-  // before the first frame keeps the local library synchronous to read, like
-  // the database; a platform that refuses it still runs, just without local
-  // files.
-  String? localLibraryPath;
-  try {
-    localLibraryPath = await localMusicDirectory();
-  } catch (error) {
-    debugPrint('[Library] Local music directory unavailable: $error');
-  }
 
   // Downloads live under the same support directory as imports, in a folder
   // of their own: a machine that refuses one still runs, just without
@@ -164,17 +128,15 @@ Future<void> main() async {
   // so an app that never downloads writes nothing.
   String? downloadPath;
   String? artCachePath;
-  try {
-    final support = await getApplicationSupportDirectory();
+  if (support != null) {
     downloadPath = p.join(support.path, kDownloadDirectory);
     artCachePath = p.join(support.path, kArtworkCacheDirectory);
-  } catch (error) {
-    debugPrint('[Downloads] Download directory unavailable: $error');
   }
-  // User-installed library plugins, before the first frame: a connected
-  // plugin's rows are stored configs, and the sources they resolve to have to
-  // exist by the time the shell reads the library list.
-  await (PluginHost.instance ??= PluginHost()).boot();
+
+  // The host is installed before the container so plugin-backed configs
+  // resolve to a source from the first build; its runtime boots after the
+  // first frame, and the source list rebuilds when it finishes.
+  final pluginHost = PluginHost.instance ??= PluginHost();
 
   // Owned here rather than by `ProviderScope` so the launch-time update check
   // can read it without a widget: the check runs while the shell is still
@@ -197,10 +159,14 @@ Future<void> main() async {
 
   // Existing imports were written before a Local Files library was a stored
   // connection. Adopt them into one now, once, so an upgrade keeps the songs
-  // the user already imported.
-  if (!kMockMode) {
-    await _migrateLegacyLocalLibrary(container, library, localLibraryPath);
-  }
+  // the user already imported. The native menu context is independent of it
+  // and must be ready before the first context-menu widget mounts; the two
+  // run together.
+  await Future.wait([
+    if (!kMockMode)
+      _migrateLegacyLocalLibrary(container, library, localLibraryPath),
+    ensureNativeContextMenuReady(),
+  ]);
 
   // One widget tree and one provider container for every desktop window: the
   // mini player reads the same playback, library and account providers as the
@@ -215,9 +181,6 @@ Future<void> main() async {
       child: child,
     ),
   );
-
-  // Must finish before the first ContextMenuWidget mounts; see the helper.
-  await ensureNativeContextMenuReady();
 
   if (DesktopWindowFrame.isPlatformDesktop) {
     runMultiApp(
@@ -244,6 +207,13 @@ Future<void> main() async {
     runApp(root(const GroovyBoxApp()));
   }
 
+  // The plugin runtime is the slowest startup step and nothing on the first
+  // frame needs it: boot it once the window is on screen. The source list
+  // watches the host, so plugin-backed libraries appear as soon as it lands.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(pluginHost.boot());
+  });
+
   // Check existing downloads for missing lyrics in the background. Also
   // initializes the keepAlive controller so reconnecting later triggers a
   // check automatically.
@@ -261,6 +231,77 @@ Future<void> main() async {
         resolveContext: () => appNavigatorContext(container),
       ),
     );
+  }
+}
+
+/// The starting connectivity answer, bounded so a slow radio cannot hold the
+/// first frame: the stream corrects the guess as soon as it reports.
+Future<bool> _initialConnectivity(Connectivity connectivity) async {
+  try {
+    final results = await connectivity.checkConnectivity().timeout(
+      const Duration(milliseconds: 500),
+    );
+    return results.any((result) => result != ConnectivityResult.none);
+  } catch (error) {
+    debugPrint('[Network] Initial connectivity unavailable: $error');
+    return true;
+  }
+}
+
+/// Opens the local library before the first frame for the same reason prefs
+/// are: the player records a play as soon as a track starts, and a database
+/// still opening would surface as a stutter on the first song. The first query
+/// runs here on purpose — drift opens lazily, so a file the platform refuses
+/// would otherwise only surface as a failed write mid-song. A machine that
+/// refuses the file still plays: it just keeps no history and asks the network
+/// for lyrics every time.
+Future<LibraryDatabase?> _openLibrary() async {
+  if (kMockMode) return null;
+  try {
+    final library = LibraryDatabase();
+    await library.customSelect('SELECT 1').getSingle();
+    return library;
+  } catch (error) {
+    debugPrint('[Library] Database unavailable: $error');
+    return null;
+  }
+}
+
+/// Imported files live in the app's own support directory. Resolving it
+/// before the first frame keeps the local library synchronous to read, like
+/// the database; a platform that refuses it still runs, just without local
+/// files.
+Future<String?> _resolveLocalLibraryPath() async {
+  try {
+    return await localMusicDirectory();
+  } catch (error) {
+    debugPrint('[Library] Local music directory unavailable: $error');
+    return null;
+  }
+}
+
+/// The support directory downloads and covers live under. A platform that
+/// refuses it still runs, just without offline copies.
+Future<Directory?> _resolveSupportDirectory() async {
+  try {
+    return await getApplicationSupportDirectory();
+  } catch (error) {
+    debugPrint('[Downloads] Download directory unavailable: $error');
+    return null;
+  }
+}
+
+/// Configures the mobile/desktop audio session category for background
+/// playback and system media focus before initializing AudioService.
+Future<void> _configureAudioSession() async {
+  if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+    return;
+  }
+  try {
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
+  } catch (error) {
+    debugPrint('[AudioSession] Pre-init error: $error');
   }
 }
 

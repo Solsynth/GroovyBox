@@ -266,9 +266,22 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
 
   @override
   Widget build(BuildContext context) {
-    // The dock is the one widget that *should* repaint every tick, so it
-    // watches the whole transport. Nothing above it does.
-    final playback = ref.watch(playbackProvider);
+    // The dock's own chrome changes with the track, the transport state and
+    // the queue — never with the position tick. The scrubber and the narrow
+    // position label watch that tick themselves, so a second of playback does
+    // not rebuild the capsule, its artwork or its controls.
+    final playback = ref.watch(
+      playbackProvider.select(
+        (state) => (
+          current: state.current,
+          playing: state.playing,
+          preparing: state.preparing,
+          duration: state.duration,
+          queueLength: state.queue.length,
+          shuffle: state.shuffle,
+        ),
+      ),
+    );
     // The capsule holds the last song while it folds away, the way a sheet
     // holds its panel — so which song is on show is settled here and the
     // fold itself by the controller.
@@ -291,10 +304,6 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
     final duration = playback.duration != Duration.zero
         ? playback.duration
         : song?.duration ?? Duration.zero;
-    final maxMs = duration.inMilliseconds.toDouble();
-    final positionMs = playback.position.inMilliseconds
-        .clamp(0, duration.inMilliseconds)
-        .toDouble();
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: kChromeGutter),
@@ -407,42 +416,14 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                             // whole library name beside a
                                             // title costs the title its room.
                                             Expanded(
-                                              child: Text(
-                                                switch (_shownSheet) {
-                                                  _DockSheet.lyrics =>
-                                                    'lyricsTitle'.tr(),
-                                                  _DockSheet.queue =>
-                                                    queueSummary(
-                                                      playback.queue.length,
-                                                      playback.shuffle,
-                                                    ),
-                                                  // A narrow window has no
-                                                  // scrubber, so the position
-                                                  // keeps its place here.
-                                                  _DockSheet.none => [
-                                                    ?playingSourceLabel(
-                                                      ref,
-                                                      song,
-                                                    ),
-                                                    if (wide)
-                                                      song.playing.subtitle
-                                                    else
-                                                      'formatPositionOfDuration'
-                                                          .tr(
-                                                            args: [
-                                                              formatDuration(
-                                                                playback
-                                                                    .position,
-                                                              ),
-                                                              formatDuration(
-                                                                duration,
-                                                              ),
-                                                            ],
-                                                          ),
-                                                  ].join(' · '),
-                                                },
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
+                                              child: _DockSubtitle(
+                                                sheet: _shownSheet,
+                                                song: song,
+                                                wide: wide,
+                                                duration: duration,
+                                                queueLength:
+                                                    playback.queueLength,
+                                                shuffle: playback.shuffle,
                                                 style: theme.textTheme.bodySmall
                                                     ?.copyWith(
                                                       color: colorScheme
@@ -458,29 +439,13 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                 ),
                                 if (wide) ...[
                                   const SizedBox(width: SolSpace.md),
-                                  Text(
-                                    formatDuration(playback.position),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
                                   Expanded(
-                                    child: Slider(
-                                      value: positionMs,
-                                      max: maxMs <= 0 ? 1 : maxMs,
-                                      onChanged: maxMs <= 0
-                                          ? null
-                                          : (value) => controller.seek(
-                                              Duration(
-                                                milliseconds: value.round(),
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                  Text(
-                                    formatDuration(duration),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
+                                    child: _DockScrubber(
+                                      duration: duration,
+                                      labelStyle: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
                                     ),
                                   ),
                                   const SizedBox(width: SolSpace.sm),
@@ -584,6 +549,100 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The dock's second line: what the sheet is showing, or the library and
+/// position of the current track.
+///
+/// Watches the position tick only when the narrow layout actually prints it,
+/// so the wide layout's subtitle does not rebuild once a second.
+class _DockSubtitle extends ConsumerWidget {
+  final _DockSheet sheet;
+  final LibrarySong song;
+  final bool wide;
+  final Duration duration;
+  final int queueLength;
+  final bool shuffle;
+  final TextStyle? style;
+
+  const _DockSubtitle({
+    required this.sheet,
+    required this.song,
+    required this.wide,
+    required this.duration,
+    required this.queueLength,
+    required this.shuffle,
+    required this.style,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final position = !wide && sheet == _DockSheet.none
+        ? ref.watch(playbackProvider.select((state) => state.position))
+        : null;
+    final text = switch (sheet) {
+      _DockSheet.lyrics => 'lyricsTitle'.tr(),
+      _DockSheet.queue => queueSummary(queueLength, shuffle),
+      // A narrow window has no scrubber, so the position keeps its place here.
+      _DockSheet.none => [
+        ?playingSourceLabel(ref, song),
+        if (wide)
+          song.playing.subtitle
+        else
+          'formatPositionOfDuration'.tr(
+            args: [
+              formatDuration(position ?? Duration.zero),
+              formatDuration(duration),
+            ],
+          ),
+      ].join(' · '),
+    };
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+}
+
+/// The wide layout's position, scrubber and duration.
+///
+/// Its own consumer so the position tick repaints the slider and two labels
+/// rather than the whole capsule.
+class _DockScrubber extends ConsumerWidget {
+  final Duration duration;
+  final TextStyle? labelStyle;
+
+  const _DockScrubber({required this.duration, required this.labelStyle});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final position = ref.watch(
+      playbackProvider.select((state) => state.position),
+    );
+    final controller = ref.read(playbackProvider.notifier);
+    final maxMs = duration.inMilliseconds.toDouble();
+    final positionMs = position.inMilliseconds
+        .clamp(0, duration.inMilliseconds)
+        .toDouble();
+    return Row(
+      children: [
+        Text(formatDuration(position), style: labelStyle),
+        Expanded(
+          child: Slider(
+            value: positionMs,
+            max: maxMs <= 0 ? 1 : maxMs,
+            onChanged: maxMs <= 0
+                ? null
+                : (value) =>
+                      controller.seek(Duration(milliseconds: value.round())),
+          ),
+        ),
+        Text(formatDuration(duration), style: labelStyle),
+      ],
     );
   }
 }

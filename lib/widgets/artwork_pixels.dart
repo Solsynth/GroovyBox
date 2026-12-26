@@ -97,7 +97,8 @@ final artworkPixelsProvider = FutureProvider.autoDispose
       }
       final source = ref.watch(librarySourceByIdProvider)[handle.sourceId];
       if (source == null) return null;
-      final direct = source.artworkUri(artId, size: handle.size);
+      final size = artworkBucketFor(handle.size);
+      final direct = source.artworkUri(artId, size: size);
       if (direct == null) return null;
       if (direct.isScheme('file')) {
         return ArtworkFile(File(direct.toFilePath()));
@@ -108,11 +109,7 @@ final artworkPixelsProvider = FutureProvider.autoDispose
       // not a fallback here: painting it would put the network back on the
       // first frame of every cached page.
       if (!ref.watch(networkStatusProvider)) {
-        final exact = await cache?.existing(
-          handle.sourceId,
-          artId,
-          handle.size,
-        );
+        final exact = await cache?.existing(handle.sourceId, artId, size);
         if (exact != null) return ArtworkFile(exact);
         // Another surface may have kept this cover at a size of its own — the
         // dashboard's card, the dock's sleeve — and the player asks for a
@@ -121,7 +118,7 @@ final artworkPixelsProvider = FutureProvider.autoDispose
         final any = await cache?.existingAnySize(
           handle.sourceId,
           artId,
-          preferredSize: handle.size,
+          preferredSize: size,
         );
         return any == null ? null : ArtworkFile(any);
       }
@@ -133,7 +130,7 @@ final artworkPixelsProvider = FutureProvider.autoDispose
         artworkFileProvider((
           sourceId: handle.sourceId,
           artId: artId,
-          size: handle.size,
+          size: size,
         )).future,
       );
       // The cache answered nothing — the download failed — but the URL is

@@ -73,7 +73,7 @@ class LibraryArtwork extends ConsumerWidget {
       return _Art(
         sourceId: sourceId,
         artId: artId,
-        pixels: pixelSize ?? pixelsFor(longest!, dpr),
+        pixels: artworkBucketFor(pixelSize ?? pixelsFor(longest!, dpr)),
         width: size ?? width,
         height: size ?? height,
         radius: radius,
@@ -96,7 +96,7 @@ class LibraryArtwork extends ConsumerWidget {
           artId: artId,
           pixels: scale == null
               ? _defaultPixels
-              : _clampPixels(_quantize((scale * dpr).round())),
+              : artworkBucketFor((scale * dpr).round()),
           width: null,
           height: null,
           radius: radius,
@@ -107,33 +107,17 @@ class LibraryArtwork extends ConsumerWidget {
     );
   }
 
-  /// Rounds a request up to a bucket wide enough that ordinary layout changes
-  /// stay inside one URL. Covers are stored in the low hundreds of pixels, so
-  /// the rounding costs no visible detail.
-  static int _quantize(int pixels) {
-    final step = pixels < 256
-        ? 64
-        : pixels < 768
-        ? 128
-        : 256;
-    return ((pixels + step - 1) ~/ step) * step;
-  }
-
-  /// Covers are stored in the low hundreds of pixels; past roughly a retina
-  /// player cover there is nothing left to fetch.
-  static int _clampPixels(int pixels) => pixels.clamp(64, 1600);
-
-  /// The pixels an explicitly sized cover asks for, as this widget computes
-  /// them. A prefetcher uses this so warming fills the same cache entry the
-  /// tile will later read instead of minting a second size.
+  /// The pixels an explicitly sized cover asks for: the canonical bucket
+  /// covering the painted size. A prefetcher uses this so warming fills the
+  /// same cache entry the tile will later read instead of minting a second
+  /// size.
   static int pixelsFor(double logicalSize, double devicePixelRatio) =>
-      _clampPixels((logicalSize * devicePixelRatio).round());
+      artworkBucketFor((logicalSize * devicePixelRatio).round());
 
-  /// Like [pixelsFor], but rounded up to the same coarse bucket used by
-  /// unconstrained covers so animating or resizing a box does not mint a new
-  /// request on every pixel.
+  /// Kept for callers that used the old quantized spelling; both now round to
+  /// the same canonical buckets.
   static int quantizedPixelsFor(double logicalSize, double devicePixelRatio) =>
-      _clampPixels(_quantize((logicalSize * devicePixelRatio).round()));
+      pixelsFor(logicalSize, devicePixelRatio);
 }
 
 /// Last resolved cover per `(sourceId, artId)` across the process.
@@ -196,6 +180,9 @@ void warmArtwork(
   final cache = ref.read(artworkCacheProvider);
   if (cache == null) return;
   final sources = ref.read(librarySourceByIdProvider);
+  // The cache stores covers in canonical buckets; warming the same bucket the
+  // tile will ask for is what makes the warmed file the one it reads.
+  final bucket = artworkBucketFor(size);
 
   final jobs = <Future<File?> Function()>[];
   for (final handle in handles) {
@@ -206,17 +193,19 @@ void warmArtwork(
     if (artId == null || artId.isEmpty) continue;
     final source = sources[sourceId];
     if (source == null) continue;
-    final uri = source.artworkUri(artId, size: size);
+    final uri = source.artworkUri(artId, size: bucket);
     // A local file is already on the device; only a networked cover needs a
     // cache entry.
     if (uri == null || uri.isScheme('file')) continue;
     final key =
-        '${ArtworkCache.generation}\u0000$sourceId\u0000$artId\u0000$size';
+        '${ArtworkCache.generation}\u0000$sourceId\u0000$artId\u0000$bucket';
     if (!_warmedArtwork.add(key)) continue;
     if (_warmedArtwork.length > _kWarmedArtworkLimit) {
       _warmedArtwork.remove(_warmedArtwork.first);
     }
-    jobs.add(() => cache.resolve(sourceId, artId, size: size, uri: () => uri));
+    jobs.add(
+      () => cache.resolve(sourceId, artId, size: bucket, uri: () => uri),
+    );
   }
   if (jobs.isNotEmpty) unawaited(cache.warmJobs(jobs));
 }

@@ -32,6 +32,23 @@ part 'artwork_cache.g.dart';
 /// Where covers live, under the app's support directory.
 const kArtworkCacheDirectory = 'art_cache';
 
+/// The pixel sizes a cover is stored at.
+///
+/// Every request is rounded up to the smallest bucket that covers it, so a
+/// row asking for 88 px and a dock asking for 96 px share one file instead of
+/// minting a download each. Four buckets cover the range a cover is painted
+/// at: a thumbnail, a grid tile, a player cover and a full-window backdrop.
+const List<int> kArtworkSizeBuckets = [128, 256, 512, 1024];
+
+/// The bucket [pixels] is stored at: the smallest bucket that covers it,
+/// capped at the largest.
+int artworkBucketFor(int pixels) {
+  for (final bucket in kArtworkSizeBuckets) {
+    if (pixels <= bucket) return bucket;
+  }
+  return kArtworkSizeBuckets.last;
+}
+
 /// One cached cover.
 class CachedArtwork {
   final File file;
@@ -46,11 +63,21 @@ class CachedArtwork {
 
 /// The disk half of image loading.
 class ArtworkCache {
-  ArtworkCache({required this.directory, Dio? dio}) : _dio = dio ?? Dio();
+  ArtworkCache({
+    required this.directory,
+    Dio? dio,
+    this.maxBytes = defaultMaxBytes,
+  }) : _dio = dio ?? Dio();
+
+  /// How much disk the cover folder may take before the least recently used
+  /// entries are deleted. Large enough to keep a library's covers across
+  /// sessions, bounded so a long-lived install cannot grow without limit.
+  static const int defaultMaxBytes = 384 * 1024 * 1024;
 
   /// Absolute path of the cover folder.
   final String directory;
   final Dio _dio;
+  final int maxBytes;
 
   /// Fetches in flight, keyed the same way as the files: two widgets asking
   /// for one cover share one download.
@@ -61,14 +88,19 @@ class ArtworkCache {
   final Map<String, Future<Set<int>>> _sizesByHandle = {};
   static const int _maxTrackedHandles = 256;
 
-  /// Names currently in [directory], read once and kept in step with the
-  /// downloads this cache writes.
-  Set<String>? _fileNames;
+  /// Names currently in [directory] and their sizes, least recently used
+  /// first. Read once from the folder and kept in step with every write, hit
+  /// and eviction this cache performs.
+  Map<String, int>? _entries;
+  Future<void>? _loading;
 
-  /// The range a cover can have been requested at: every caller clamps its
-  /// pixel request before it reaches this cache.
-  static const int _minPixels = 64;
-  static const int _maxPixels = 1600;
+  /// Bumped by [clear] so a folder scan that was already running cannot put
+  /// deleted files back into [_entries].
+  int _loadGeneration = 0;
+
+  /// Serializes eviction: two downloads finishing together must not both
+  /// decide the folder is over the cap and delete each other's newest file.
+  Future<void> _eviction = Future<void>.value();
 
   /// Bumped whenever [clear] deletes the folder.
   ///
@@ -80,8 +112,11 @@ class ArtworkCache {
   /// The file for one art handle, if it is already on disk.
   Future<File?> existing(String sourceId, String? artId, int size) async {
     if (artId == null || artId.isEmpty) return null;
-    final file = File(p.join(directory, _name(sourceId, artId, size)));
-    return await file.exists() ? file : null;
+    final name = _name(sourceId, artId, artworkBucketFor(size));
+    final file = File(p.join(directory, name));
+    if (!await file.exists()) return null;
+    _touch(name);
+    return file;
   }
 
   /// A copy of one handle this device kept at any size.
@@ -99,17 +134,20 @@ class ArtworkCache {
     if (artId == null || artId.isEmpty) return null;
     final sizes = await _sizesOf(sourceId, artId);
     if (sizes.isEmpty) return null;
-    final size = _closestSize(sizes, preferredSize);
-    final file = File(p.join(directory, _name(sourceId, artId, size)));
-    return await file.exists() ? file : null;
+    final size = _closestSize(sizes, artworkBucketFor(preferredSize));
+    final name = _name(sourceId, artId, size);
+    final file = File(p.join(directory, name));
+    if (!await file.exists()) return null;
+    _touch(name);
+    return file;
   }
 
   /// Every size this folder holds for one handle.
   ///
   /// The size is part of the name, not a folder, so the answer is a probe of
-  /// the range a cover is requested at against the folder's own listing. It is
-  /// kept per handle and per process: the player asks for one picture at two
-  /// sizes (the cover and its blurred field) and its dock asks again.
+  /// the four canonical buckets against the folder's own listing. It is kept
+  /// per handle and per process: the player asks for one picture at two sizes
+  /// (the cover and its blurred field) and its dock asks again.
   Future<Set<int>> _sizesOf(String sourceId, String artId) {
     final key = '$sourceId\u0000$artId';
     final existing = _sizesByHandle[key];
@@ -118,24 +156,49 @@ class ArtworkCache {
       _sizesByHandle.remove(_sizesByHandle.keys.first);
     }
     return _sizesByHandle[key] = () async {
-      final names = await _names();
-      final sizes = <int>{};
-      for (var size = _minPixels; size <= _maxPixels; size++) {
-        if (names.contains(_name(sourceId, artId, size))) sizes.add(size);
-      }
-      return sizes;
+      final names = await _files();
+      return {
+        for (final size in kArtworkSizeBuckets)
+          if (names.containsKey(_name(sourceId, artId, size))) size,
+      };
     }();
   }
 
-  Future<Set<String>> _names() async {
-    final known = _fileNames;
+  /// The folder's files and their sizes, least recently used first.
+  ///
+  /// Read once from disk (ordered by modification time, the only recency a
+  /// previous session left behind) and then maintained in memory.
+  Future<Map<String, int>> _files() async {
+    final known = _entries;
     if (known != null) return known;
-    final names = <String>{};
+    final loading = _loading ??= _load();
+    await loading;
+    return _entries ??= <String, int>{};
+  }
+
+  Future<void> _load() async {
+    final generation = _loadGeneration;
+    final entries = <String, int>{};
     try {
       final handle = Directory(directory);
       if (await handle.exists()) {
+        final found = <({String name, int bytes, DateTime modified})>[];
         await for (final entry in handle.list()) {
-          if (entry is File) names.add(p.basename(entry.path));
+          if (entry is! File) continue;
+          final name = p.basename(entry.path);
+          // A half-written cover is not a cache entry; the download that owns
+          // it renames it into place when it is complete.
+          if (name.endsWith('.part')) continue;
+          try {
+            final stat = await entry.stat();
+            found.add((name: name, bytes: stat.size, modified: stat.modified));
+          } catch (_) {
+            // A file deleted mid-scan contributes nothing.
+          }
+        }
+        found.sort((a, b) => a.modified.compareTo(b.modified));
+        for (final file in found) {
+          entries[file.name] = file.bytes;
         }
       }
     } catch (error) {
@@ -143,7 +206,47 @@ class ArtworkCache {
       // top of it; the caller keeps its placeholder.
       debugPrint('[Artwork] Could not read the cover folder: $error');
     }
-    return _fileNames = names;
+    if (generation != _loadGeneration) return;
+    _entries = entries;
+    _loading = null;
+    // A folder left over the cap by an older build is trimmed once, in the
+    // background, rather than waiting for the next download to notice.
+    var total = 0;
+    for (final bytes in entries.values) {
+      total += bytes;
+    }
+    if (total > maxBytes) unawaited(_evict());
+  }
+
+  /// Marks [name] as the most recently used entry.
+  ///
+  /// Synchronous once the folder has been read, so a cache hit never waits on
+  /// a directory scan to hand its file back.
+  void _touch(String name) {
+    final files = _entries;
+    if (files != null) {
+      final bytes = files.remove(name);
+      if (bytes != null) {
+        files[name] = bytes;
+        return;
+      }
+    }
+    unawaited(_touchLoaded(name));
+  }
+
+  Future<void> _touchLoaded(String name) async {
+    final files = await _files();
+    final bytes = files.remove(name);
+    if (bytes != null) {
+      files[name] = bytes;
+      return;
+    }
+    try {
+      final file = File(p.join(directory, name));
+      if (await file.exists()) files[name] = await file.length();
+    } catch (_) {
+      // A file that vanished is not worth tracking.
+    }
   }
 
   static int _closestSize(Set<int> sizes, int preferred) {
@@ -171,11 +274,12 @@ class ArtworkCache {
     required Uri? Function() uri,
   }) async {
     if (artId == null || artId.isEmpty) return null;
-    final cached = await existing(sourceId, artId, size);
+    final bucket = artworkBucketFor(size);
+    final cached = await existing(sourceId, artId, bucket);
     if (cached != null) return cached;
     final url = uri();
     if (url == null) return null;
-    final name = _name(sourceId, artId, size);
+    final name = _name(sourceId, artId, bucket);
     return _running
         .putIfAbsent(name, () => _download(name, url, label: artId))
         .then((file) {
@@ -194,8 +298,11 @@ class ArtworkCache {
   /// share the folder and the in-flight map with covers: one cache to clear,
   /// one place a download can be deduplicated.
   Future<File?> existingUrl(Uri url) async {
-    final file = File(p.join(directory, _urlName(url)));
-    return await file.exists() ? file : null;
+    final name = _urlName(url);
+    final file = File(p.join(directory, name));
+    if (!await file.exists()) return null;
+    _touch(name);
+    return file;
   }
 
   /// The file for one remote image URL: from disk when present, otherwise
@@ -267,13 +374,53 @@ class ArtworkCache {
       final partial = File('${file.path}.part');
       await partial.writeAsBytes(bytes, flush: true);
       await partial.rename(file.path);
-      _fileNames?.add(name);
+      final files = await _files();
+      files.remove(name);
+      files[name] = bytes.length;
+      await _evict(keep: name);
       return file;
     } catch (error) {
       debugPrint('[Artwork] Could not read image for $label: $error');
       return null;
     } finally {
       _running.remove(name);
+    }
+  }
+
+  /// Deletes the least recently used covers until the folder fits [maxBytes].
+  ///
+  /// The entry just written is never a candidate, nor is one whose download
+  /// is still in flight: evicting either would throw away work the caller is
+  /// about to paint.
+  Future<void> _evict({String? keep}) {
+    final next = _eviction.then((_) => _evictNow(keep: keep));
+    _eviction = next.catchError((Object error) {
+      debugPrint('[Artwork] Could not trim the cover cache: $error');
+    });
+    return _eviction;
+  }
+
+  Future<void> _evictNow({String? keep}) async {
+    final files = await _files();
+    var total = 0;
+    for (final bytes in files.values) {
+      total += bytes;
+    }
+    if (total <= maxBytes) return;
+    final candidates = files.keys
+        .where((name) => name != keep && !_running.containsKey(name))
+        .toList();
+    for (final name in candidates) {
+      if (total <= maxBytes) break;
+      final bytes = files[name] ?? 0;
+      try {
+        final file = File(p.join(directory, name));
+        if (await file.exists()) await file.delete();
+        files.remove(name);
+        total -= bytes;
+      } catch (error) {
+        debugPrint('[Artwork] Could not evict $name: $error');
+      }
     }
   }
 
@@ -289,7 +436,9 @@ class ArtworkCache {
   /// Deletes every cached cover, for Settings.
   Future<void> clear() async {
     generation++;
-    _fileNames = <String>{};
+    _loadGeneration++;
+    _entries = <String, int>{};
+    _loading = null;
     _sizesByHandle.clear();
     final handle = Directory(directory);
     if (!await handle.exists()) return;
@@ -347,10 +496,11 @@ Future<File?> artworkFile(
   final cache = ref.watch(artworkCacheProvider);
   if (cache == null) return null;
   final source = ref.read(librarySourceByIdProvider)[art.sourceId];
+  final size = artworkBucketFor(art.size);
   return cache.resolve(
     art.sourceId,
     art.artId,
-    size: art.size,
-    uri: () => source?.artworkUri(art.artId, size: art.size),
+    size: size,
+    uri: () => source?.artworkUri(art.artId, size: size),
   );
 }

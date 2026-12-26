@@ -161,6 +161,53 @@ void main() {
     );
   });
 
+  test('requests round up to the canonical size buckets', () async {
+    final small = await cache.resolve(
+      'home',
+      'cover-3',
+      size: 88,
+      uri: () => Uri.parse('https://covers.example/small.png'),
+    );
+    final larger = await cache.resolve(
+      'home',
+      'cover-3',
+      size: 96,
+      uri: () => Uri.parse('https://covers.example/larger.png'),
+    );
+
+    expect(larger!.path, small!.path);
+    expect(adapter.requests, hasLength(1));
+    expect(await cache.existing('home', 'cover-3', 128), isNotNull);
+    expect(await cache.existing('home', 'cover-3', 256), isNull);
+  });
+
+  test(
+    'the least recently used covers are evicted past the size cap',
+    () async {
+      final capped = ArtworkCache(
+        directory: directory.path,
+        dio: Dio()..httpClientAdapter = adapter,
+        maxBytes: _png.length * 2,
+      );
+      final one = Uri.parse('https://covers.example/one.png');
+      final two = Uri.parse('https://covers.example/two.png');
+      final three = Uri.parse('https://covers.example/three.png');
+
+      final first = await capped.resolveUrl(one);
+      final second = await capped.resolveUrl(two);
+      expect(await first!.exists(), isTrue);
+      expect(await second!.exists(), isTrue);
+
+      // Reading the first makes the second the least recently used.
+      expect(await capped.existingUrl(one), isNotNull);
+      final third = await capped.resolveUrl(three);
+
+      expect(await first.exists(), isTrue);
+      expect(await second.exists(), isFalse);
+      expect(await third!.exists(), isTrue);
+    },
+  );
+
   test('clear removes covers and URL images alike', () async {
     final cover = await cache.resolveUrl(Uri.parse('https://a/cover.png'));
     final url = await cache.resolveUrl(Uri.parse('https://a/avatar.png'));

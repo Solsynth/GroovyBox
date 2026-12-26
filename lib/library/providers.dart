@@ -161,6 +161,10 @@ List<LocalLibrarySource> localLibraries(Ref ref) {
 /// present.
 @Riverpod(keepAlive: true)
 List<LibrarySource> librarySources(Ref ref) {
+  // The plugin runtime boots after the first frame; watching its provider list
+  // rebuilds the sources when it finishes, so plugin-backed libraries appear
+  // without a restart.
+  ref.watch(pluginProvidersProvider);
   final cache = ref.watch(responseCacheProvider);
   return [
     for (final config in ref.watch(sourceStoreProvider))
