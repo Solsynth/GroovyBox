@@ -2,11 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 /// The app's mark, drawn from the icon itself.
 ///
-/// `assets/images/icon-rounded.png` is the identity: a white tile on the brand
-/// teal with the eighth note cut out of it. The app shows that artwork wherever
-/// it needs to say who it is, instead of a glyph borrowed from an icon font —
-/// a music-note symbol from a general-purpose set says "music", not
-/// "GroovyBox".
+/// `assets/images/icon-rounded.png` is the identity: a light gray rounded tile
+/// carrying the silver-haired listener with ram horns and headphones. The app
+/// shows that artwork wherever it needs to say who it is, instead of a glyph
+/// borrowed from an icon font.
 ///
 /// The image is cropped by the caller ([ClipRRect] or a size that matches the
 /// slot); the mark never re-rounds the tile, because the tile is the artwork.

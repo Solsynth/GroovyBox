@@ -67,9 +67,9 @@ class TrackSelection extends ChangeNotifier {
 ///
 /// The mode has one look: at rest every cover is muted with the app's own
 /// paper, so the list itself says "these are targets now", and a tick stamps
-/// the chosen ones with the brand teal and a check. Both states are drawn over
-/// the artwork rather than beside it, which is what keeps a long playlist from
-/// turning into a wall of ticks.
+/// the chosen ones with the brand light gray and a check. Both states are drawn
+/// over the artwork rather than beside it, which is what keeps a long playlist
+/// from turning into a wall of ticks.
 class SelectionCover extends StatelessWidget {
   final TrackSelection selection;
 
@@ -189,17 +189,10 @@ class SelectionLeading extends StatelessWidget {
             shape: BoxShape.circle,
             border: ticked
                 ? null
-                : Border.all(
-                    color: scheme.outlineVariant,
-                    width: 1.5,
-                  ),
+                : Border.all(color: scheme.outlineVariant, width: 1.5),
           ),
           child: ticked
-              ? Icon(
-                  Symbols.check_rounded,
-                  size: 14,
-                  color: scheme.onPrimary,
-                )
+              ? Icon(Symbols.check_rounded, size: 14, color: scheme.onPrimary)
               : null,
         ),
       ),

@@ -12,12 +12,12 @@ import 'package:groovy_box/core/brand.dart';
 // spacing or radius is not on this list, it is probably a one-off rather than
 // a system decision.
 //
-// Visual direction: "glacier paper". The app icon's teal seeds the scheme, so
-// the neutral ramp carries the brand's own cool hue instead of a generic
-// blue-gray; geometry is generous and rounded, and contrast comes from tone
-// and space rather than hard outlines. Typography is unchanged: Nunito stays
-// the app's only face, and the brand lives in the colour, the mark and the
-// spacing.
+// Visual direction: "silver paper". The app icon's light gray seeds the
+// scheme, so the neutral ramp follows the brand's own tone instead of a
+// generic blue-gray; geometry is generous and rounded, and contrast comes
+// from tone and space rather than hard outlines. Typography is unchanged:
+// Nunito stays the app's only face, and the brand lives in the colour, the
+// mark and the spacing.
 // ---------------------------------------------------------------------------
 
 /// Spacing scale, in logical pixels.
@@ -126,10 +126,10 @@ const _menuShape = RoundedRectangleBorder(borderRadius: SolRadius.menuRadius);
 
 const _cardShape = RoundedRectangleBorder(borderRadius: SolRadius.cardRadius);
 
-/// Default seed: the icon's own teal. Every neutral, the dark scheme and the
-/// fallback for dynamic colour derive from it, so the app looks like its mark
-/// on the first frame and in every window that has no cover to follow.
-const kDefaultSeedColor = kBrandTeal;
+/// Default seed: the icon's own light gray. Every neutral, the dark scheme and
+/// the fallback for dynamic colour derive from it, so the app looks like its
+/// mark on the first frame and in every window that has no cover to follow.
+const kDefaultSeedColor = kBrandLightGray;
 
 class ThemeSet {
   final ThemeData light;
@@ -146,11 +146,17 @@ ThemeSet createAppThemeSet({Color seedColor = kDefaultSeedColor}) {
 }
 
 ThemeData createAppTheme(Brightness brightness, Color seedColor) {
+  final seed = Hct.fromInt(seedColor.toARGB32());
   var colorScheme = ColorScheme.fromSeed(
     seedColor: seedColor,
     brightness: brightness,
+    // A gray seed is the brand itself, not a request for Material's fallback
+    // accent: start from the grayscale scheme so no role picks up a hue.
+    dynamicSchemeVariant: seed.chroma < 5
+        ? DynamicSchemeVariant.monochrome
+        : DynamicSchemeVariant.tonalSpot,
   );
-  colorScheme = _seedPaper(colorScheme, seedColor, brightness);
+  colorScheme = _seedPaper(colorScheme, seed, brightness);
 
   final baseTheme = ThemeData(
     useMaterial3: true,
@@ -593,18 +599,13 @@ ThemeData createAppTheme(Brightness brightness, Color seedColor) {
 
 /// Builds the neutral ramp for the app's paper look from the seed.
 ///
-/// Only the *ground* is rebuilt here: accent roles (primary, secondary,
-/// tertiary, error) are left exactly as the seed produced them. Tones are
-/// fixed to a soft, paper-like ramp while the hue and a trace of the seed's
-/// chroma are kept, so the icon's teal reads as glacier paper and a cover's
-/// clay as warm paper. A near-gray seed stays neutral instead of picking up
-/// a hue.
-ColorScheme _seedPaper(
-  ColorScheme scheme,
-  Color seedColor,
-  Brightness brightness,
-) {
-  final seed = Hct.fromInt(seedColor.toARGB32());
+/// Colored seeds keep the accent roles the scheme produced. A near-gray seed
+/// also gets neutral accents on Material's regular tones, so it stays gray
+/// instead of turning into Material's fallback hue or a black-and-white
+/// theme. Tones are fixed to a soft, paper-like ramp while the hue and a trace
+/// of the seed's chroma are kept, so the icon's light gray reads as neutral
+/// paper and a cover's clay as warm paper.
+ColorScheme _seedPaper(ColorScheme scheme, Hct seed, Brightness brightness) {
   // A near-gray seed is a deliberate choice: do not invent a hue for it.
   final hasHue = seed.chroma >= 5;
   final hue = hasHue ? seed.hue : 0.0;
@@ -615,7 +616,41 @@ ColorScheme _seedPaper(
       Color(Hct.from(hue, tint * tintScale, tone).toInt());
 
   final isDark = brightness == Brightness.dark;
+  final Color? primary = hasHue ? null : shade(isDark ? 80 : 40);
+  final Color? onPrimary = hasHue ? null : shade(isDark ? 20 : 100);
+  final Color? container = hasHue ? null : shade(isDark ? 30 : 90);
+  final Color? onContainer = hasHue ? null : shade(isDark ? 90 : 10);
+  final Color? fixed = hasHue ? null : shade(90);
+  final Color? fixedDim = hasHue ? null : shade(80);
+  final Color? onFixed = hasHue ? null : shade(10);
+  final Color? onFixedVariant = hasHue ? null : shade(30);
   return scheme.copyWith(
+    primary: primary,
+    onPrimary: onPrimary,
+    primaryContainer: container,
+    onPrimaryContainer: onContainer,
+    primaryFixed: fixed,
+    primaryFixedDim: fixedDim,
+    onPrimaryFixed: onFixed,
+    onPrimaryFixedVariant: onFixedVariant,
+    secondary: primary,
+    onSecondary: onPrimary,
+    secondaryContainer: container,
+    onSecondaryContainer: onContainer,
+    secondaryFixed: fixed,
+    secondaryFixedDim: fixedDim,
+    onSecondaryFixed: onFixed,
+    onSecondaryFixedVariant: onFixedVariant,
+    tertiary: primary,
+    onTertiary: onPrimary,
+    tertiaryContainer: container,
+    onTertiaryContainer: onContainer,
+    tertiaryFixed: fixed,
+    tertiaryFixedDim: fixedDim,
+    onTertiaryFixed: onFixed,
+    onTertiaryFixedVariant: onFixedVariant,
+    inversePrimary: hasHue ? null : shade(isDark ? 40 : 80),
+    surfaceTint: primary,
     surface: shade(isDark ? 7.5 : 97.5, 0.7),
     surfaceDim: shade(isDark ? 5 : 87),
     surfaceBright: shade(isDark ? 25 : 99, 0.5),

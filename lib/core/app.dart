@@ -472,7 +472,7 @@ class PlayerTuningController extends Notifier<PlayerTuning> {
 /// Whether the playing track's cover colours the window.
 ///
 /// On by default: it is what makes the player feel like it belongs to the
-/// album. Off restores the app's own teal seed everywhere.
+/// album. Off restores the app's own light gray seed everywhere.
 @Riverpod(keepAlive: true)
 class DynamicColorEnabled extends Notifier<bool> {
   @override
