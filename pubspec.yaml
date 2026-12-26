@@ -51,7 +51,7 @@ dependencies:
   crypto: ^3.0.8
   # Marketplace packages arrive as ZIPs while the plugin runtime installs
   # folders, so the download is unpacked before it reaches the registry.
-  archive: ^4.8.0
+  archive: ^4.8.1
   cupertino_ui: ^1.1.8
   audio_service: ^0.18.19
   audio_session: ^0.2.4
@@ -131,9 +131,11 @@ dev_dependencies:
   msix: ^3.18.0
   drift_dev: ^2.36.0
 
-# solsynth_express's island_ui_foundation dependency pins window_manager from a
-# fork (0.5.x API). This app is on 0.6.0 and only imports the package's
-# data layer, which never touches window_manager, so the hosted version wins.
+# solsynth_express's island_ui_foundation pins window_manager from a 0.5.x fork
+# and is written against that API. GroovyBox does not use window_manager
+# directly (desktop windows go through multiview_desktop), so the fork wins;
+# overriding it with hosted 0.6+/0.7 breaks both island_ui_foundation's
+# compile and nativeapi (0.5.x uses VM APIs removed in Dart 3.14).
 dependency_overrides:
   # libmpv rebuilt with the loudnorm filter family enabled (upstream ships
   # only equalizer+overlay, so loudness normalization cannot initialize and
@@ -146,7 +148,6 @@ dependency_overrides:
     path: third_party/media_kit_libs_macos_audio
   media_kit_libs_ios_audio:
     path: third_party/media_kit_libs_ios_audio
-  window_manager: ^0.6.0
   # super_context_menu 0.9.1 still declares device_info_plus <12 while the
   # update check moved to 13; the SDK-level read it uses is unchanged.
   device_info_plus: ^13.3.0

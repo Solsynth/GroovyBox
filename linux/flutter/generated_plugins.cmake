@@ -10,9 +10,11 @@ list(APPEND FLUTTER_PLUGIN_LIST
   media_kit_libs_linux
   multiview_desktop
   music_kit
+  screen_retriever_linux
   super_native_extensions
   url_launcher_linux
   web_cookie_auth
+  window_manager
   window_to_front
 )
 
