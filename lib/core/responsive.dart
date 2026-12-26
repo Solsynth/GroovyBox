@@ -70,8 +70,10 @@ EdgeInsets solContentPadding(
   required bool dockVisible,
 }) {
   final safeBottom = solDeviceBottomInset(context);
-  final dock = dockVisible ? kNowPlayingDockHeight + SolSpace.sm : 0.0;
-  final nav = isWideScreen(context) ? 0.0 : kBottomNavHeight + SolSpace.md;
+  final wide = isWideScreen(context);
+  final dockHeight = wide ? kNowPlayingDockWideHeight : kNowPlayingDockHeight;
+  final dock = dockVisible ? dockHeight + SolSpace.sm : 0.0;
+  final nav = wide ? 0.0 : kBottomNavHeight + SolSpace.md;
   return (
     inset: dock + nav + SolSpace.xl + safeBottom,
     barOffset: dock + nav + SolSpace.sm + safeBottom,
@@ -109,8 +111,13 @@ double solDeviceBottomInset(BuildContext context) {
   return MediaQueryData.fromView(view).viewPadding.bottom;
 }
 
-/// Height of the floating now-playing capsule's content box.
+/// Height of the floating now-playing capsule's content box on compact layouts.
 const double kNowPlayingDockHeight = 56.0;
+
+/// Height of the floating now-playing capsule's content box on wide / desktop
+/// layouts, giving the centerpiece artwork, copy and progress bar breathing
+/// room.
+const double kNowPlayingDockWideHeight = 68.0;
 
 /// Height of the floating tab capsule's content box.
 const double kBottomNavHeight = 56.0;

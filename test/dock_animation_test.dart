@@ -70,8 +70,9 @@ class _Playback extends Playback {
   Future<void> previous() async => previousCalls++;
 }
 
-/// The capsule's collapsed height.
-const _capsuleHeight = kNowPlayingDockHeight;
+/// The capsule's collapsed height on wide and narrow layouts.
+const _wideCapsuleHeight = kNowPlayingDockWideHeight;
+const _narrowCapsuleHeight = kNowPlayingDockHeight;
 
 Future<_Playback> _pumpDock(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1200, 900);
@@ -114,27 +115,23 @@ void main() {
   ) async {
     await _pumpDock(tester);
 
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Show queue'));
+    await tester.tap(find.byTooltip('Show queue'));
     await tester.pumpAndSettle();
     final open = tester.getSize(_capsule()).height;
-    expect(open, greaterThan(_capsuleHeight));
+    expect(open, greaterThan(_wideCapsuleHeight));
 
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Hide queue'));
+    await tester.tap(find.byTooltip('Hide queue'));
     // Pump 1 frame to start the fold, then 150ms partway into the 260ms reverse.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.byType(QueuePanel), findsOneWidget);
     final folding = tester.getSize(_capsule()).height;
     expect(folding, lessThan(open));
-    expect(folding, greaterThan(_capsuleHeight));
+    expect(folding, greaterThan(_wideCapsuleHeight));
 
     await tester.pumpAndSettle();
     expect(find.byType(QueuePanel), findsNothing);
-    expect(tester.getSize(_capsule()).height, closeTo(_capsuleHeight, 1));
+    expect(tester.getSize(_capsule()).height, closeTo(_wideCapsuleHeight, 1));
   });
 
   testWidgets('the dock folds away when the music stops instead of vanishing', (
@@ -142,7 +139,7 @@ void main() {
   ) async {
     final playback = await _pumpDock(tester);
     final dock = find.byType(NowPlayingDock);
-    expect(tester.getSize(dock).height, closeTo(_capsuleHeight, 1));
+    expect(tester.getSize(dock).height, closeTo(_wideCapsuleHeight, 1));
 
     playback.finishQueue();
     // The first frame only starts the fold's clock; a beat later the
@@ -151,7 +148,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(_capsule(), findsOneWidget);
     final folding = tester.getSize(dock).height;
-    expect(folding, lessThan(_capsuleHeight));
+    expect(folding, lessThan(_wideCapsuleHeight));
     expect(folding, greaterThan(0));
 
     await tester.pumpAndSettle();
@@ -187,10 +184,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     final rising = tester.getSize(dock).height;
     expect(rising, greaterThan(0));
-    expect(rising, lessThan(_capsuleHeight));
+    expect(rising, lessThan(_wideCapsuleHeight));
 
     await tester.pumpAndSettle();
-    expect(tester.getSize(dock).height, closeTo(_capsuleHeight, 1));
+    expect(tester.getSize(dock).height, closeTo(_wideCapsuleHeight, 1));
     expect(find.text('After the Rain'), findsOneWidget);
   });
 
@@ -198,9 +195,7 @@ void main() {
     tester,
   ) async {
     await _pumpDock(tester);
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Show queue'));
+    await tester.tap(find.byTooltip('Show queue'));
     await tester.pumpAndSettle();
     expect(find.byType(QueuePanel), findsOneWidget);
 
@@ -210,8 +205,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(QueuePanel), findsNothing);
-    expect(find.byTooltip('More'), findsNothing);
-    expect(tester.getSize(_capsule()).height, closeTo(_capsuleHeight, 1));
+    expect(find.byTooltip('Show queue'), findsNothing);
+    expect(tester.getSize(_capsule()).height, closeTo(_narrowCapsuleHeight, 1));
   });
 
   testWidgets('narrow dock uses left/right swipe gestures to skip songs', (

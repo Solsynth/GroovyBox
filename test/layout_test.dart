@@ -182,7 +182,7 @@ void main() {
       size: const Size(420, 780),
       dock: true,
     );
-    expect(find.byType(Slider), findsNothing);
+    expect(find.byKey(const Key('dock-progress-bar')), findsNothing);
 
     await _pump(
       tester,
@@ -190,7 +190,7 @@ void main() {
       size: const Size(1440, 900),
       dock: true,
     );
-    expect(find.byType(Slider), findsOneWidget);
+    expect(find.byKey(const Key('dock-progress-bar')), findsOneWidget);
   });
 
   testWidgets('dock offers lyrics and queue only where a panel fits', (

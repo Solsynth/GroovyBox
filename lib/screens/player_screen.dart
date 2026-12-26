@@ -72,7 +72,7 @@ const double _kTopInset = _kCornerInset + 48;
 /// The wide layout sizes the cover and the words against it, and its controls
 /// sit in that column. The compact page measures its own tail instead; this
 /// is the wide column's number.
-const double _kBodyTail = 300;
+const double _kBodyTail = 240;
 
 /// Narrowest the copy, scrubber and transport column gets before it spills.
 ///
@@ -146,7 +146,7 @@ double _transportHeight({bool compact = false}) =>
 /// Measured rather than assumed — a headline line, a body line and the gap
 /// between them — because the block is what the copy is allowed to take
 /// before the artwork above it gives way.
-const double _kCopyHeight = 92;
+const double _kCopyHeight = 72;
 
 /// The tail under the compact slot, in either arrangement.
 ///
@@ -161,6 +161,7 @@ _TailMetrics _coverTail(double textScale) {
   return (
     seek: seek,
     total:
+        SolSpace.lg +
         textScale * _kCopyHeight +
         SolSpace.sm +
         seek +
@@ -1130,9 +1131,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              // Its own screen comes before the level, so the
-                              // queue and lyric toggles keep the positions
-                              // they have always had.
                               if (videoAvailable)
                                 IconButton(
                                   tooltip: 'playerVideo'.tr(),
@@ -1143,27 +1141,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   ),
                                 ),
                               const VolumeButton(),
-                              // Only while the words are up: the way to replace
-                              // them belongs beside the view that is showing
-                              // them, not in a menu the user has to find. A
-                              // station has no lyric to replace.
-                              IconButton(
-                                tooltip: _view == _PlayerView.queue
-                                    ? 'playerQueueHide'.tr()
-                                    : 'playerQueueShow'.tr(),
-                                isSelected: _view == _PlayerView.queue,
-                                onPressed: () => _showView(_PlayerView.queue),
-                                icon: const Icon(Symbols.queue_music_rounded),
-                              ),
-                              IconButton(
-                                tooltip: _view == _PlayerView.lyrics
-                                    ? 'playerLyricsHide'.tr()
-                                    : 'playerLyricsShow'.tr(),
-                                isSelected: _view == _PlayerView.lyrics,
-                                onPressed: () => _showView(_PlayerView.lyrics),
-                                icon: const Icon(Symbols.lyrics_rounded),
-                              ),
                             ],
+                          ),
+                        ),
+                        // Lyrics and queue live together in a tonal capsule at
+                        // the bottom-right corner, keeping the top bar quiet
+                        // for window actions and volume.
+                        Positioned(
+                          bottom: _kCornerInset,
+                          right: _kCornerInset,
+                          child: _ViewSwitcherPill(
+                            view: _view,
+                            onSelect: _showView,
                           ),
                         ),
                       ] else
@@ -1589,31 +1578,31 @@ class _PageTail extends StatelessWidget {
     final textScale = MediaQuery.textScalerOf(context).textScaleFactor;
     final tail = _coverTail(textScale);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: textScale * _kCopyHeight,
-          child: Center(child: _TrackCopy(song: song, centered: true)),
-        ),
-        const SizedBox(height: SolSpace.sm),
-        // As wide as the artwork, so the column reads as one object: the
-        // square the cover paints is the square the controls span.
-        Center(
-          child: SizedBox(
-            width: width,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(height: tail.seek, child: scrubber),
-                const SizedBox(height: SolSpace.sm),
-                SizedBox(height: _transportHeight(), child: const Transport()),
-              ],
+    return Center(
+      child: SizedBox(
+        width: width,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: SolSpace.lg),
+            SizedBox(
+              height: textScale * _kCopyHeight,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: _TrackCopy(song: song),
+              ),
             ),
-          ),
+            const SizedBox(height: SolSpace.sm),
+            SizedBox(height: tail.seek, child: scrubber),
+            const SizedBox(height: SolSpace.sm),
+            SizedBox(
+              height: _transportHeight(),
+              child: const Transport(showSecondary: true),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -1803,24 +1792,21 @@ class _WidePlayerBody extends StatelessWidget {
     // One column shape, reused at both ends of the morph so the handoff is
     // between identical blocks. Its width always follows the artwork: at the
     // cover end the right column is exactly the cover's width, and under the
-    // words it sits in the cover's own column, so the scrubber spans the
-    // same width as the art rather than a width of its own.
+    // words it sits in the cover's own column, so the title, scrubber and
+    // transport all align to the artwork's left and right edges.
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Centered in both layouts: the column is the cover's width, so a
-        // left-aligned title sat under the artwork's left edge and read as a
-        // caption for it rather than as the page's headline.
-        _TrackCopy(song: song, centered: true),
+        _TrackCopy(song: song),
         const SizedBox(height: SolSpace.sm),
         scrubber,
         const SizedBox(height: SolSpace.sm),
-        const Transport(),
+        const Transport(showSecondary: true),
       ],
     );
     final leftControlsChild = Padding(
-      padding: const EdgeInsets.only(top: SolSpace.lg),
+      padding: const EdgeInsets.only(top: SolSpace.xl),
       child: controls,
     );
     final pane = leaving == null
@@ -1843,9 +1829,9 @@ class _WidePlayerBody extends StatelessWidget {
         // as a separate control rather than as the artwork's own ruler.
         final viewport = math.max(availWidth - SolSpace.xxl * 2, 0.0);
         final coverFrameWidth = math.min(1000.0, viewport);
-        final altFrameWidth = math.min(1120.0, viewport);
-        final coverInner = math.max(coverFrameWidth - SolSpace.xxxl, 0.0);
-        final altInner = math.max(altFrameWidth - SolSpace.xxxl, 0.0);
+        final altFrameWidth = math.min(1200.0, viewport);
+        final coverInner = math.max(coverFrameWidth - SolSpace.huge, 0.0);
+        final altInner = math.max(altFrameWidth - SolSpace.huge, 0.0);
 
         // The corner controls float over the body rather than taking a row of
         // their own, so the room the body may use starts under them — the
@@ -1857,7 +1843,7 @@ class _WidePlayerBody extends StatelessWidget {
           240.0,
         );
         final controlsHeight = textScale * _kBodyTail;
-        final maxCoverHeight = math.min(availHeight * 0.58, bodyHeight);
+        final maxCoverHeight = math.min(availHeight * 0.56, bodyHeight);
 
         // The picture earns a wider column than the sleeve: its 16:9 frame is
         // shorter at the same width, so the copy still has the right-hand
@@ -1870,8 +1856,11 @@ class _WidePlayerBody extends StatelessWidget {
         );
         final coverSizeAt1 = _clampedCoverSize(
           inner: altInner,
-          fraction: videoWide ? 0.56 : 0.40,
-          maxHeight: maxCoverHeight,
+          fraction: videoWide ? 0.54 : 0.38,
+          maxHeight: math.min(
+            maxCoverHeight,
+            math.max(bodyHeight - controlsHeight - SolSpace.xl, 200.0),
+          ),
         );
 
         // Quantized once per layout pass rather than letting LibraryArtwork's
@@ -1913,8 +1902,8 @@ class _WidePlayerBody extends StatelessWidget {
 
         final coverHeight = math.max(coverFrameHeightAt0, controlsHeight);
         final altHeight = math.max(
-          (bodyHeight * 0.9).clamp(400.0, 780.0),
-          coverFrameHeightAt1 + SolSpace.lg + controlsHeight,
+          (bodyHeight * 0.94).clamp(420.0, 860.0),
+          coverFrameHeightAt1 + SolSpace.xl + controlsHeight,
         );
 
         return AnimatedBuilder(
@@ -1955,7 +1944,7 @@ class _WidePlayerBody extends StatelessWidget {
             // it is the pane's height.
             final wordsHeight = math.max(
               lerpDouble(coverHeight, altHeight, t)!,
-              artFrameHeight + (SolSpace.lg + controlsHeight) * leftControls,
+              artFrameHeight + (SolSpace.xl + controlsHeight) * leftControls,
             );
 
             // The leftover goes above and below rather than under the block:
@@ -2016,7 +2005,7 @@ class _WidePlayerBody extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(width: SolSpace.xxxl),
+                      const SizedBox(width: SolSpace.huge),
                       Expanded(
                         child: SizedBox(
                           height: wordsHeight,
@@ -2282,19 +2271,16 @@ class _Cover extends StatelessWidget {
 }
 
 /// The sleeve credits under the artwork: what is playing, by whom, from
-/// which record — with the more button on the trailing edge.
+/// which record — with interactive favourite and more controls on the trailing
+/// edge.
 ///
-/// Set like the back of a sleeve rather than like a card caption: the title
-/// carries the weight, and the credits sit on one quiet line under it. The
-/// library the track plays from is not drawn here — the question "where is
-/// this playing from?" is answered by the playback-info sheet behind the
-/// more button, and a cloud mark beside every title cost the title its room
-/// for an answer this page never needed to give.
+/// Left-aligned to match the artwork's leading edge, while favourite and more
+/// anchor to the artwork's trailing edge, creating a single vertical grid
+/// across the cover, track info, scrubber and transport.
 class _TrackCopy extends ConsumerWidget {
   final LibrarySong song;
-  final bool centered;
 
-  const _TrackCopy({required this.song, required this.centered});
+  const _TrackCopy({required this.song});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2312,83 +2298,77 @@ class _TrackCopy extends ConsumerWidget {
         : (sourceId: playing.sourceId, id: playing.albumId!);
     final albumCredit = playing.album;
 
-    // The button is the title's suffix, not a corner control: the title line
-    // is [mark title ···] as one row, and the credits center under it. The
-    // prefix slot cancels the suffix's width, so the title keeps its visual
-    // center — and the slot earns its keep as the favourite mark: a filled
-    // heart when the device remembers the track, nothing when it does not.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Row(
-          mainAxisAlignment: .center,
-          spacing: 4,
-          children: [
-            const _FavouriteMark(),
-            Flexible(
-              child: _MarqueeTitle(
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _MarqueeTitle(
                 // A station's row carries what it is playing, so the page
                 // names the track rather than the station it was started
                 // from.
                 title: playing.title,
-                centered: centered,
-                style: theme.textTheme.headlineSmall?.copyWith(
+                centered: false,
+                style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4,
-                  height: 1.15,
+                  letterSpacing: -0.3,
+                  height: 1.2,
                 ),
               ),
-            ),
-            // The track's everything-else: favourite, playlist, share,
-            // playback info, other versions.
-            _TrackMoreMenu(),
-          ],
-        ),
-        const SizedBox(height: 4),
-        // The credit line: the artist, then the album, each tappable when the
-        // track carries its id. Kept to a single row: a long pair of names
-        // wrapping onto a second line pushed the controls down, so each credit
-        // is flexible and ellipsizes rather than the line growing.
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: centered
-              ? MainAxisAlignment.center
-              : MainAxisAlignment.start,
-          children: [
-            Flexible(
-              child: artistRef != null
-                  ? _CreditLink(
-                      label: playing.artist ?? playing.subtitle,
-                      onTap: () => openArtistFromCredit(
-                        context,
-                        sourceId: artistRef.sourceId,
-                        artistId: artistRef.id,
-                        artistName: playing.artist ?? playing.subtitle,
-                      ),
-                    )
-                  : _CreditText(label: playing.subtitle, centered: centered),
-            ),
-            if (albumCredit != null) ...[
-              const SizedBox(width: 6),
-              _CreditText(label: '·', centered: centered),
-              const SizedBox(width: 6),
-              Flexible(
-                child: albumRef != null
-                    ? _CreditLink(
-                        label: albumCredit,
-                        onTap: () => context.router.push(
-                          AlbumDetailRoute(
-                            sourceId: albumRef.sourceId,
-                            albumId: albumRef.id,
-                            albumName: albumCredit,
+              const SizedBox(height: SolSpace.xxs),
+              // The credit line: the artist, then the album, each tappable
+              // when the track carries its id. Kept to a single row so a long
+              // pair of names never pushes the controls down.
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  Flexible(
+                    child: artistRef != null
+                        ? _CreditLink(
+                            label: playing.artist ?? playing.subtitle,
+                            onTap: () => openArtistFromCredit(
+                              context,
+                              sourceId: artistRef.sourceId,
+                              artistId: artistRef.id,
+                              artistName: playing.artist ?? playing.subtitle,
+                            ),
+                          )
+                        : _CreditText(
+                            label: playing.subtitle,
+                            centered: false,
                           ),
-                        ),
-                      )
-                    : _CreditText(label: albumCredit, centered: centered),
+                  ),
+                  if (albumCredit != null) ...[
+                    const SizedBox(width: 6),
+                    const _CreditText(label: '—', centered: false),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: albumRef != null
+                          ? _CreditLink(
+                              label: albumCredit,
+                              onTap: () => context.router.push(
+                                AlbumDetailRoute(
+                                  sourceId: albumRef.sourceId,
+                                  albumId: albumRef.id,
+                                  albumName: albumCredit,
+                                ),
+                              ),
+                            )
+                          : _CreditText(label: albumCredit, centered: false),
+                    ),
+                  ],
+                ],
               ),
             ],
-          ],
+          ),
         ),
+        const SizedBox(width: SolSpace.sm),
+        const _FavouriteButton(),
+        _TrackMoreMenu(),
       ],
     );
   }
@@ -3016,38 +2996,110 @@ class _SongActionsMenuItems extends ConsumerWidget {
   }
 }
 
-/// The prefix slot before the title: a filled heart when the device remembers
-/// the track as a favourite, an empty box of the button's size when it does
-/// not. The slot's width is fixed either way, so the title between it and the
-/// more button keeps its visual center whether or not the heart is lit.
-class _FavouriteMark extends ConsumerWidget {
-  const _FavouriteMark();
+/// Interactive favourite button at the trailing edge of the track copy, beside
+/// the more menu. Hidden only when the playing source does not support
+/// favouriting.
+class _FavouriteButton extends ConsumerWidget {
+  const _FavouriteButton();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final song = ref.watch(playbackProvider.select((state) => state.current));
-    // The same provider the bar and the menu read: Solar Network answers
-    // while signed in, the device's record otherwise, so the three surfaces
-    // never disagree.
-    final favourited = song == null
-        ? false
-        : ref.watch(
-            solarFavouriteStateProvider(song)
-                .select((value) => value.value ?? false),
-          );
+    if (song == null) return const SizedBox.shrink();
+    final source = ref.watch(
+      librarySourceByIdProvider.select((sources) => sources[song.sourceId]),
+    );
+    final actions = SongActions(
+      source is RatedSource ? source : null,
+      source is ExtendableSource ? source : null,
+      song,
+    );
+    if (!actions.canFavourite) return const SizedBox.shrink();
+    final favourited = ref.watch(
+      solarFavouriteStateProvider(song).select((value) => value.value ?? false),
+    );
     final colorScheme = Theme.of(context).colorScheme;
 
-    return SizedBox(
-      width: 32,
-      height: 32,
-      child: favourited
-          ? Icon(
-              Symbols.favorite_rounded,
-              size: 20,
-              color: colorScheme.error,
-              fill: 1,
-            )
-          : null,
+    return IconButton(
+      tooltip: favourited ? 'playerFavourited'.tr() : 'playerFavourite'.tr(),
+      visualDensity: VisualDensity.compact,
+      iconSize: 20,
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      padding: EdgeInsets.zero,
+      onPressed: () => SongActionsRunner.toggleFavourite(context, actions),
+      icon: Icon(
+        Symbols.favorite_rounded,
+        color: favourited ? colorScheme.error : colorScheme.onSurfaceVariant,
+        fill: favourited ? 1 : 0,
+      ),
+    );
+  }
+}
+
+/// Tonal capsule in the wide player's bottom-right corner for switching
+/// between lyrics and queue without cluttering the top corner bar.
+class _ViewSwitcherPill extends StatelessWidget {
+  final _PlayerView view;
+  final ValueChanged<_PlayerView> onSelect;
+
+  const _ViewSwitcherPill({required this.view, required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final lyricsSelected = view == _PlayerView.lyrics;
+    final queueSelected = view == _PlayerView.queue;
+
+    Widget button({
+      required String tooltip,
+      required bool selected,
+      required VoidCallback onPressed,
+      required IconData icon,
+    }) {
+      return IconButton(
+        tooltip: tooltip,
+        isSelected: selected,
+        visualDensity: VisualDensity.compact,
+        iconSize: 20,
+        style: IconButton.styleFrom(
+          backgroundColor: selected
+              ? colorScheme.secondaryContainer
+              : Colors.transparent,
+          foregroundColor: selected
+              ? colorScheme.onSecondaryContainer
+              : colorScheme.onSurfaceVariant,
+          shape: const CircleBorder(),
+        ),
+        onPressed: onPressed,
+        icon: Icon(icon),
+      );
+    }
+
+    return PillSurface(
+      radius: SolRadius.pillRadius,
+      contentPadding: const EdgeInsets.all(SolSpace.xs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(
+            tooltip: lyricsSelected
+                ? 'playerLyricsHide'.tr()
+                : 'playerLyricsShow'.tr(),
+            selected: lyricsSelected,
+            onPressed: () => onSelect(_PlayerView.lyrics),
+            icon: Symbols.lyrics_rounded,
+          ),
+          const SizedBox(width: SolSpace.xxs),
+          button(
+            tooltip: queueSelected
+                ? 'playerQueueHide'.tr()
+                : 'playerQueueShow'.tr(),
+            selected: queueSelected,
+            onPressed: () => onSelect(_PlayerView.queue),
+            icon: Symbols.queue_music_rounded,
+          ),
+        ],
+      ),
     );
   }
 }

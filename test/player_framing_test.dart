@@ -126,14 +126,17 @@ void main() {
 
     // The chrome floats over the body rather than sitting in a row above it,
     // and it keeps a small inset from the window edges so a button is not
-    // cropped by the pill. Both clusters share the inset, so the two ends
-    // of the bar read as one row. The left cluster leads with the mini
-    // window's button on the desktop, so the *cluster's* left edge — not the
-    // close button's — carries the inset.
+    // cropped by the pill. The top clusters (close on the left, volume on the
+    // right) share the top inset, while the lyrics/queue capsule anchors to
+    // the bottom-right corner.
     final close = tester.getRect(find.byTooltip('Close'));
+    final volume = tester.getRect(find.byTooltip('Volume'));
     final lyrics = tester.getRect(find.byTooltip('Show lyrics'));
+    final queue = tester.getRect(find.byTooltip('Show queue'));
     expect(close.top, lessThan(32));
-    expect(lyrics.top, moreOrLessEquals(close.top, epsilon: 0.5));
+    expect(volume.top, moreOrLessEquals(close.top, epsilon: 0.5));
+    expect(lyrics.bottom, greaterThan(850));
+    expect(queue.bottom, moreOrLessEquals(lyrics.bottom, epsilon: 0.5));
     final art = tester.getRect(
       find
           .descendant(

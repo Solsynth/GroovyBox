@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
@@ -17,6 +18,7 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
 import 'package:groovy_box/widgets/transport.dart';
+import 'package:groovy_box/widgets/volume_button.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -296,9 +298,10 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
   @override
   Widget build(BuildContext context) {
     // The dock's own chrome changes with the track, the transport state and
-    // the queue — never with the position tick. The scrubber and the narrow
-    // position label watch that tick themselves, so a second of playback does
-    // not rebuild the capsule, its artwork or its controls.
+    // the queue — never with the position tick. The progress bar and the
+    // narrow position label watch that tick themselves, so a second of
+    // playback does not rebuild the capsule, its artwork or its controls.
+    final infinite = ref.watch(infinitePlaybackEnabledProvider);
     final playback = ref.watch(
       playbackProvider.select(
         (state) => (
@@ -308,6 +311,9 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
           duration: state.duration,
           queueLength: state.queue.length,
           shuffle: state.shuffle,
+          repeatMode: state.repeatMode,
+          advances: canAdvance(state, infinite: infinite),
+          isRadio: state.queueRow?.isRadio ?? false,
         ),
       ),
     );
@@ -325,16 +331,273 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
     });
 
     final controller = ref.read(playbackProvider.notifier);
-    // The same rule the player page's transport uses, so the two Next buttons
-    // never disagree about whether the queue has anywhere to go.
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final wide = isWideScreen(context);
     final duration = playback.duration != Duration.zero
         ? playback.duration
         : song?.duration ?? Duration.zero;
+    final repeatActive = playback.repeatMode != PlaybackRepeatMode.off;
 
-    return Padding(
+    Widget buildWideRow(LibrarySong currentSong) {
+      return Row(
+        children: [
+          // Leading transport cluster: shuffle, previous, play/pause, next,
+          // repeat. Every control owns its own taps so none fall through to
+          // the capsule's morph.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'playerShuffle'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  isSelected: playback.shuffle,
+                  color: playback.shuffle
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                  onPressed: playback.isRadio
+                      ? null
+                      : () => controller.setShuffle(!playback.shuffle),
+                  icon: const Icon(Symbols.shuffle_rounded),
+                ),
+                IconButton(
+                  tooltip: 'playerPrevious'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 22,
+                  onPressed: controller.previous,
+                  icon: const Icon(Symbols.skip_previous_rounded),
+                ),
+                const SizedBox(width: SolSpace.xxs),
+                IconButton.filled(
+                  tooltip: playback.playing
+                      ? 'playerPause'.tr()
+                      : 'playerPlay'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 22,
+                  padding: const EdgeInsets.all(8),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 40,
+                    height: 40,
+                  ),
+                  onPressed: controller.togglePlayPause,
+                  icon: PlayPauseIcon(
+                    playing: playback.playing,
+                    loading: playback.preparing,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: SolSpace.xxs),
+                IconButton(
+                  tooltip: 'playerNext'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 22,
+                  onPressed: playback.advances ? controller.next : null,
+                  icon: const Icon(Symbols.skip_next_rounded),
+                ),
+                IconButton(
+                  tooltip: playback.repeatMode == PlaybackRepeatMode.single
+                      ? 'playerRepeatSong'.tr()
+                      : 'playerRepeat'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  isSelected: repeatActive,
+                  color: repeatActive
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                  onPressed: playback.isRadio
+                      ? null
+                      : controller.cycleRepeatMode,
+                  icon: Icon(
+                    playback.repeatMode == PlaybackRepeatMode.single
+                        ? Symbols.repeat_one_rounded
+                        : Symbols.repeat_rounded,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: SolSpace.md),
+          // Centerpiece: rounded-square artwork, track info, overflow menu,
+          // and a sleek interactive progress bar directly underneath.
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        // The flight's take-off end: the same tag as the
+                        // player page's cover, so opening the player flies
+                        // the artwork up from here.
+                        Hero(
+                          tag:
+                              'player-artwork-${currentSong.sourceId}-${currentSong.playing.id}',
+                          child: LibraryArtwork(
+                            sourceId: currentSong.sourceId,
+                            artId: currentSong.playing.artId,
+                            size: 42,
+                            radius: SolRadius.xs,
+                          ),
+                        ),
+                        const SizedBox(width: SolSpace.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                currentSong.playing.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                ),
+                              ),
+                              _DockSubtitle(
+                                sheet: _shownSheet,
+                                song: currentSong,
+                                wide: true,
+                                duration: duration,
+                                queueLength: playback.queueLength,
+                                shuffle: playback.shuffle,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                  height: 1.2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {},
+                          child: _DockOverflowMenu(
+                            song: currentSong,
+                            onToggleDesktopLyrics: _toggleDesktopLyrics,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    _DockProgressBar(
+                      key: const Key('dock-progress-bar'),
+                      duration: duration,
+                      isRadio: playback.isRadio,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: SolSpace.md),
+          // Trailing utilities: lyrics, queue, volume.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: _lyricsOpen
+                      ? 'playerLyricsHide'.tr()
+                      : 'playerLyricsShow'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  isSelected: _lyricsOpen,
+                  color: _lyricsOpen ? colorScheme.primary : null,
+                  onPressed: () => _toggleSheet(_DockSheet.lyrics),
+                  icon: const Icon(Symbols.lyrics_rounded),
+                ),
+                IconButton(
+                  tooltip: _queueOpen
+                      ? 'playerQueueHide'.tr()
+                      : 'playerQueueShow'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  isSelected: _queueOpen,
+                  color: _queueOpen ? colorScheme.primary : null,
+                  onPressed: () => _toggleSheet(_DockSheet.queue),
+                  icon: const Icon(Symbols.queue_music_rounded),
+                ),
+                const VolumeButton(compact: true),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    Widget buildNarrowRow(LibrarySong currentSong) {
+      return Row(
+        children: [
+          Hero(
+            tag:
+                'player-artwork-${currentSong.sourceId}-${currentSong.playing.id}',
+            child: LibraryArtwork(
+              sourceId: currentSong.sourceId,
+              artId: currentSong.playing.artId,
+              size: 44,
+              radius: SolRadius.pill,
+            ),
+          ),
+          const SizedBox(width: SolSpace.md),
+          Expanded(
+            child: Transform.translate(
+              offset: Offset(_swipeOffset, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    currentSong.playing.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  _DockSubtitle(
+                    sheet: _shownSheet,
+                    song: currentSong,
+                    wide: false,
+                    duration: duration,
+                    queueLength: playback.queueLength,
+                    shuffle: playback.shuffle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            child: IconButton.filled(
+              tooltip: playback.playing ? 'playerPause'.tr() : 'playerPlay'.tr(),
+              onPressed: controller.togglePlayPause,
+              icon: PlayPauseIcon(
+                playing: playback.playing,
+                loading: playback.preparing,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final dockBody = Padding(
       padding: const EdgeInsets.symmetric(horizontal: kChromeGutter),
       child: MouseRegion(
         cursor: song == null ? MouseCursor.defer : SystemMouseCursors.click,
@@ -387,17 +650,16 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                         // has no room for a second indicator, and a lap of the
                         // pill reads as "on the way" without moving anything.
                         loading: playback.preparing,
-                        // Leading inset matches the artwork's own corner, so
-                        // the cover sits square in the capsule's left end. A
-                        // sheet keeps the same padding: its own list has the
-                        // inner inset instead, and changing this box is what
-                        // the morph would read as movement.
-                        contentPadding: const EdgeInsets.fromLTRB(
-                          SolSpace.sm,
-                          0,
-                          SolSpace.md,
-                          0,
-                        ),
+                        contentPadding: wide
+                            ? const EdgeInsets.symmetric(
+                                horizontal: SolSpace.md,
+                              )
+                            : const EdgeInsets.fromLTRB(
+                                SolSpace.sm,
+                                0,
+                                SolSpace.md,
+                                0,
+                              ),
                         child: capsule!,
                       ),
                       child: Column(
@@ -405,150 +667,12 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                         children: [
                           _sheetSlot(),
                           SizedBox(
-                            height: kNowPlayingDockHeight,
-                            child: Row(
-                              children: [
-                                // The flight's take-off end: the same tag as
-                                // the player page's cover, so opening the
-                                // player flies the artwork up from here.
-                                Hero(
-                                  tag:
-                                      'player-artwork-${song.sourceId}-${song.playing.id}',
-                                  child: LibraryArtwork(
-                                    sourceId: song.sourceId,
-                                    artId: song.playing.artId,
-                                    size: 44,
-                                    radius: SolRadius.pill,
-                                  ),
-                                ),
-                                const SizedBox(width: SolSpace.md),
-                                Expanded(
-                                  child: Transform.translate(
-                                    offset: Offset(wide ? 0 : _swipeOffset, 0),
-                                    child: ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: wide ? 260 : double.infinity,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            // A station's row is rewritten
-                                            // with what it is playing, so this
-                                            // names the track, not the station.
-                                            song.playing.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                          ),
-                                          Row(
-                                            children: [
-                                              // Which library is playing, as a
-                                              // mark where the kind has one: a
-                                              // whole library name beside a
-                                              // title costs the title its room.
-                                              Expanded(
-                                                child: _DockSubtitle(
-                                                  sheet: _shownSheet,
-                                                  song: song,
-                                                  wide: wide,
-                                                  duration: duration,
-                                                  queueLength:
-                                                      playback.queueLength,
-                                                  shuffle: playback.shuffle,
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: colorScheme
-                                                            .onSurfaceVariant,
-                                                      ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                if (wide) ...[
-                                  const SizedBox(width: SolSpace.md),
-                                  Expanded(
-                                    child: _DockScrubber(
-                                      duration: duration,
-                                      labelStyle: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: colorScheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: SolSpace.sm),
-                                ],
-                                // The controls own their taps, including a
-                                // disabled button (a disabled control is still
-                                // a control, not a way into the player).
-                                // Without this, a disabled Next would fall
-                                // through to the capsule's morph.
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {},
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (wide) ...[
-                                        IconButton(
-                                          tooltip: _lyricsOpen
-                                              ? 'playerLyricsHide'.tr()
-                                              : 'playerLyricsShow'.tr(),
-                                          visualDensity: VisualDensity.compact,
-                                          isSelected: _lyricsOpen,
-                                          onPressed: () =>
-                                              _toggleSheet(_DockSheet.lyrics),
-                                          icon: const Icon(
-                                            Symbols.lyrics_rounded,
-                                          ),
-                                        ),
-                                        _DockOverflowMenu(
-                                          queueOpen: _queueOpen,
-                                          onToggleQueue: () =>
-                                              _toggleSheet(_DockSheet.queue),
-                                          onToggleDesktopLyrics:
-                                              _toggleDesktopLyrics,
-                                          onPrevious: controller.previous,
-                                        ),
-                                      ],
-                                      IconButton.filled(
-                                        tooltip: playback.playing
-                                            ? 'playerPause'.tr()
-                                            : 'playerPlay'.tr(),
-                                        onPressed: controller.togglePlayPause,
-                                        icon: PlayPauseIcon(
-                                          playing: playback.playing,
-                                          loading: playback.preparing,
-                                        ),
-                                      ),
-                                      if (wide)
-                                        IconButton(
-                                          tooltip: 'playerNext'.tr(),
-                                          visualDensity: VisualDensity.compact,
-                                          onPressed: controller.next,
-                                          icon: const Icon(
-                                            Symbols.skip_next_rounded,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
+                            height: wide
+                                ? kNowPlayingDockWideHeight
+                                : kNowPlayingDockHeight,
+                            child: wide
+                                ? buildWideRow(song)
+                                : buildNarrowRow(song),
                           ),
                         ],
                       ),
@@ -556,6 +680,16 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                   ),
           ),
         ),
+      ),
+    );
+
+    if (!wide) return dockBody;
+    return Align(
+      alignment: Alignment.center,
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 960),
+        child: dockBody,
       ),
     );
   }
@@ -595,17 +729,19 @@ class _DockSubtitle extends ConsumerWidget {
       _DockSheet.queue => queueSummary(queueLength, shuffle),
       // A narrow window has no scrubber, so the position keeps its place here.
       _DockSheet.none => [
-        ?playingSourceLabel(ref, song),
-        if (wide)
-          song.playing.subtitle
-        else
+        if (wide) ...[
+          song.playing.subtitle,
+          if (song.playing.album != null) song.playing.album!,
+        ] else ...[
+          ?playingSourceLabel(ref, song),
           'formatPositionOfDuration'.tr(
             args: [
               formatDuration(position ?? Duration.zero),
               formatDuration(duration),
             ],
           ),
-      ].join(' · '),
+        ],
+      ].join(' — '),
     };
     return Text(
       text,
@@ -616,83 +752,164 @@ class _DockSubtitle extends ConsumerWidget {
   }
 }
 
-/// The wide layout's position, scrubber and duration.
+/// Sleek interactive progress bar tucked directly under the wide dock's
+/// center track info, so seeking stays one click away without claiming its
+/// own horizontal column.
 ///
-/// Its own consumer so the position tick repaints the slider and two labels
-/// rather than the whole capsule.
-class _DockScrubber extends ConsumerWidget {
+/// Its own consumer so the position tick repaints only this thin bar rather
+/// than the whole capsule.
+class _DockProgressBar extends ConsumerStatefulWidget {
   final Duration duration;
-  final TextStyle? labelStyle;
+  final bool isRadio;
 
-  const _DockScrubber({required this.duration, required this.labelStyle});
+  const _DockProgressBar({
+    super.key,
+    required this.duration,
+    required this.isRadio,
+  });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DockProgressBar> createState() => _DockProgressBarState();
+}
+
+class _DockProgressBarState extends ConsumerState<_DockProgressBar> {
+  bool _hovered = false;
+  double? _dragFraction;
+
+  double _fractionFor(double dx, double width) {
+    if (width <= 0) return 0;
+    return (dx / width).clamp(0.0, 1.0);
+  }
+
+  void _commitSeek(double fraction) {
+    final maxMs = widget.duration.inMilliseconds;
+    if (maxMs <= 0) return;
+    ref
+        .read(playbackProvider.notifier)
+        .seek(Duration(milliseconds: (fraction * maxMs).round()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final position = ref.watch(
       playbackProvider.select((state) => state.position),
     );
-    final controller = ref.read(playbackProvider.notifier);
-    final maxMs = duration.inMilliseconds.toDouble();
-    final positionMs = position.inMilliseconds
-        .clamp(0, duration.inMilliseconds)
-        .toDouble();
-    return Row(
-      children: [
-        Text(formatDuration(position), style: labelStyle),
-        Expanded(
-          child: Slider(
-            value: positionMs,
-            max: maxMs <= 0 ? 1 : maxMs,
-            onChanged: maxMs <= 0
-                ? null
-                : (value) =>
-                      controller.seek(Duration(milliseconds: value.round())),
+    final colorScheme = Theme.of(context).colorScheme;
+    final maxMs = widget.duration.inMilliseconds;
+    final liveFraction = maxMs <= 0
+        ? 0.0
+        : (position.inMilliseconds / maxMs).clamp(0.0, 1.0);
+    final fraction = widget.isRadio ? 0.0 : (_dragFraction ?? liveFraction);
+    final active = _hovered || _dragFraction != null;
+    final interactive = !widget.isRadio && maxMs > 0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return MouseRegion(
+          cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: interactive
+                ? (details) =>
+                      _commitSeek(_fractionFor(details.localPosition.dx, width))
+                : null,
+            onHorizontalDragStart: interactive
+                ? (details) => setState(
+                    () => _dragFraction = _fractionFor(
+                      details.localPosition.dx,
+                      width,
+                    ),
+                  )
+                : null,
+            onHorizontalDragUpdate: interactive
+                ? (details) => setState(
+                    () => _dragFraction = _fractionFor(
+                      details.localPosition.dx,
+                      width,
+                    ),
+                  )
+                : null,
+            onHorizontalDragEnd: interactive
+                ? (_) {
+                    final target = _dragFraction;
+                    setState(() => _dragFraction = null);
+                    if (target != null) _commitSeek(target);
+                  }
+                : null,
+            onHorizontalDragCancel: () {
+              if (_dragFraction != null) setState(() => _dragFraction = null);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOutCubic,
+                height: active ? 4.5 : 3.0,
+                decoration: BoxDecoration(
+                  color: colorScheme.onSurface.withValues(alpha: 0.14),
+                  borderRadius: SolRadius.pillRadius,
+                ),
+                alignment: AlignmentDirectional.centerStart,
+                child: FractionallySizedBox(
+                  widthFactor: fraction,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colorScheme.primary,
+                      borderRadius: SolRadius.pillRadius,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
-        Text(formatDuration(duration), style: labelStyle),
-      ],
+        );
+      },
     );
   }
 }
 
-/// Compact overflow menu on the wide dock for secondary controls (queue,
-/// desktop lyrics, previous track) so the transport bar stays uncluttered.
+/// Compact overflow menu on the wide dock's track block for secondary actions
+/// (playback info, desktop lyrics) so the capsule stays uncluttered.
 class _DockOverflowMenu extends StatelessWidget {
-  final bool queueOpen;
-  final VoidCallback onToggleQueue;
+  final LibrarySong song;
   final VoidCallback onToggleDesktopLyrics;
-  final VoidCallback onPrevious;
 
   const _DockOverflowMenu({
-    required this.queueOpen,
-    required this.onToggleQueue,
+    required this.song,
     required this.onToggleDesktopLyrics,
-    required this.onPrevious,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return PopupMenuButton<_DockMenuAction>(
       tooltip: 'playerMore'.tr(),
+      padding: EdgeInsets.zero,
+      iconSize: 18,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(32, 32),
+        padding: EdgeInsets.zero,
+      ),
       onSelected: (action) {
         switch (action) {
-          case _DockMenuAction.queue:
-            onToggleQueue();
+          case _DockMenuAction.playbackInfo:
+            PlaybackInfoSheet.show(context, song);
           case _DockMenuAction.desktopLyrics:
             onToggleDesktopLyrics();
-          case _DockMenuAction.previous:
-            onPrevious();
         }
       },
       itemBuilder: (context) => [
         PopupMenuItem(
-          value: _DockMenuAction.queue,
+          value: _DockMenuAction.playbackInfo,
           child: Row(
             children: [
-              const Icon(Symbols.queue_music_rounded, size: 18),
+              const Icon(Symbols.info_rounded, size: 18),
               const SizedBox(width: SolSpace.md),
-              Text(queueOpen ? 'playerQueueHide'.tr() : 'playerQueueShow'.tr()),
+              Text('playerPlaybackInfo'.tr()),
             ],
           ),
         ),
@@ -711,26 +928,13 @@ class _DockOverflowMenu extends StatelessWidget {
               ],
             ),
           ),
-        PopupMenuItem(
-          value: _DockMenuAction.previous,
-          child: Row(
-            children: [
-              const Icon(Symbols.skip_previous_rounded, size: 18),
-              const SizedBox(width: SolSpace.md),
-              Text('playerPrevious'.tr()),
-            ],
-          ),
-        ),
       ],
-      icon: Icon(
-        Symbols.more_horiz_rounded,
-        color: queueOpen ? colorScheme.primary : null,
-      ),
+      icon: const Icon(Symbols.more_horiz_rounded),
     );
   }
 }
 
-enum _DockMenuAction { queue, desktopLyrics, previous }
+enum _DockMenuAction { playbackInfo, desktopLyrics }
 
 /// Which sheet the dock is lifted into, if any.
 enum _DockSheet { none, lyrics, queue }

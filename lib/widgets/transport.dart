@@ -136,9 +136,9 @@ class _ScrubberState extends ConsumerState<Scrubber> {
       children: [
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
-            trackHeight: 3,
+            trackHeight: 4,
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
             activeTickMarkColor: Colors.transparent,
             inactiveTickMarkColor: Colors.transparent,
           ),
@@ -164,45 +164,47 @@ class _ScrubberState extends ConsumerState<Scrubber> {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                formatDuration(Duration(milliseconds: shownMs.round())),
-                style: labelStyle,
-              ),
-              Text(formatDuration(duration), style: labelStyle),
-            ],
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              formatDuration(Duration(milliseconds: shownMs.round())),
+              style: labelStyle,
+            ),
+            Text(formatDuration(duration), style: labelStyle),
+          ],
         ),
       ],
     );
   }
 }
 
-/// Previous, play/pause, next.
+/// Previous, play/pause, next — with optional shuffle and repeat flanking them.
 ///
-/// Shuffle and repeat live in the queue pane's header, where they belong to
-/// the list they shape; this row is the only place the page still draws the
-/// playback's own moment.
+/// [showSecondary] adds shuffle on the leading edge and repeat on the trailing
+/// edge, evenly spaced across the artwork's width so every playback control is
+/// one tap away on the full player.
 ///
 /// [compact] is the docked bar's row: the capsule already carries the track
 /// and the seek bar, so the transport's buttons shrink to keep its height
 /// from eating the words above it.
 ///
 /// Watches only what the buttons draw, so a position tick does not repaint
-/// three buttons and their ink.
+/// the transport and its ink.
 class Transport extends ConsumerWidget {
   final bool compact;
+  final bool showSecondary;
 
-  const Transport({super.key, this.compact = false});
+  const Transport({
+    super.key,
+    this.compact = false,
+    this.showSecondary = false,
+  });
 
   /// The play button's box: its icon plus the padding around it. Callers size
   /// their row from it, so the two cannot disagree about how tall the row is.
   static double height({bool compact = false}) =>
-      (compact ? 24.0 : 36.0) + (compact ? 10.0 : SolSpace.lg) * 2;
+      (compact ? 24.0 : 34.0) + (compact ? 10.0 : SolSpace.md) * 2;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -217,47 +219,100 @@ class Transport extends ConsumerWidget {
           playing: state.playing,
           loading: state.preparing,
           advances: canAdvance(state, infinite: infinite),
+          shuffle: state.shuffle,
+          repeatMode: state.repeatMode,
+          isRadio: state.queueRow?.isRadio ?? false,
         ),
       ),
     );
     final controller = ref.read(playbackProvider.notifier);
-    final playSize = compact ? 24.0 : 36.0;
-    final skipSize = compact ? 22.0 : 32.0;
+    final colorScheme = Theme.of(context).colorScheme;
+    final playSize = compact ? 24.0 : 34.0;
+    final skipSize = compact ? 22.0 : 30.0;
+    final secondarySize = compact ? 18.0 : 22.0;
     final gap = compact ? SolSpace.sm : SolSpace.md;
+
+    final shuffleButton = IconButton(
+      tooltip: 'playerShuffle'.tr(),
+      onPressed: state.isRadio
+          ? null
+          : () => controller.setShuffle(!state.shuffle),
+      visualDensity: VisualDensity.compact,
+      isSelected: state.shuffle,
+      iconSize: secondarySize,
+      color: state.shuffle ? colorScheme.primary : colorScheme.onSurfaceVariant,
+      icon: const Icon(Symbols.shuffle_rounded),
+    );
+
+    final prevButton = IconButton(
+      tooltip: 'playerPrevious'.tr(),
+      onPressed: controller.previous,
+      visualDensity: compact ? VisualDensity.compact : null,
+      iconSize: skipSize,
+      icon: const Icon(Symbols.skip_previous_rounded),
+    );
+
+    final playButton = IconButton.filled(
+      tooltip: state.playing ? 'playerPause'.tr() : 'playerPlay'.tr(),
+      onPressed: controller.togglePlayPause,
+      visualDensity: compact ? VisualDensity.compact : null,
+      iconSize: playSize,
+      padding: EdgeInsets.all(compact ? 10 : SolSpace.md),
+      icon: PlayPauseIcon(
+        playing: state.playing,
+        loading: state.loading,
+        size: playSize,
+      ),
+    );
+
+    final nextButton = IconButton(
+      tooltip: 'playerNext'.tr(),
+      onPressed: state.advances ? controller.next : null,
+      visualDensity: compact ? VisualDensity.compact : null,
+      iconSize: skipSize,
+      icon: const Icon(Symbols.skip_next_rounded),
+    );
+
+    final repeatActive = state.repeatMode != PlaybackRepeatMode.off;
+    final repeatButton = IconButton(
+      tooltip: state.repeatMode == PlaybackRepeatMode.single
+          ? 'playerRepeatSong'.tr()
+          : 'playerRepeat'.tr(),
+      onPressed: state.isRadio ? null : controller.cycleRepeatMode,
+      visualDensity: VisualDensity.compact,
+      isSelected: repeatActive,
+      iconSize: secondarySize,
+      color: repeatActive ? colorScheme.primary : colorScheme.onSurfaceVariant,
+      icon: Icon(
+        state.repeatMode == PlaybackRepeatMode.single
+            ? Symbols.repeat_one_rounded
+            : Symbols.repeat_rounded,
+      ),
+    );
+
+    if (showSecondary) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          shuffleButton,
+          prevButton,
+          playButton,
+          nextButton,
+          repeatButton,
+        ],
+      );
+    }
 
     return FittedBox(
       fit: BoxFit.scaleDown,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          IconButton(
-            tooltip: 'playerPrevious'.tr(),
-            onPressed: controller.previous,
-            visualDensity: compact ? VisualDensity.compact : null,
-            iconSize: skipSize,
-            icon: const Icon(Symbols.skip_previous_rounded),
-          ),
+          prevButton,
           SizedBox(width: gap),
-          IconButton.filled(
-            tooltip: state.playing ? 'playerPause'.tr() : 'playerPlay'.tr(),
-            onPressed: controller.togglePlayPause,
-            visualDensity: compact ? VisualDensity.compact : null,
-            iconSize: playSize,
-            padding: EdgeInsets.all(compact ? 10 : SolSpace.lg),
-            icon: PlayPauseIcon(
-              playing: state.playing,
-              loading: state.loading,
-              size: playSize,
-            ),
-          ),
+          playButton,
           SizedBox(width: gap),
-          IconButton(
-            tooltip: 'playerNext'.tr(),
-            onPressed: state.advances ? controller.next : null,
-            visualDensity: compact ? VisualDensity.compact : null,
-            iconSize: skipSize,
-            icon: const Icon(Symbols.skip_next_rounded),
-          ),
+          nextButton,
         ],
       ),
     );
