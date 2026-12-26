@@ -99,7 +99,7 @@ class _AlbumCardState extends ConsumerState<AlbumCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
+                Flexible(
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: HoverCover(

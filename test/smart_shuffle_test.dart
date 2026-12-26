@@ -57,23 +57,47 @@ void main() {
     },
   );
 
-  test('hearts outrank recommendations, which outrank a plain row', () {
-    final plan = planSmartShuffle([
-      _seed(_song('plain', title: 'Plain')),
+  test('hearts and recommendations are favored over plain tracks in sampling', () {
+    final seeds = [
+      _seed(_song('plain', title: 'Plain'), plays: 4),
       _seed(_song('rec', title: 'Rec'), recommended: true),
       _seed(_song('heart', title: 'Heart'), favourite: true),
-    ], size: 3);
-
-    expect(plan.queue.map((song) => song.title), ['Heart', 'Rec', 'Plain']);
+    ];
+    var heartFirst = 0;
+    var plainFirst = 0;
+    for (var s = 0; s < 200; s++) {
+      final first = planSmartShuffle(seeds, size: 3, seed: s).queue.first.title;
+      if (first == 'Heart') heartFirst++;
+      if (first == 'Plain') plainFirst++;
+    }
+    expect(heartFirst, greaterThan(plainFirst));
   });
 
-  test('a recently played track drops below an unheard one', () {
-    final plan = planSmartShuffle([
-      _seed(_song('recent', title: 'Recent'), plays: 5, recentlyPlayed: true),
-      _seed(_song('fresh', title: 'Fresh')),
-    ], size: 2);
-
-    expect(plan.queue.first.title, 'Fresh');
+  test('heavily played and recently played tracks yield to fresh tracks', () {
+    final seeds = [
+      for (var i = 0; i < 10; i++)
+        _seed(
+          _song('overplayed$i', title: 'Overplayed $i', artist: 'Artist $i'),
+          favourite: true,
+          plays: 25,
+          recentlyPlayed: true,
+        ),
+      for (var i = 0; i < 10; i++)
+        _seed(
+          _song('fresh$i', title: 'Fresh $i', artist: 'Fresh Artist $i'),
+          plays: 0,
+        ),
+    ];
+    var freshCount = 0;
+    for (var s = 0; s < 50; s++) {
+      final plan = planSmartShuffle(seeds, size: 6, seed: s);
+      freshCount += plan.queue
+          .where((song) => song.id.startsWith('fresh'))
+          .length;
+    }
+    // Over 50 draws of 6 tracks (300 slots), fresh tracks should win the clear
+    // majority over heavily overplayed + recently played tracks.
+    expect(freshCount, greaterThan(200));
   });
 
   test('the same artist does not run back to back while another remains', () {

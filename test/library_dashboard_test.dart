@@ -528,15 +528,27 @@ void main() {
       tester,
       _AccountSource(null, [
         LandingShelf(
-          title: 'Top charts',
+          title: 'Personal mixes',
           sourceId: 'apple-1',
           playlists: const [
             LibraryPlaylist(
               sourceId: 'apple-1',
               id: '19723756',
-              name: '飙升榜',
-              owner: '每天更新',
-              songCount: 100,
+              name: 'Chill Mix',
+              owner: 'Apple Music',
+              songCount: 25,
+              duration: Duration.zero,
+            ),
+          ],
+        ),
+        LandingShelf(
+          title: '榜单',
+          sourceId: 'apple-1',
+          playlists: const [
+            LibraryPlaylist(
+              sourceId: 'apple-1',
+              id: 'chart-1',
+              name: 'Top 100',
               duration: Duration.zero,
             ),
           ],
@@ -545,9 +557,9 @@ void main() {
       const ExploreScreen(),
     );
 
-    expect(find.text('Top charts'), findsOneWidget);
-    expect(find.text('飙升榜'), findsOneWidget);
-    expect(find.text('每天更新'), findsOneWidget);
+    expect(find.text('Personal mixes'), findsOneWidget);
+    expect(find.text('Chill Mix'), findsOneWidget);
+    expect(find.text('榜单'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

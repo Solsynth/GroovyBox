@@ -24,6 +24,7 @@ import 'package:groovy_box/widgets/dashboard.dart' show SongShelf;
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/playlist_name_dialog.dart';
 import 'package:groovy_box/widgets/section.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 import 'package:groovy_box/widgets/song_menu.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -249,6 +250,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   query: _query,
                   onQueryChanged: (value) => setState(() => _query = value),
                   onRefresh: _refresh,
+                  onShuffleAll: () => SongActionsRunner.shuffleLibrary(context),
                   sortMenu: _buildSortMenu(context),
                 ),
               ),
@@ -829,6 +831,7 @@ class _LibraryTopBar extends StatelessWidget {
   final String query;
   final ValueChanged<String> onQueryChanged;
   final VoidCallback onRefresh;
+  final VoidCallback onShuffleAll;
   final Widget sortMenu;
 
   const _LibraryTopBar({
@@ -838,6 +841,7 @@ class _LibraryTopBar extends StatelessWidget {
     required this.query,
     required this.onQueryChanged,
     required this.onRefresh,
+    required this.onShuffleAll,
     required this.sortMenu,
   });
 
@@ -875,6 +879,31 @@ class _LibraryTopBar extends StatelessWidget {
                   ),
                 ),
               ),
+              if (wide)
+                FilledButton.tonalIcon(
+                  onPressed: onShuffleAll,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: SolSpace.md,
+                      vertical: SolSpace.xs,
+                    ),
+                    shape: const StadiumBorder(),
+                    textStyle: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  icon: const Icon(Symbols.shuffle_rounded, size: 17),
+                  label: Text('libraryShuffleAll'.tr()),
+                )
+              else
+                IconButton.filledTonal(
+                  tooltip: 'libraryShuffleAll'.tr(),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onShuffleAll,
+                  icon: const Icon(Symbols.shuffle_rounded, size: 19),
+                ),
+              const SizedBox(width: SolSpace.sm),
               sortMenu,
               if (wide) ...[
                 const SizedBox(width: SolSpace.sm),

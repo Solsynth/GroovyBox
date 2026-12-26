@@ -746,22 +746,19 @@ class NeteaseSource extends LibrarySource
 
   /// Curated shelves from NetEase Cloud Music:
   /// 1. Daily recommendations (`/recommend/songs`) as featured poster cards
-  /// 2. Personalised playlists (`/recommend/resource`, falling back to
-  ///    `/personalized`)
-  /// 3. Personal FM (`/personal_fm`)
-  /// 4. New album releases (`/album/newest`)
-  /// 5. Official charts / toplists (`/toplist`)
+  /// 2. Personal FM (`/personal_fm`)
+  /// 3. New album releases (`/album/newest`)
   ///
-  /// Each shelf is fetched in parallel and fails independently so a signed-out
-  /// or rate-limited endpoint never blanks the rest of the dashboard.
+  /// Playlist shelves (recommended playlists and charts) are omitted from the
+  /// dashboard to keep it focused on tracks and albums. Each shelf is fetched
+  /// in parallel and fails independently so a signed-out or rate-limited
+  /// endpoint never blanks the rest of the dashboard.
   @override
   Future<List<LandingShelf>> landingShelves() async {
     final results = await Future.wait<LandingShelf?>([
       _dailyRecommendationsShelf(),
-      _recommendedPlaylistsShelf(),
       _personalFmShelf(),
       _newAlbumsShelf(),
-      _topChartsShelf(),
     ]);
     return [
       for (final shelf in results)
@@ -780,34 +777,6 @@ class NeteaseSource extends LibrarySource
         sourceId: id,
         featured: true,
         songs: songs,
-      );
-    } on LibraryException {
-      return null;
-    }
-  }
-
-  Future<LandingShelf?> _recommendedPlaylistsShelf() async {
-    try {
-      final body = await _call('/recommend/resource');
-      final playlists = _playlists(body['recommend']);
-      if (playlists.isNotEmpty) {
-        return LandingShelf(
-          title: 'shelfNeteasePlaylists'.tr(),
-          sourceId: id,
-          playlists: playlists.take(16).toList(),
-        );
-      }
-    } on LibraryException {
-      // Fall back to the unauthenticated personalised playlists feed below.
-    }
-    try {
-      final body = await _call('/personalized', query: {'limit': 16});
-      final playlists = _playlists(body['result']);
-      if (playlists.isEmpty) return null;
-      return LandingShelf(
-        title: 'shelfNeteasePlaylists'.tr(),
-        sourceId: id,
-        playlists: playlists,
       );
     } on LibraryException {
       return null;
@@ -838,21 +807,6 @@ class NeteaseSource extends LibrarySource
         title: 'shelfNeteaseNewAlbums'.tr(),
         sourceId: id,
         albums: albums.take(16).toList(),
-      );
-    } on LibraryException {
-      return null;
-    }
-  }
-
-  Future<LandingShelf?> _topChartsShelf() async {
-    try {
-      final body = await _call('/toplist');
-      final charts = _playlists(body['list']);
-      if (charts.isEmpty) return null;
-      return LandingShelf(
-        title: 'shelfNeteaseCharts'.tr(),
-        sourceId: id,
-        playlists: charts.take(16).toList(),
       );
     } on LibraryException {
       return null;

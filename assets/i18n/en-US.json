@@ -1115,5 +1115,19 @@
   "playlistSearchMatchCount": "{} of {}",
   "playlistColumnSong": "Song",
   "artistsLatestRelease": "Latest Release",
-  "artistsInfoTooltip": "About artist"
+  "artistsInfoTooltip": "About artist",
+  "railExpand": "Expand sidebar",
+  "railCollapse": "Collapse sidebar",
+  "railQuickSearchHint": "Quick search…",
+  "railFavouritesTitle": "Favourites",
+  "railPlaylistsTitle": "Playlists",
+  "railQuickPlayTitle": "Quick play",
+  "railSmartMix": "Smart mix",
+  "libraryShuffleAll": "Shuffle all",
+  "libraryShuffleEmpty": "No playable tracks in your library yet.",
+  "dashboardHeroEyebrow": "Play right now",
+  "dashboardHeroPlay": "Play mix",
+  "dashboardHeroNextPick": "Another pick",
+  "dashboardHeroTrackCount": "{} tracks in mix",
+  "searchRemotePlaceholder": "Search remote stores…"
 }

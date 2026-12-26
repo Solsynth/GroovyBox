@@ -5,7 +5,6 @@ import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/dashboard_layout.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/tab_navigation.dart';
-import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/track_filter.dart';
@@ -139,7 +138,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 ),
               ),
               if (servers.isEmpty)
-                const SliverToBoxAdapter(child: AddSourceCard()),
+                const SliverToBoxAdapter(child: AddSourceCard())
+              else
+                const SliverToBoxAdapter(child: DashboardHeroBanner()),
               for (final key in shown)
                 if (available[key] case final shelf?)
                   if (shelf.visible)
@@ -314,23 +315,10 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             return list.isEmpty
                 ? const [SliverToBoxAdapter(child: SizedBox.shrink())]
                 : [
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: SolSpace.xl,
-                      ),
-                      sliver: SliverGrid.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 200,
-                              mainAxisSpacing: SolSpace.md,
-                              crossAxisSpacing: SolSpace.md,
-                              childAspectRatio: 0.72,
-                            ),
-                        itemCount: list.length,
-                        itemBuilder: (context, index) => AlbumCard(
-                          album: list[index],
-                          onTap: () => _openAlbum(context, list[index]),
-                        ),
+                    SliverToBoxAdapter(
+                      child: AlbumShelf(
+                        albums: list,
+                        onOpen: (album) => _openAlbum(context, album),
                       ),
                     ),
                   ];
@@ -355,18 +343,42 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         curatedShelf.title,
       );
       if (curatedKey == key) {
+        final songs = curatedShelf.songs;
         final albums = curatedShelf.albums;
         final playlists = curatedShelf.playlists;
         if (albums.isNotEmpty) warmAlbumCovers(ref, albums);
+
+        // When a curated shelf mixes multiple kinds (e.g. Apple Music's
+        // Recently Played combining stations, albums, and playlists), show all
+        // items in one cohesive horizontal rail instead of stacking separate
+        // rows of mismatched heights.
+        final kindCount =
+            (songs.isNotEmpty ? 1 : 0) +
+            (albums.isNotEmpty ? 1 : 0) +
+            (playlists.isNotEmpty ? 1 : 0);
+        if (kindCount > 1) {
+          return [
+            SliverToBoxAdapter(
+              child: MixedCuratedShelf(
+                songs: songs,
+                albums: albums,
+                playlists: playlists,
+                onOpenAlbum: (album) => _openAlbum(context, album),
+                onOpenPlaylist: (playlist) => _openPlaylist(context, playlist),
+              ),
+            ),
+          ];
+        }
+
         return [
-          if (curatedShelf.songs.isNotEmpty)
+          if (songs.isNotEmpty)
             SliverToBoxAdapter(
               child: curatedShelf.featured
                   ? FeaturedSongShelf(
-                      songs: curatedShelf.songs,
+                      songs: songs,
                       eyebrow: curatedShelf.reason,
                     )
-                  : SongShelf(songs: curatedShelf.songs),
+                  : SongShelf(songs: songs),
             ),
           if (albums.isNotEmpty)
             SliverToBoxAdapter(

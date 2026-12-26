@@ -105,11 +105,27 @@ void main() {
 
     // The tap must record where the capsule was before the player builds.
     expect(DockMorphOrigin.rect, isNotNull, reason: 'dock captured its rect');
-    // The capsule's own box: content height plus its vertical padding.
+    // The capsule's own box: content height (56px).
     expect(
       DockMorphOrigin.rect!.height,
-      closeTo(kNowPlayingDockHeight + SolSpace.sm * 2, 1),
+      closeTo(kNowPlayingDockHeight, 1),
     );
+
+    // Mid-transition corner radius must stay clamped to the capsule's visual
+    // pill radius (~28px), never blowing up to a giant oval.
+    await tester.pump(const Duration(milliseconds: 180));
+    final clipFinder = find.ancestor(
+      of: find.byType(PlayerScreen),
+      matching: find.byWidgetPredicate(
+        (w) => w is ClipRRect && w.clipper != null,
+      ),
+    );
+    expect(clipFinder, findsOneWidget);
+    final midClip = tester
+        .widget<ClipRRect>(clipFinder)
+        .clipper!
+        .getClip(const Size(1200, 800));
+    expect(midClip.tlRadiusX, lessThanOrEqualTo(kNowPlayingDockHeight / 2));
 
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();

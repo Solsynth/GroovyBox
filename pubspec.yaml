@@ -106,6 +106,13 @@ dependencies:
       url: https://src.solsynth.dev/SoSYS/Socommon.git
       path: packages/solsynth_express
       ref: 60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4
+  # Shared Solsynth UI primitives (ScrollEdgeFade, etc.), pinned to the same
+  # Socommon revision as solsynth_express.
+  island_ui_foundation:
+    git:
+      url: https://src.solsynth.dev/SoSYS/Socommon.git
+      path: packages/island_ui_foundation
+      ref: 60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4
   # The app's one answer to "is there a network path": offline mode, the
   # dashboard swap and the scrobble queue all read the same provider.
   connectivity_plus: ^7.3.2

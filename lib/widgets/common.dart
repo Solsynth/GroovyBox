@@ -10,6 +10,7 @@ import '../player/player.dart';
 import 'artwork.dart';
 import 'cached_image.dart';
 import 'format.dart';
+import 'scroll_edge_fade.dart';
 import 'song_menu.dart';
 
 /// Centers a page's content in one column on wide windows.
@@ -74,14 +75,17 @@ class PageScrollView extends StatelessWidget {
     // sliver below the status bar while letting page backdrops bleed behind
     // it, and the trailing clearance is the page's whole floor: the dock, the
     // tab capsule and the home indicator, once.
-    return CustomScrollView(
-      slivers: [
-        if (topInset > 0) SliverToBoxAdapter(child: SizedBox(height: topInset)),
-        ...slivers,
-        SliverToBoxAdapter(
-          child: SizedBox(height: solBottomChromeInset(context) + extraBottom),
-        ),
-      ],
+    return ScrollEdgeFade(
+      builder: (context, controller) => CustomScrollView(
+        controller: controller,
+        slivers: [
+          if (topInset > 0) SliverToBoxAdapter(child: SizedBox(height: topInset)),
+          ...slivers,
+          SliverToBoxAdapter(
+            child: SizedBox(height: solBottomChromeInset(context) + extraBottom),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -112,13 +116,16 @@ class PageListView extends StatelessWidget {
     return MediaQuery(
       data: MediaQuery.of(context)
           .removePadding(removeTop: true, removeBottom: true),
-      child: ListView(
-        padding: padding.copyWith(
-          top: padding.top + topInset,
-          bottom: padding.bottom + solBottomChromeInset(context),
+      child: ScrollEdgeFade(
+        builder: (context, controller) => ListView(
+          controller: controller,
+          padding: padding.copyWith(
+            top: padding.top + topInset,
+            bottom: padding.bottom + solBottomChromeInset(context),
+          ),
+          physics: physics,
+          children: children,
         ),
-        physics: physics,
-        children: children,
       ),
     );
   }

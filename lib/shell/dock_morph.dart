@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:auto_route/auto_route.dart';
@@ -103,10 +104,17 @@ class _DockMorphClipper extends CustomClipper<RRect> {
       t = curve.transform(v.clamp(0.0, 1.0));
     }
     final rect = Rect.lerp(from, screen, t)!;
-    final radius = lerpDouble(
+    // Clamp the starting radius to the capsule's actual rendered corner radius
+    // (half its height, ~28px) rather than lerping from the logical pill token
+    // (999px), which otherwise blows up into giant oval corners mid-transition.
+    final startRadius = math.min(
       DockMorphOrigin.radius,
+      from.shortestSide / 2,
+    );
+    final radius = lerpDouble(
+      startRadius,
       0,
-      DockMorphOrigin.scrubbing ? t : Curves.easeOutCubic.transform(t),
+      DockMorphOrigin.scrubbing ? t : Curves.easeOutQuart.transform(t),
     )!;
     return RRect.fromRectAndRadius(rect, Radius.circular(radius));
   }
@@ -120,7 +128,8 @@ class _DockMorphClipper extends CustomClipper<RRect> {
 ///
 /// [animation] runs 0 → 1 on push and 1 → 0 on pop. The page is clipped to a
 /// rect that interpolates between the live dock capsule and the full window,
-/// with the corner radius easing from the capsule's pill to square.
+/// with the corner radius easing cleanly from the capsule's visual pill radius
+/// (~28px) to square.
 ///
 /// The clipped box paints the theme surface behind the page. Without it the
 /// page's own translucent layers let the *previous* page through, which reads
@@ -132,11 +141,15 @@ Widget dockMorphTransition(
   Animation<double> secondaryAnimation,
   Widget child,
 ) {
+  final contentOpacity = CurvedAnimation(
+    parent: animation,
+    curve: const Interval(0.0, 0.25, curve: Curves.easeOut),
+  );
   return ClipRRect(
     clipper: _DockMorphClipper(animation: animation),
     child: ColoredBox(
       color: Theme.of(context).colorScheme.surface,
-      child: child,
+      child: FadeTransition(opacity: contentOpacity, child: child),
     ),
   );
 }

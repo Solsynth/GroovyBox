@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/connectivity.dart';
 import 'package:groovy_box/core/responsive.dart';
@@ -69,43 +71,119 @@ const _indentedRowPadding = EdgeInsetsDirectional.only(
 /// Each card is its own [ConsumerWidget] and watches only what it draws, so
 /// a library reporting a fresh track count rebuilds that card and nothing
 /// else.
+/// Width at which Settings switches from a single reading column to a
+/// two-column waterfall layout.
+const double _kWaterfallBreakpoint = 820.0;
+
 @RoutePage()
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final sections = <Widget>[
+      const _AppearanceSection(),
+      const _DashboardSection(),
+      const _PlaybackSection(),
+      const _AudioTuningSection(),
+      // Plugins first: one is what makes certain libraries available at
+      // all, so the section that installs them comes before the list
+      // that connects them.
+      const PluginsSection(),
+      const _LibrariesSection(),
+      const _LibrarySection(),
+      const _LyricsSection(),
+      if (DesktopWindowFrame.isPlatformDesktop) const _DesktopLyricsSection(),
+      const _OfflineSection(),
+      const SolarpassSettingsSection(),
+      const LibrarySyncSection(),
+      const _DataSection(),
+      const _UpdatesSection(),
+      const _AboutSection(),
+    ];
+
     return Scaffold(
-      body: ContentFrame(
-        maxWidth: kReadingMaxWidth,
-        child: PageListView(
-          children: [
-            PageHeadline(title: 'tabSettings'.tr()),
-            const _AppearanceSection(),
-            const _DashboardSection(),
-            const _PlaybackSection(),
-            const _AudioTuningSection(),
-            // Plugins first: one is what makes certain libraries available at
-            // all, so the section that installs them comes before the list
-            // that connects them.
-            const PluginsSection(),
-            const _LibrariesSection(),
-            const _LibrarySection(),
-            const _LyricsSection(),
-            if (DesktopWindowFrame.isPlatformDesktop)
-              const _DesktopLyricsSection(),
-            const _OfflineSection(),
-            const SolarpassSettingsSection(),
-            const LibrarySyncSection(),
-            const _DataSection(),
-            const _UpdatesSection(),
-            const _AboutSection(),
-            const _StreamsFooter(),
-          ],
-        ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final useWaterfall = constraints.maxWidth >= _kWaterfallBreakpoint;
+          return ContentFrame(
+            maxWidth: useWaterfall ? kContentMaxWidth : kReadingMaxWidth,
+            child: PageListView(
+              children: [
+                PageHeadline(title: 'tabSettings'.tr()),
+                if (useWaterfall)
+                  _TwoColumnWaterfall(children: sections)
+                else
+                  ...sections,
+                const _StreamsFooter(),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
+}
+
+/// Masonry-style two-column layout that places each settings section into
+/// whichever column is currently shorter, avoiding awkward row gaps when
+/// sections have very different heights.
+class _TwoColumnWaterfall extends MultiChildRenderObjectWidget {
+  const _TwoColumnWaterfall({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTwoColumnWaterfall();
+}
+
+class _WaterfallParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderTwoColumnWaterfall extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _WaterfallParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _WaterfallParentData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _WaterfallParentData) {
+      child.parentData = _WaterfallParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final maxWidth = constraints.maxWidth;
+    final columnWidth = maxWidth / 2;
+    final childConstraints = BoxConstraints(
+      minWidth: columnWidth,
+      maxWidth: columnWidth,
+    );
+
+    double leftY = 0;
+    double rightY = 0;
+    var child = firstChild;
+    while (child != null) {
+      child.layout(childConstraints, parentUsesSize: true);
+      final data = child.parentData! as _WaterfallParentData;
+      if (leftY <= rightY) {
+        data.offset = Offset(0, leftY);
+        leftY += child.size.height;
+      } else {
+        data.offset = Offset(columnWidth, rightY);
+        rightY += child.size.height;
+      }
+      child = data.nextSibling;
+    }
+
+    size = constraints.constrain(Size(maxWidth, math.max(leftY, rightY)));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 /// A labelled group of settings rows inside an [IslandCard].

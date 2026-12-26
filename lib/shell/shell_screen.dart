@@ -1,18 +1,28 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:groovy_box/core/pill_surface.dart';
 import 'package:groovy_box/core/router.gr.dart';
 import 'package:groovy_box/core/responsive.dart';
+import 'package:groovy_box/core/tab_navigation.dart';
 import 'package:groovy_box/core/theme.dart';
+import 'package:groovy_box/library/catalog.dart';
+import 'package:groovy_box/library/models.dart';
+import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/library_sync/providers.dart';
 import 'package:groovy_box/shell/tab_destinations.dart';
 import 'package:groovy_box/shell/window_frame.dart';
 import 'package:groovy_box/solarpass/providers.dart';
+import 'package:groovy_box/widgets/artwork.dart';
 import 'package:groovy_box/widgets/brand_mark.dart';
+import 'package:groovy_box/widgets/cached_image.dart';
 import 'package:groovy_box/widgets/now_playing_dock.dart';
+import 'package:groovy_box/widgets/scroll_edge_fade.dart';
+import 'package:groovy_box/widgets/song_actions.dart';
 
 /// Shell that hosts the root tabs: explore, search, the collection, the play
 /// history, and settings.
@@ -74,10 +84,17 @@ class _ShellFrame extends ConsumerStatefulWidget {
 }
 
 class _ShellFrameState extends ConsumerState<_ShellFrame> {
+  /// User-chosen sidebar expansion override; null follows window width
+  /// ([kExpandedRailThreshold]).
+  bool? _railExpandedOverride;
+
   @override
   Widget build(BuildContext context) {
     final tabs = AutoTabsRouter.of(context);
     final isDesktop = DesktopWindowFrame.isPlatformDesktop;
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    final railExpanded =
+        _railExpandedOverride ?? (windowWidth >= kExpandedRailThreshold);
     // One measurement for every page under the shell: the dock and the tab
     // capsule float over them, so each page only has to reserve this at the
     // end of its scroll. Watched here rather than per page — the number
@@ -122,7 +139,7 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
         // camera cutout — is the rail's own card, not the page's paper: it
         // sits above the navigation column, and the desktop title band is
         // the same tone. Painted by the Scaffold so the inset is filled
-        // edge to edge, 88px of rail included.
+        // edge to edge, rail included.
         backgroundColor: colorScheme.surfaceContainer,
         body: SafeArea(
           // Desktop windows have no notch and already sit inside the title
@@ -133,7 +150,27 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
             children: [
               _WideRail(
                 selectedIndex: tabs.activeIndex,
+                expanded: railExpanded,
+                onToggleExpanded: () => setState(() {
+                  _railExpandedOverride = !railExpanded;
+                }),
                 onSelected: tabs.setActiveIndex,
+                onQuickSearch: (query) {
+                  ref.read(pendingSearchQueryProvider.notifier).submit(query);
+                  final searchIdx = allTabDestinations.indexWhere(
+                    (d) => d.id == 'search',
+                  );
+                  if (searchIdx >= 0) {
+                    tabs.setActiveIndex(
+                      allTabDestinations[searchIdx].routeIndex,
+                    );
+                  }
+                },
+                onOpenFavourite: (fav) => _openFavourite(tabs, fav),
+                onPushRoute: (route) =>
+                    (tabs.stackRouterOfIndex(tabs.activeIndex) ??
+                            context.router)
+                        .push(route),
               ),
               Expanded(
                 child: ColoredBox(
@@ -197,58 +234,918 @@ class _ShellFrameState extends ConsumerState<_ShellFrame> {
     );
     return index < 0 ? 0 : index;
   }
+
+  /// Opens a favourite collection inside the active tab's navigation stack so
+  /// the shell and now-playing dock stay on screen.
+  void _openFavourite(TabsRouter tabs, CollectionFavourite fav) {
+    final router = tabs.stackRouterOfIndex(tabs.activeIndex) ?? context.router;
+    switch (fav.kind) {
+      case FavouriteKind.album:
+        router.push(
+          AlbumDetailRoute(
+            sourceId: fav.sourceId,
+            albumId: fav.id,
+            albumName: fav.name,
+          ),
+        );
+      case FavouriteKind.artist:
+        router.push(
+          ArtistDetailRoute(
+            sourceId: fav.sourceId,
+            artistId: fav.id,
+            artistName: fav.name,
+          ),
+        );
+      case FavouriteKind.playlist:
+        if (fav.sourceId == kSolinkSourceId) {
+          router.push(
+            PulsarPlaylistDetailRoute(
+              playlistId: fav.id,
+              playlistName: fav.name,
+            ),
+          );
+        } else {
+          router.push(
+            PlaylistDetailRoute(
+              sourceId: fav.sourceId,
+              playlistId: fav.id,
+              playlistName: fav.name,
+            ),
+          );
+        }
+      case FavouriteKind.track:
+        break;
+    }
+  }
 }
 
-/// The wide layout's navigation column.
-///
-/// Modelled on Solian's rail: a quiet column of the same paper as the page,
-/// separated from the content by tone rather than by a border or a shadow. It
-/// draws no floating surface: a persistent, always-visible navigation column
-/// is exactly where a sampled material would be wasted work, and the page
-/// behind it is a flat fill anyway.
-///
-/// It shows icons with small labels and stays that width: expansion was a
-/// second control duplicated across every page header, and the labels it
-/// revealed never earned the jump.
-class _WideRail extends StatelessWidget {
+/// The wide layout's navigation sidebar: collapses to a compact icon rail
+/// ([kWideRailWidth]) or expands into a desktop sidebar ([kExpandedRailWidth])
+/// with labels, a quick search bar, and the user's favourites.
+class _WideRail extends ConsumerStatefulWidget {
   final int selectedIndex;
+  final bool expanded;
+  final VoidCallback onToggleExpanded;
   final ValueChanged<int> onSelected;
+  final ValueChanged<String> onQuickSearch;
+  final ValueChanged<CollectionFavourite> onOpenFavourite;
+  final ValueChanged<PageRouteInfo> onPushRoute;
 
-  const _WideRail({required this.selectedIndex, required this.onSelected});
+  const _WideRail({
+    required this.selectedIndex,
+    required this.expanded,
+    required this.onToggleExpanded,
+    required this.onSelected,
+    required this.onQuickSearch,
+    required this.onOpenFavourite,
+    required this.onPushRoute,
+  });
 
-  static const double width = 88;
+  @override
+  ConsumerState<_WideRail> createState() => _WideRailState();
+}
+
+class _WideRailState extends ConsumerState<_WideRail> {
+  final _searchController = TextEditingController();
+  String _draft = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _submitSearch(String value) {
+    final term = value.trim();
+    if (term.isEmpty) return;
+    widget.onQuickSearch(term);
+    _searchController.clear();
+    setState(() => _draft = '');
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     final destinations = allTabDestinations;
     final railIndex = destinations.indexWhere(
-      (destination) => destination.routeIndex == selectedIndex,
+      (destination) => destination.routeIndex == widget.selectedIndex,
     );
+    final expanded = widget.expanded;
 
-    return Container(
-      width: width,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      width: expanded ? kExpandedRailWidth : kWideRailWidth,
       // Flush to the page: the same paper, one step deeper, and no divider.
       decoration: BoxDecoration(color: colorScheme.surfaceContainer),
-      child: Column(
-        children: [
-          const SizedBox(height: 56, child: Center(child: _RailWordmark())),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: SolSpace.sm),
-              children: [
-                for (var i = 0; i < destinations.length; i++) ...[
-                  _RailDestination(
-                    destination: destinations[i],
-                    selected: i == (railIndex < 0 ? 0 : railIndex),
-                    onTap: () => onSelected(destinations[i].routeIndex),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // In collapsed mode, tapping any empty space on the rail expands it;
+        // destination pills and buttons still win their own taps.
+        onTap: !expanded ? widget.onToggleExpanded : null,
+        child: MouseRegion(
+          cursor: !expanded ? SystemMouseCursors.click : MouseCursor.defer,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final showExpanded = expanded && constraints.maxWidth >= 180;
+              return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header: brand mark, optional app title, and sidebar toggle.
+              SizedBox(
+                height: 56,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: showExpanded ? SolSpace.md : SolSpace.sm,
                   ),
-                  const SizedBox(height: SolSpace.xs),
-                ],
-              ],
+                  child: showExpanded
+                      ? Row(
+                          children: [
+                            const SizedBox(width: SolSpace.xs),
+                            const _RailWordmark(),
+                            const SizedBox(width: SolSpace.sm),
+                            Expanded(
+                              child: Text(
+                                'GroovyBox',
+                                maxLines: 1,
+                                overflow: TextOverflow.clip,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'railCollapse'.tr(),
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 20,
+                              onPressed: widget.onToggleExpanded,
+                              icon: Icon(
+                                Symbols.left_panel_close_rounded,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Center(
+                          child: Tooltip(
+                            message: 'railExpand'.tr(),
+                            child: InkWell(
+                              onTap: widget.onToggleExpanded,
+                              borderRadius: BorderRadius.circular(SolRadius.sm),
+                              child: const Padding(
+                                padding: EdgeInsets.all(SolSpace.xs),
+                                child: _RailWordmark(),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              // Quick search bar in expanded mode.
+              if (showExpanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    SolSpace.md,
+                    0,
+                    SolSpace.md,
+                    SolSpace.sm,
+                  ),
+                  child: _RailQuickSearch(
+                    controller: _searchController,
+                    draft: _draft,
+                    onChanged: (v) => setState(() => _draft = v),
+                    onSubmitted: _submitSearch,
+                    onClear: () {
+                      _searchController.clear();
+                      setState(() => _draft = '');
+                    },
+                  ),
+                ),
+              Expanded(
+                child: ScrollEdgeFade(
+                  extent: 24,
+                  builder: (context, scrollController) => ListView(
+                    controller: scrollController,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: showExpanded ? SolSpace.md : SolSpace.sm,
+                      vertical: SolSpace.xs,
+                    ),
+                    children: [
+                      for (var i = 0; i < destinations.length; i++) ...[
+                        _RailDestination(
+                          destination: destinations[i],
+                          selected: i == (railIndex < 0 ? 0 : railIndex),
+                          expanded: showExpanded,
+                          onTap: () =>
+                              widget.onSelected(destinations[i].routeIndex),
+                        ),
+                        const SizedBox(height: SolSpace.xs),
+                      ],
+                      if (showExpanded) ...[
+                        _RailActionRow(
+                          icon: Symbols.download_done_rounded,
+                          label: 'downloadsTitle'.tr(),
+                          onTap: () => widget.onPushRoute(
+                            const DownloadsRoute(),
+                          ),
+                        ),
+                        const SizedBox(height: SolSpace.md),
+                        const _RailQuickPlaySection(),
+                        const SizedBox(height: SolSpace.md),
+                        _RailPlaylistsSection(onPushRoute: widget.onPushRoute),
+                        const SizedBox(height: SolSpace.md),
+                        _RailFavouritesSection(
+                          onOpenFavourite: widget.onOpenFavourite,
+                          onPushRoute: widget.onPushRoute,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (!showExpanded)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: SolSpace.md),
+                  child: Center(
+                    child: IconButton(
+                      tooltip: 'railExpand'.tr(),
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 20,
+                      onPressed: widget.onToggleExpanded,
+                      icon: Icon(
+                        Symbols.left_panel_open_rounded,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact quick-search field embedded at the top of the expanded sidebar.
+class _RailQuickSearch extends StatelessWidget {
+  final TextEditingController controller;
+  final String draft;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback onClear;
+
+  const _RailQuickSearch({
+    required this.controller,
+    required this.draft,
+    required this.onChanged,
+    required this.onSubmitted,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return SizedBox(
+      height: 36,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        textInputAction: TextInputAction.search,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: colorScheme.onSurface,
+          fontSize: 13,
+        ),
+        decoration: InputDecoration(
+          hintText: 'railQuickSearchHint'.tr(),
+          hintStyle: theme.textTheme.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+            fontSize: 13,
+          ),
+          filled: true,
+          fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.75),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.sm,
+            vertical: 8,
+          ),
+          prefixIcon: Icon(
+            Symbols.search_rounded,
+            size: 17,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          prefixIconConstraints: const BoxConstraints(
+            minWidth: 34,
+            minHeight: 36,
+          ),
+          suffixIcon: draft.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'commonClear'.tr(),
+                  padding: EdgeInsets.zero,
+                  iconSize: 15,
+                  onPressed: onClear,
+                  icon: const Icon(Symbols.close_rounded),
+                ),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 30,
+            minHeight: 36,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+              width: 0.7,
             ),
           ),
-        ],
+          enabledBorder: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+              width: 0.7,
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: SolRadius.pillRadius,
+            borderSide: BorderSide(
+              color: colorScheme.primary.withValues(alpha: 0.7),
+              width: 1.2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A single quiet sidebar row styled identically to [_RailDestination] in
+/// expanded mode so icons and labels share one vertical alignment axis.
+class _RailActionRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _RailActionRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: SolSpace.md),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: colorScheme.onSurfaceVariant),
+              const SizedBox(width: SolSpace.md),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quick-play actions inside the expanded desktop sidebar, styled with the
+/// same calm row rhythm and icon alignment as the primary navigation entries.
+class _RailQuickPlaySection extends StatelessWidget {
+  const _RailQuickPlaySection();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SolSpace.md,
+            0,
+            SolSpace.md,
+            SolSpace.xs,
+          ),
+          child: Text(
+            'railQuickPlayTitle'.tr(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ),
+        _RailActionRow(
+          icon: Symbols.shuffle_rounded,
+          label: 'libraryShuffleAll'.tr(),
+          onTap: () => SongActionsRunner.shuffleLibrary(context),
+        ),
+        const SizedBox(height: SolSpace.xxs),
+        _RailActionRow(
+          icon: Symbols.auto_awesome_rounded,
+          label: 'railSmartMix'.tr(),
+          onTap: () => SongActionsRunner.playSmartMix(context),
+        ),
+      ],
+    );
+  }
+}
+
+/// Compact list of the user's playlists (device + server) inside the expanded
+/// desktop sidebar for one-click access from any tab.
+class _RailPlaylistsSection extends ConsumerWidget {
+  final ValueChanged<PageRouteInfo> onPushRoute;
+
+  const _RailPlaylistsSection({required this.onPushRoute});
+
+  static const _maxPlaylists = 8;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final owned =
+        ref.watch(ownedPlaylistsProvider).value ?? const <OwnedPlaylist>[];
+    final server =
+        ref.watch(playlistsProvider).value ?? const <LibraryPlaylist>[];
+
+    if (owned.isEmpty && server.isEmpty) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final shownOwned = owned.take(_maxPlaylists).toList();
+    final remaining = (_maxPlaylists - shownOwned.length).clamp(
+      0,
+      _maxPlaylists,
+    );
+    final shownServer = server.take(remaining).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SolSpace.md,
+            SolSpace.xs,
+            SolSpace.md,
+            SolSpace.xs,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Symbols.queue_music_rounded,
+                size: 14,
+                color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+              ),
+              const SizedBox(width: SolSpace.xs),
+              Expanded(
+                child: Text(
+                  'railPlaylistsTitle'.tr(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        for (final playlist in shownOwned)
+          _RailPlaylistTile(
+            title: playlist.name,
+            subtitle: playlist.trackCount > 0
+                ? 'playlistsTrackCount'.plural(playlist.trackCount)
+                : null,
+            leading: playlist.artId != null
+                ? LibraryArtwork(
+                    sourceId: playlist.artId!.sourceId,
+                    artId: playlist.artId!.artId,
+                    size: 28,
+                    radius: 6,
+                    fallbackIcon: Symbols.queue_music_rounded,
+                  )
+                : Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(
+                      Symbols.queue_music_rounded,
+                      size: 16,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+            onTap: () => onPushRoute(
+              OwnedPlaylistDetailRoute(
+                playlistId: playlist.id,
+                playlistName: playlist.name,
+              ),
+            ),
+          ),
+        for (final playlist in shownServer)
+          _RailPlaylistTile(
+            title: playlist.name,
+            subtitle: playlist.owner,
+            leading: LibraryArtwork(
+              sourceId: playlist.sourceId,
+              artId: playlist.artId,
+              size: 28,
+              radius: 6,
+              fallbackIcon: Symbols.queue_music_rounded,
+            ),
+            onTap: () => onPushRoute(
+              PlaylistDetailRoute(
+                sourceId: playlist.sourceId,
+                playlistId: playlist.id,
+                playlistName: playlist.name,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _RailPlaylistTile extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final Widget leading;
+  final VoidCallback onTap;
+
+  const _RailPlaylistTile({
+    required this.title,
+    this.subtitle,
+    required this.leading,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.md,
+            vertical: 6,
+          ),
+          child: Row(
+            children: [
+              leading,
+              const SizedBox(width: SolSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
+                        height: 1.2,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty)
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          fontSize: 11,
+                          height: 1.2,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Curated slice of the user's favourite albums, artists, playlists, and tracks
+/// shown inside the expanded desktop sidebar.
+class _RailFavouritesSection extends ConsumerWidget {
+  final ValueChanged<CollectionFavourite> onOpenFavourite;
+  final ValueChanged<PageRouteInfo> onPushRoute;
+
+  const _RailFavouritesSection({
+    required this.onOpenFavourite,
+    required this.onPushRoute,
+  });
+
+  static const _maxCollections = 16;
+  static const _maxTracks = 12;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final signedIn = ref.watch(solarpassSessionProvider).value != null;
+    final collections =
+        ref.watch(libraryFavouriteCollectionsProvider).value ??
+        const <CollectionFavourite>[];
+    final favSongs =
+        ref.watch(recentFavouriteSongsProvider).value ?? const <LibrarySong>[];
+
+    final shownCollections = collections.take(_maxCollections).toList();
+    final shownTracks = favSongs.take(_maxTracks).toList();
+
+    if (shownCollections.isEmpty && shownTracks.isEmpty && !signedIn) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final totalCount = collections.length + favSongs.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: signedIn
+                ? () => onPushRoute(const SolinkFavouritesRoute())
+                : null,
+            borderRadius: BorderRadius.circular(SolRadius.sm),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                SolSpace.md,
+                SolSpace.xs,
+                SolSpace.md,
+                SolSpace.xs,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Symbols.favorite_rounded,
+                    size: 14,
+                    fill: 1,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                  const SizedBox(width: SolSpace.xs),
+                  Expanded(
+                    child: Text(
+                      'railFavouritesTitle'.tr(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.72,
+                        ),
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                  if (totalCount > 0)
+                    Text(
+                      '$totalCount',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant.withValues(
+                          alpha: 0.65,
+                        ),
+                        fontSize: 11,
+                      ),
+                    ),
+                  if (signedIn) ...[
+                    const SizedBox(width: 2),
+                    Icon(
+                      Symbols.chevron_right_rounded,
+                      size: 15,
+                      color: colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.65,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        for (final fav in shownCollections)
+          _RailFavouriteCollectionTile(
+            favourite: fav,
+            onTap: () => onOpenFavourite(fav),
+          ),
+        for (var i = 0; i < shownTracks.length; i++)
+          _RailFavouriteTrackTile(
+            song: shownTracks[i],
+            onTap: () => ref
+                .read(playbackProvider.notifier)
+                .playQueue(favSongs, startIndex: i),
+          ),
+      ],
+    );
+  }
+}
+
+class _RailFavouriteCollectionTile extends StatelessWidget {
+  final CollectionFavourite favourite;
+  final VoidCallback onTap;
+
+  const _RailFavouriteCollectionTile({
+    required this.favourite,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isArtist = favourite.kind == FavouriteKind.artist;
+    final fallbackIcon = switch (favourite.kind) {
+      FavouriteKind.album => Symbols.album_rounded,
+      FavouriteKind.artist => Symbols.person_rounded,
+      FavouriteKind.playlist => Symbols.queue_music_rounded,
+      FavouriteKind.track => Symbols.music_note_rounded,
+    };
+
+    Widget cover;
+    if (favourite.artworkUrl != null && favourite.artworkUrl!.isNotEmpty) {
+      cover = ClipRRect(
+        borderRadius: BorderRadius.circular(isArtist ? 14 : 6),
+        child: CachedNetworkImage(
+          url: favourite.artworkUrl!,
+          size: 28,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => LibraryArtwork(
+            sourceId: favourite.sourceId,
+            artId: favourite.artId,
+            size: 28,
+            radius: isArtist ? 14 : 6,
+            fallbackIcon: fallbackIcon,
+          ),
+        ),
+      );
+    } else {
+      cover = LibraryArtwork(
+        sourceId: favourite.sourceId,
+        artId: favourite.artId,
+        size: 28,
+        radius: isArtist ? 14 : 6,
+        fallbackIcon: fallbackIcon,
+      );
+    }
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.md,
+            vertical: 6,
+          ),
+          child: Row(
+            children: [
+              cover,
+              const SizedBox(width: SolSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      favourite.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
+                        height: 1.2,
+                      ),
+                    ),
+                    if (favourite.subtitle != null &&
+                        favourite.subtitle!.isNotEmpty)
+                      Text(
+                        favourite.subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          fontSize: 11,
+                          height: 1.2,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RailFavouriteTrackTile extends StatelessWidget {
+  final LibrarySong song;
+  final VoidCallback onTap;
+
+  const _RailFavouriteTrackTile({required this.song, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(SolRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SolSpace.md,
+            vertical: 6,
+          ),
+          child: Row(
+            children: [
+              LibraryArtwork(
+                sourceId: song.sourceId,
+                artId: song.artId,
+                size: 28,
+                radius: 6,
+              ),
+              const SizedBox(width: SolSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
+                        height: 1.2,
+                      ),
+                    ),
+                    if (song.artist != null && song.artist!.isNotEmpty)
+                      Text(
+                        song.artist!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                          fontSize: 11,
+                          height: 1.2,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -271,47 +1168,84 @@ class _RailWordmark extends StatelessWidget {
 class _RailDestination extends StatelessWidget {
   final TabDestination destination;
   final bool selected;
+  final bool expanded;
   final VoidCallback onTap;
 
   const _RailDestination({
     required this.destination,
     required this.selected,
+    required this.expanded,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
 
+    final iconWidget = Icon(
+      selected ? destination.selectedIcon : destination.icon,
+      size: expanded ? 20 : 22,
+      fill: selected ? 1 : 0,
+      color: selected
+          ? colorScheme.onSecondaryContainer
+          : colorScheme.onSurfaceVariant,
+    );
+
+    final row = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(
+          expanded ? SolRadius.sm : SolRadius.md,
+        ),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          height: expanded ? 40 : 48,
+          padding: expanded
+              ? const EdgeInsets.symmetric(horizontal: SolSpace.md)
+              : EdgeInsets.zero,
+          decoration: BoxDecoration(
+            color: selected
+                ? colorScheme.secondaryContainer.withValues(alpha: 0.72)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(
+              expanded ? SolRadius.sm : SolRadius.md,
+            ),
+          ),
+          child: expanded
+              ? Row(
+                  children: [
+                    iconWidget,
+                    const SizedBox(width: SolSpace.md),
+                    Expanded(
+                      child: Text(
+                        destination.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: selected
+                              ? colorScheme.onSecondaryContainer
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : Center(child: iconWidget),
+        ),
+      ),
+    );
+
+    if (expanded) return row;
     return Tooltip(
       message: destination.label,
       waitDuration: const Duration(milliseconds: 500),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(SolRadius.md),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            height: 48,
-            decoration: BoxDecoration(
-              color: selected
-                  ? colorScheme.secondaryContainer.withValues(alpha: 0.72)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(SolRadius.md),
-            ),
-            child: Icon(
-              selected ? destination.selectedIcon : destination.icon,
-              size: 22,
-              fill: selected ? 1 : 0,
-              color: selected
-                  ? colorScheme.onSecondaryContainer
-                  : colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
+      child: row,
     );
   }
 }

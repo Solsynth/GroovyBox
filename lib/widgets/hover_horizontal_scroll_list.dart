@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_hooks/flutter_hooks.dart';
+import 'package:groovy_box/widgets/scroll_edge_fade.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -116,13 +117,18 @@ class HoverHorizontalScrollList extends HookWidget {
                     snapToItemBoundary();
                     return false;
                   },
-                  child: ListView.separated(
+                  child: ScrollEdgeFade(
+                    axis: Axis.horizontal,
                     controller: controller,
-                    scrollDirection: Axis.horizontal,
-                    padding: padding,
-                    itemCount: itemCount,
-                    separatorBuilder: (_, _) => SizedBox(width: separatorWidth),
-                    itemBuilder: itemBuilder,
+                    builder: (context, scrollController) => ListView.separated(
+                      controller: scrollController,
+                      scrollDirection: Axis.horizontal,
+                      padding: padding,
+                      itemCount: itemCount,
+                      separatorBuilder: (_, _) =>
+                          SizedBox(width: separatorWidth),
+                      itemBuilder: itemBuilder,
+                    ),
                   ),
                 ),
               ),

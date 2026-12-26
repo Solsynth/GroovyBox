@@ -1114,5 +1114,19 @@
   "playlistSearchMatchCount": "{} / {}",
   "playlistColumnSong": "歌曲",
   "artistsLatestRelease": "最新发行",
-  "artistsInfoTooltip": "关于艺人"
+  "artistsInfoTooltip": "关于艺人",
+  "railExpand": "展开侧边栏",
+  "railCollapse": "收起侧边栏",
+  "railQuickSearchHint": "快速搜索…",
+  "railFavouritesTitle": "收藏",
+  "railPlaylistsTitle": "歌单",
+  "railQuickPlayTitle": "快速播放",
+  "railSmartMix": "智能随机",
+  "libraryShuffleAll": "全部随机",
+  "libraryShuffleEmpty": "曲库中还没有可播放的歌曲。",
+  "dashboardHeroEyebrow": "此刻推荐",
+  "dashboardHeroPlay": "立即播放",
+  "dashboardHeroNextPick": "换一首推荐",
+  "dashboardHeroTrackCount": "共 {} 首随机混音",
+  "searchRemotePlaceholder": "搜索曲库外的音乐商店…"
 }

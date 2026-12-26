@@ -61,7 +61,7 @@ class _ArtistCardState extends ConsumerState<ArtistCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
+                Flexible(
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: AnimatedScale(

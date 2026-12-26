@@ -1645,6 +1645,44 @@ extension FavouriteQuery on LibraryDatabase {
             ..where((row) => row.favourite.equals(true))
             ..orderBy([(row) => OrderingTerm.desc(row.updatedAt)]))
           .get();
+
+  /// Playable tracks this device explicitly likes (`favourite = 1`), ordered
+  /// newest-hearted first.
+  Future<List<LibrarySong>> recentFavouriteSongs({int limit = 20}) async {
+    final rows = await customSelect(
+      'SELECT t.title, t.artist, t.album, t.genre, t.year, '
+      't.track_number, t.disc_number, t.duration_ms, t.mbid, '
+      'l.source_id, l.external_id, l.album_external_id, '
+      'l.artist_external_id, l.art_id '
+      'FROM favourite_tracks f '
+      'JOIN tracks t ON t.id = f.track_id '
+      'JOIN track_links l ON l.track_id = t.id '
+      'WHERE f.favourite = 1 '
+      'GROUP BY t.id '
+      'ORDER BY f.updated_at DESC '
+      'LIMIT ?',
+      variables: [Variable.withInt(limit)],
+    ).get();
+    return [
+      for (final row in rows)
+        LibrarySong(
+          sourceId: row.read<String>('source_id'),
+          id: row.read<String>('external_id'),
+          title: row.read<String>('title'),
+          artist: row.readNullable<String>('artist'),
+          album: row.readNullable<String>('album'),
+          albumId: row.readNullable<String>('album_external_id'),
+          artistId: row.readNullable<String>('artist_external_id'),
+          artId: row.readNullable<String>('art_id'),
+          duration: Duration(milliseconds: row.read<int>('duration_ms')),
+          track: row.readNullable<int>('track_number'),
+          discNumber: row.readNullable<int>('disc_number'),
+          year: row.readNullable<int>('year'),
+          genre: row.readNullable<String>('genre'),
+          mbid: row.readNullable<String>('mbid'),
+        ),
+    ];
+  }
 }
 
 /// Whether this device likes one album or playlist.

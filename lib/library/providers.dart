@@ -474,7 +474,19 @@ class LandingShelves extends AsyncNotifier<List<LandingShelf>> {
           return const <LandingShelf>[];
         }),
     ]);
-    return [for (final shelves in results) ...shelves];
+    // Interleave shelves round-robin across providers so no single source
+    // dominates a contiguous block of the dashboard.
+    final interleaved = <LandingShelf>[];
+    var maxLen = 0;
+    for (final shelves in results) {
+      if (shelves.length > maxLen) maxLen = shelves.length;
+    }
+    for (var i = 0; i < maxLen; i++) {
+      for (final shelves in results) {
+        if (i < shelves.length) interleaved.add(shelves[i]);
+      }
+    }
+    return interleaved;
   }
 
   Future<void> refresh() async {
@@ -1597,9 +1609,10 @@ class ShuffleSeeds extends AsyncNotifier<List<ShuffleSeed>> {
 /// card the user was about to press; [shuffle] is the one way to redraw it.
 @Riverpod(keepAlive: true)
 class ShufflePlan extends AsyncNotifier<SmartShuffle> {
-  /// The seed the current plan was drawn with. A new press is a new seed, so
-  /// the same library is walked from another place instead of repeating.
-  int _seed = 0;
+  /// Session-fresh seed so launching the app draws a new mix instead of
+  /// replaying seed 0 every time, while staying stable until [shuffle] is
+  /// pressed.
+  int _seed = DateTime.now().millisecondsSinceEpoch;
 
   @override
   Future<SmartShuffle> build() async {
@@ -1726,6 +1739,7 @@ class Favourites {
     final token = activity.begin('activitySavingFavourite');
     try {
       await _ref.read(libraryCatalogProvider)?.setFavourite(song, value: value);
+      _ref.invalidate(recentFavouriteSongsProvider);
       if (!_ref.read(networkStatusProvider)) return null;
       final source = _ref.read(librarySourceByIdProvider)[song.sourceId];
       if (source is! RatedSource || song.isRadio) return null;
@@ -1970,6 +1984,41 @@ Future<bool> favouriteState(Ref ref, LibrarySong song) async {
   final answer = await ref.watch(favouritesProvider).read(song);
   return answer ?? false;
 }
+
+/// The user's most recently favourited tracks, newest first.
+///
+/// Combines the synced Solink favourites (in the account's order) with the
+/// device's own `favourite_tracks` table ordered by `updated_at DESC`, so
+/// surfaces like the desktop sidebar always show genuine recent favourites
+/// instead of arbitrary database scan order.
+final recentFavouriteSongsProvider = FutureProvider<List<LibrarySong>>((
+  ref,
+) async {
+  final seen = <String>{};
+  final result = <LibrarySong>[];
+
+  final solarSongs = ref.watch(solarFavouriteSongsProvider).value;
+  if (solarSongs != null) {
+    for (final song in solarSongs) {
+      if (song == null) continue;
+      if (seen.add('${song.sourceId}\u0000${song.id}')) {
+        result.add(song);
+      }
+    }
+  }
+
+  final database = ref.watch(libraryDatabaseProvider);
+  if (database != null) {
+    final local = await database.recentFavouriteSongs(limit: 20);
+    for (final song in local) {
+      if (seen.add('${song.sourceId}\u0000${song.id}')) {
+        result.add(song);
+      }
+    }
+  }
+
+  return result;
+});
 
 /// Every playable song known to the local library database, enriched with
 /// favourite state and play counts for the Apple Music-style Library Songs

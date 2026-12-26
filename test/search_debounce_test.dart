@@ -10,8 +10,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// One server, so the page is not in its "nothing to search" state.
-class _Server extends LibrarySource {
+/// One extendable store, so the page is not in its "no store" state.
+class _Store extends LibrarySource implements ExtendableSource {
   @override
   String get id => 'a';
 
@@ -30,6 +30,34 @@ class _Server extends LibrarySource {
   Uri? artworkUri(String? artId, {int size = 600}) => null;
 
   @override
+  Future<CatalogSearch> searchCatalog(String query, {int limit = 20}) async =>
+      const CatalogSearch();
+
+  @override
+  Future<List<LibrarySong>> searchCatalogue(
+    String query, {
+    int limit = 40,
+  }) async => const [];
+
+  @override
+  Future<int> addToLibrary(CatalogKind kind, List<String> ids) async => 1;
+
+  @override
+  Future<bool> isFavourite(LibrarySong song) async => false;
+
+  @override
+  Future<void> setFavourite(LibrarySong song, {required bool value}) async {}
+
+  @override
+  Future<void> addToPlaylist(
+    LibraryPlaylist playlist,
+    LibrarySong song,
+  ) async {}
+
+  @override
+  Future<List<LibraryPlaylist>> editablePlaylists() async => const [];
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
@@ -38,7 +66,7 @@ class _Idle extends Playback {
   PlaybackState build() => const PlaybackState();
 }
 
-/// Records every query the page actually asks the libraries for.
+/// Records every query the page actually asks the stores for.
 final _asked = <String>[];
 
 Future<void> _pump(WidgetTester tester) async {
@@ -54,11 +82,17 @@ Future<void> _pump(WidgetTester tester) async {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         playbackProvider.overrideWith(_Idle.new),
-        librarySourcesProvider.overrideWithValue([_Server()]),
-        searchSongsProvider.overrideWith((ref, query) {
-          if (query.trim().isEmpty) return Stream.value(const <LibrarySong>[]);
+        librarySourcesProvider.overrideWithValue([_Store()]),
+        searchSongsProvider.overrideWith(
+          (ref, query) => Stream.value(const <LibrarySong>[]),
+        ),
+        searchGroupsProvider.overrideWith(
+          (ref, query) => Stream.value(const LibraryGroups()),
+        ),
+        catalogSearchProvider.overrideWith((ref, query) {
+          if (query.trim().isEmpty) return Stream.value(const CatalogSearch());
           _asked.add(query);
-          return Stream.value(const <LibrarySong>[]);
+          return Stream.value(const CatalogSearch());
         }),
       ],
       child: MaterialApp(
@@ -71,7 +105,7 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('typing asks the library once, after the typist pauses', (
+  testWidgets('typing asks the store once, after the typist pauses', (
     tester,
   ) async {
     await _pump(tester);
@@ -100,11 +134,11 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(find.text('You don’t have a match for “sunset”.'), findsOneWidget);
+    expect(find.text('The stores have no match for “sunset”.'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Clear'));
     await tester.pump();
 
-    expect(find.text('You don’t have a match for “sunset”.'), findsNothing);
+    expect(find.text('The stores have no match for “sunset”.'), findsNothing);
   });
 }

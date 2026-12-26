@@ -17,7 +17,6 @@ import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/lyrics_view.dart';
 import 'package:groovy_box/widgets/queue_panel.dart';
 import 'package:groovy_box/widgets/transport.dart';
-import 'package:groovy_box/widgets/volume_button.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
@@ -110,6 +109,12 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
   /// Set while a narrow window has asked the open panel to leave, so the
   /// request is scheduled once rather than by every rebuild of the fall.
   bool _closingForWidth = false;
+
+  /// Horizontal drag offset on the narrow dock for swipe-to-skip feedback.
+  double _swipeOffset = 0;
+
+  static const _swipeTriggerDistance = 42.0;
+  static const _swipeTriggerVelocity = 260.0;
 
   @override
   void didChangeDependencies() {
@@ -264,6 +269,30 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
     context.router.push(const PlayerRoute());
   }
 
+  void _onNarrowDragUpdate(DragUpdateDetails details) {
+    setState(() {
+      _swipeOffset = (_swipeOffset + details.delta.dx * 0.45).clamp(-36.0, 36.0);
+    });
+  }
+
+  void _onNarrowDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final offset = _swipeOffset;
+    setState(() => _swipeOffset = 0);
+
+    final controller = ref.read(playbackProvider.notifier);
+    if (velocity < -_swipeTriggerVelocity || offset <= -_swipeTriggerDistance) {
+      unawaited(controller.next());
+    } else if (velocity > _swipeTriggerVelocity ||
+        offset >= _swipeTriggerDistance) {
+      unawaited(controller.previous());
+    }
+  }
+
+  void _onNarrowDragCancel() {
+    if (_swipeOffset != 0) setState(() => _swipeOffset = 0);
+  }
+
   @override
   Widget build(BuildContext context) {
     // The dock's own chrome changes with the track, the transport state and
@@ -312,6 +341,14 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: song == null ? null : _openPlayer,
+          // Narrow dock trades skip buttons for left/right swipe gestures.
+          onHorizontalDragUpdate: !wide && song != null
+              ? _onNarrowDragUpdate
+              : null,
+          onHorizontalDragEnd: !wide && song != null ? _onNarrowDragEnd : null,
+          onHorizontalDragCancel: !wide && song != null
+              ? _onNarrowDragCancel
+              : null,
           // The capsule rises from behind the tab pill when a song starts
           // and folds back into it when the last one ends.
           child: AnimatedBuilder(
@@ -386,54 +423,59 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                 ),
                                 const SizedBox(width: SolSpace.md),
                                 Expanded(
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: wide ? 260 : double.infinity,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          // A station's row is rewritten
-                                          // with what it is playing, so this
-                                          // names the track, not the station.
-                                          song.playing.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w700,
+                                  child: Transform.translate(
+                                    offset: Offset(wide ? 0 : _swipeOffset, 0),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: wide ? 260 : double.infinity,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            // A station's row is rewritten
+                                            // with what it is playing, so this
+                                            // names the track, not the station.
+                                            song.playing.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          Row(
+                                            children: [
+                                              // Which library is playing, as a
+                                              // mark where the kind has one: a
+                                              // whole library name beside a
+                                              // title costs the title its room.
+                                              Expanded(
+                                                child: _DockSubtitle(
+                                                  sheet: _shownSheet,
+                                                  song: song,
+                                                  wide: wide,
+                                                  duration: duration,
+                                                  queueLength:
+                                                      playback.queueLength,
+                                                  shuffle: playback.shuffle,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: colorScheme
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                ),
                                               ),
-                                        ),
-                                        Row(
-                                          children: [
-                                            // Which library is playing, as a
-                                            // mark where the kind has one: a
-                                            // whole library name beside a
-                                            // title costs the title its room.
-                                            Expanded(
-                                              child: _DockSubtitle(
-                                                sheet: _shownSheet,
-                                                song: song,
-                                                wide: wide,
-                                                duration: duration,
-                                                queueLength:
-                                                    playback.queueLength,
-                                                shuffle: playback.shuffle,
-                                                style: theme.textTheme.bodySmall
-                                                    ?.copyWith(
-                                                      color: colorScheme
-                                                          .onSurfaceVariant,
-                                                    ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
+                                            ],
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -461,24 +503,7 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      // The panels take more room than a phone
-                                      // has: with the transport, the tab pill
-                                      // and the safe area there is no height
-                                      // left for a sheet, so the two ways into
-                                      // them exist only on a wide window.
                                       if (wide) ...[
-                                        IconButton(
-                                          tooltip: _queueOpen
-                                              ? 'playerQueueHide'.tr()
-                                              : 'playerQueueShow'.tr(),
-                                          visualDensity: VisualDensity.compact,
-                                          isSelected: _queueOpen,
-                                          onPressed: () =>
-                                              _toggleSheet(_DockSheet.queue),
-                                          icon: const Icon(
-                                            Symbols.queue_music_rounded,
-                                          ),
-                                        ),
                                         IconButton(
                                           tooltip: _lyricsOpen
                                               ? 'playerLyricsHide'.tr()
@@ -491,41 +516,15 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                             Symbols.lyrics_rounded,
                                           ),
                                         ),
-                                        if (DesktopWindowFrame
-                                            .isPlatformDesktop)
-                                          ValueListenableBuilder<bool>(
-                                            valueListenable: desktopLyricsOpen,
-                                            builder: (context, open, _) =>
-                                                IconButton(
-                                                  tooltip: open
-                                                      ? 'playerDesktopLyricsClose'
-                                                            .tr()
-                                                      : 'playerDesktopLyricsShow'
-                                                            .tr(),
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  isSelected: open,
-                                                  onPressed:
-                                                      _toggleDesktopLyrics,
-                                                  icon: const Icon(
-                                                    Symbols.subtitles_rounded,
-                                                  ),
-                                                ),
-                                          ),
-                                      ],
-                                      // The level is one tap away without
-                                      // leaving the page: the dock is the
-                                      // collapsed player, so it carries the
-                                      // same handle the expanded page does.
-                                      const VolumeButton(compact: true),
-                                      IconButton(
-                                        tooltip: 'playerPrevious'.tr(),
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: controller.previous,
-                                        icon: const Icon(
-                                          Symbols.skip_previous_rounded,
+                                        _DockOverflowMenu(
+                                          queueOpen: _queueOpen,
+                                          onToggleQueue: () =>
+                                              _toggleSheet(_DockSheet.queue),
+                                          onToggleDesktopLyrics:
+                                              _toggleDesktopLyrics,
+                                          onPrevious: controller.previous,
                                         ),
-                                      ),
+                                      ],
                                       IconButton.filled(
                                         tooltip: playback.playing
                                             ? 'playerPause'.tr()
@@ -536,6 +535,15 @@ class _NowPlayingDockState extends ConsumerState<NowPlayingDock>
                                           loading: playback.preparing,
                                         ),
                                       ),
+                                      if (wide)
+                                        IconButton(
+                                          tooltip: 'playerNext'.tr(),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: controller.next,
+                                          icon: const Icon(
+                                            Symbols.skip_next_rounded,
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -646,6 +654,83 @@ class _DockScrubber extends ConsumerWidget {
     );
   }
 }
+
+/// Compact overflow menu on the wide dock for secondary controls (queue,
+/// desktop lyrics, previous track) so the transport bar stays uncluttered.
+class _DockOverflowMenu extends StatelessWidget {
+  final bool queueOpen;
+  final VoidCallback onToggleQueue;
+  final VoidCallback onToggleDesktopLyrics;
+  final VoidCallback onPrevious;
+
+  const _DockOverflowMenu({
+    required this.queueOpen,
+    required this.onToggleQueue,
+    required this.onToggleDesktopLyrics,
+    required this.onPrevious,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<_DockMenuAction>(
+      tooltip: 'playerMore'.tr(),
+      onSelected: (action) {
+        switch (action) {
+          case _DockMenuAction.queue:
+            onToggleQueue();
+          case _DockMenuAction.desktopLyrics:
+            onToggleDesktopLyrics();
+          case _DockMenuAction.previous:
+            onPrevious();
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: _DockMenuAction.queue,
+          child: Row(
+            children: [
+              const Icon(Symbols.queue_music_rounded, size: 18),
+              const SizedBox(width: SolSpace.md),
+              Text(queueOpen ? 'playerQueueHide'.tr() : 'playerQueueShow'.tr()),
+            ],
+          ),
+        ),
+        if (DesktopWindowFrame.isPlatformDesktop)
+          PopupMenuItem(
+            value: _DockMenuAction.desktopLyrics,
+            child: Row(
+              children: [
+                const Icon(Symbols.subtitles_rounded, size: 18),
+                const SizedBox(width: SolSpace.md),
+                Text(
+                  desktopLyricsOpen.value
+                      ? 'playerDesktopLyricsClose'.tr()
+                      : 'playerDesktopLyricsShow'.tr(),
+                ),
+              ],
+            ),
+          ),
+        PopupMenuItem(
+          value: _DockMenuAction.previous,
+          child: Row(
+            children: [
+              const Icon(Symbols.skip_previous_rounded, size: 18),
+              const SizedBox(width: SolSpace.md),
+              Text('playerPrevious'.tr()),
+            ],
+          ),
+        ),
+      ],
+      icon: Icon(
+        Symbols.more_horiz_rounded,
+        color: queueOpen ? colorScheme.primary : null,
+      ),
+    );
+  }
+}
+
+enum _DockMenuAction { queue, desktopLyrics, previous }
 
 /// Which sheet the dock is lifted into, if any.
 enum _DockSheet { none, lyrics, queue }

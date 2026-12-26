@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:auto_route/auto_route.dart';
@@ -11,6 +12,7 @@ import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/track_filter.dart';
+import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/player/player.dart';
 import 'package:groovy_box/pulsar/providers.dart';
@@ -78,6 +80,53 @@ final dashboardSectionsProvider =
       final sources = ref.watch(librarySourceByIdProvider);
       final everyLibrary = 'dashboardSourceEveryLibrary'.tr();
 
+      // Filter out NetEase playlist-only shelves and chart/榜单 shelves from
+      // any provider, then interleave curated shelves round-robin across
+      // providers so each provider's entries are naturally mixed.
+      final bySource = <String, List<LandingShelf>>{};
+      for (final shelf in curated.value ?? const <LandingShelf>[]) {
+        final kind = sources[shelf.sourceId]?.kind;
+        if (kind == LibraryKind.netease &&
+            shelf.playlists.isNotEmpty &&
+            shelf.songs.isEmpty &&
+            shelf.albums.isEmpty) {
+          continue;
+        }
+        if (_isChartShelfTitle(shelf.title)) continue;
+        bySource.putIfAbsent(shelf.sourceId, () => []).add(shelf);
+      }
+      final providerLists = bySource.values.toList();
+      final interleavedCurated = <LandingShelf>[];
+      var maxLen = 0;
+      for (final list in providerLists) {
+        if (list.length > maxLen) maxLen = list.length;
+      }
+      for (var i = 0; i < maxLen; i++) {
+        for (final list in providerLists) {
+          if (i < list.length) interleavedCurated.add(list[i]);
+        }
+      }
+
+      // First round (one top curated shelf per provider) sits right after
+      // Smart Shuffle, followed by cross-library sections, then the remaining
+      // interleaved provider shelves.
+      final leadCount = providerLists.length.clamp(
+        0,
+        interleavedCurated.length,
+      );
+      final leadCurated = interleavedCurated.take(leadCount);
+      final tailCurated = interleavedCurated.skip(leadCount);
+
+      MapEntry<String, DashboardShelf> curatedEntry(LandingShelf shelf) =>
+          MapEntry(
+            DashboardSections.curated(shelf.sourceId, shelf.title),
+            DashboardShelf(
+              title: shelf.title,
+              icon: Symbols.auto_awesome_rounded,
+              source: sources[shelf.sourceId]?.displayName ?? shelf.sourceId,
+            ),
+          );
+
       return {
         DashboardSections.smartShuffle: DashboardShelf(
           title: 'shuffleTitle'.tr(),
@@ -85,20 +134,14 @@ final dashboardSectionsProvider =
           source: 'shuffleSource'.tr(),
           visible: !(shuffle.value?.isEmpty ?? true) || shuffle.hasError,
         ),
+        for (final shelf in leadCurated)
+          curatedEntry(shelf).key: curatedEntry(shelf).value,
         DashboardSections.forYou: DashboardShelf(
           title: 'exploreMadeForYou'.tr(),
           icon: Symbols.auto_awesome_rounded,
           source: everyLibrary,
           visible:
               (randomSongs.value?.isNotEmpty ?? false) || randomSongs.hasError,
-        ),
-        DashboardSections.friends: DashboardShelf(
-          title: 'friendsListeningTitle'.tr(),
-          icon: Symbols.group_rounded,
-          source: 'dashboardSourceSolink'.tr(),
-          visible:
-              (friends.value?.isNotEmpty ?? false) ||
-              (friendsRecent.value?.isNotEmpty ?? false),
         ),
         DashboardSections.recentlyAdded: DashboardShelf(
           title: 'exploreRecentlyAdded'.tr(),
@@ -108,17 +151,16 @@ final dashboardSectionsProvider =
               (recentAlbums.value?.isNotEmpty ?? false) ||
               recentAlbums.hasError,
         ),
-        // A shelf an account-backed library curates itself: its name is the
-        // shelf's, and the line under it says which account answered.
-        for (final shelf in curated.value ?? const <LandingShelf>[])
-          DashboardSections.curated(
-            shelf.sourceId,
-            shelf.title,
-          ): DashboardShelf(
-            title: shelf.title,
-            icon: Symbols.auto_awesome_rounded,
-            source: sources[shelf.sourceId]?.displayName ?? shelf.sourceId,
-          ),
+        DashboardSections.friends: DashboardShelf(
+          title: 'friendsListeningTitle'.tr(),
+          icon: Symbols.group_rounded,
+          source: 'dashboardSourceSolink'.tr(),
+          visible:
+              (friends.value?.isNotEmpty ?? false) ||
+              (friendsRecent.value?.isNotEmpty ?? false),
+        ),
+        for (final shelf in tailCurated)
+          curatedEntry(shelf).key: curatedEntry(shelf).value,
         for (final pin in layout.pins.values)
           pin.key: DashboardShelf(
             title: pin.title,
@@ -133,6 +175,395 @@ final dashboardSectionsProvider =
           ),
       };
     });
+
+bool _isChartShelfTitle(String title) {
+  final lower = title.trim().toLowerCase();
+  return lower.contains('榜单') ||
+      lower.contains('排行榜') ||
+      lower == 'charts' ||
+      lower == 'top charts';
+}
+
+/// Session seed for [dashboardHeroMixProvider]; bumping it rolls a fresh hero
+/// track and shuffled mix on demand.
+class _HeroMixSeed extends Notifier<int> {
+  @override
+  int build() => DateTime.now().millisecondsSinceEpoch;
+
+  void redraw() => state = state + 1;
+}
+
+final _heroMixSeedProvider = NotifierProvider<_HeroMixSeed, int>(
+  _HeroMixSeed.new,
+);
+
+/// Full-mix shuffle pool for the top dashboard hero banner: combines every
+/// available track across the app — both in-library songs and non-in-library
+/// curated recommendations (e.g. NetEase Daily / Personal FM, Apple Music
+/// shelves, random draws) — deduplicated and shuffled so index 0 is the hero
+/// track shown on the banner.
+final dashboardHeroMixProvider = Provider<List<LibrarySong>>((ref) {
+  final seed = ref.watch(_heroMixSeedProvider);
+  final skipInstrumental = ref.watch(skipInstrumentalTracksEnabledProvider);
+
+  final shuffleQueue =
+      ref.watch(shufflePlanProvider).value?.queue ?? const <LibrarySong>[];
+  final curatedShelves =
+      ref.watch(landingShelvesProvider).value ?? const <LandingShelf>[];
+  final randomSongs =
+      ref.watch(randomSongsProvider).value ?? const <LibrarySong>[];
+  final libraryEntries =
+      ref.watch(librarySongsProvider).value ?? const <LibrarySongEntry>[];
+
+  final pool = <LibrarySong>[];
+  final seenIds = <String>{};
+  final seenFingerprints = <String>{};
+
+  void addSong(LibrarySong song) {
+    if (song.isRadio) return;
+    if (!seenIds.add('${song.sourceId}\u0000${song.id}')) return;
+    final fp = TrackIdentity.of(song).fingerprint;
+    if (fp.isNotEmpty && !seenFingerprints.add(fp)) return;
+    pool.add(song);
+  }
+
+  // Gather both curated/non-in-library tracks and in-library tracks.
+  for (final shelf in curatedShelves) {
+    for (final song in shelf.songs) {
+      addSong(song);
+    }
+  }
+  for (final song in shuffleQueue) {
+    addSong(song);
+  }
+  for (final song in randomSongs) {
+    addSong(song);
+  }
+  for (final entry in libraryEntries) {
+    addSong(entry.song);
+  }
+
+  if (pool.isEmpty) return const [];
+  final filtered = playableTracks(pool, skip: skipInstrumental);
+  final mix = List<LibrarySong>.of(filtered.isEmpty ? pool : filtered);
+  mix.shuffle(math.Random(seed));
+  return mix;
+});
+
+/// Full-width hero card at the very top of the Explore dashboard showcasing the
+/// #1 recommended track to play right now. Tapping plays the full shuffled mix
+/// (including both in-library and non-in-library tracks) starting with this
+/// featured song.
+class DashboardHeroBanner extends ConsumerStatefulWidget {
+  const DashboardHeroBanner({super.key});
+
+  @override
+  ConsumerState<DashboardHeroBanner> createState() =>
+      _DashboardHeroBannerState();
+}
+
+class _DashboardHeroBannerState extends ConsumerState<DashboardHeroBanner> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final mix = ref.watch(dashboardHeroMixProvider);
+    if (mix.isEmpty) return const SizedBox.shrink();
+
+    final song = mix.first;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final wide = MediaQuery.sizeOf(context).width >= 680;
+    final coverSize = wide ? 156.0 : 108.0;
+    final sourceName =
+        ref.watch(librarySourceByIdProvider)[song.sourceId]?.displayName;
+    final subtitle = [
+      if (song.artist != null && song.artist!.isNotEmpty) song.artist!,
+      if (song.album != null && song.album!.isNotEmpty) song.album!,
+    ].join(' · ');
+
+    void playMix() {
+      ref.read(playbackProvider.notifier).playQueue(mix);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SolSpace.xl,
+        SolSpace.xs,
+        SolSpace.xl,
+        SolSpace.lg,
+      ),
+      child: SongContextMenu(
+        song: song,
+        config: SongMenuConfig(queue: mix, queueIndex: 0),
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(SolRadius.xl),
+              border: Border.all(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.28),
+                width: 0.7,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: colorScheme.shadow.withValues(
+                    alpha: _hovered ? 0.28 : 0.14,
+                  ),
+                  blurRadius: _hovered ? 28 : 14,
+                  offset: Offset(0, _hovered ? 12 : 5),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(SolRadius.xl),
+              child: Material(
+                color: colorScheme.surfaceContainerHighest,
+                child: InkWell(
+                  onTap: playMix,
+                  child: SizedBox(
+                    height: wide ? 220 : 184,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Blurred full-bleed artwork backdrop.
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: ImageFiltered(
+                              imageFilter: ImageFilter.blur(
+                                sigmaX: 44,
+                                sigmaY: 44,
+                                tileMode: TileMode.mirror,
+                              ),
+                              child: LibraryArtwork(
+                                sourceId: song.sourceId,
+                                artId: song.artId,
+                                pixelSize: 160,
+                                radius: 0,
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Scrim for crisp white foreground legibility on any cover.
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.68),
+                                Colors.black.withValues(alpha: 0.54),
+                                Colors.black.withValues(alpha: 0.72),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // Foreground content: square artwork + metadata & actions.
+                        Padding(
+                          padding: EdgeInsets.all(
+                            wide ? SolSpace.xxl : SolSpace.lg,
+                          ),
+                          child: Row(
+                            children: [
+                              AnimatedScale(
+                                scale: _hovered ? 1.03 : 1.0,
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      SolRadius.md,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.42,
+                                        ),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 8),
+                                      ),
+                                    ],
+                                  ),
+                                  child: LibraryArtwork(
+                                    sourceId: song.sourceId,
+                                    artId: song.artId,
+                                    size: coverSize,
+                                    radius: SolRadius.md,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(width: wide ? SolSpace.xxl : SolSpace.lg),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    // Eyebrow badge + source + mix count.
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: SolSpace.sm,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.16,
+                                            ),
+                                            borderRadius: SolRadius.pillRadius,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Symbols.auto_awesome_rounded,
+                                                size: 13,
+                                                color: Colors.white,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'dashboardHeroEyebrow'.tr(),
+                                                style: theme
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      color: Colors.white,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (wide &&
+                                            (sourceName != null ||
+                                                mix.length > 1)) ...[
+                                          const SizedBox(width: SolSpace.sm),
+                                          Expanded(
+                                            child: Text(
+                                              [
+                                                if (sourceName != null &&
+                                                    sourceName.isNotEmpty)
+                                                  sourceName,
+                                                if (mix.length > 1)
+                                                  'dashboardHeroTrackCount'.tr(
+                                                    args: ['${mix.length}'],
+                                                  ),
+                                              ].join(' · '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                          alpha: 0.72,
+                                                        ),
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: SolSpace.sm),
+                                    Text(
+                                      song.title,
+                                      maxLines: wide ? 2 : 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          (wide
+                                                  ? theme
+                                                        .textTheme
+                                                        .headlineSmall
+                                                  : theme.textTheme.titleLarge)
+                                              ?.copyWith(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.4,
+                                                height: 1.15,
+                                              ),
+                                    ),
+                                    if (subtitle.isNotEmpty) ...[
+                                      const SizedBox(height: SolSpace.xs),
+                                      Text(
+                                        subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.8,
+                                              ),
+                                            ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: SolSpace.md),
+                                    Row(
+                                      children: [
+                                        FilledButton.icon(
+                                          onPressed: playMix,
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: Colors.white,
+                                            foregroundColor: Colors.black,
+                                            minimumSize: const Size(0, 40),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: SolSpace.lg,
+                                              vertical: SolSpace.xs,
+                                            ),
+                                            shape: const StadiumBorder(),
+                                          ),
+                                          icon: const Icon(
+                                            Symbols.play_arrow_rounded,
+                                            size: 20,
+                                            fill: 1,
+                                          ),
+                                          label: Text(
+                                            'dashboardHeroPlay'.tr(),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: SolSpace.sm),
+                                        IconButton(
+                                          tooltip: 'dashboardHeroNextPick'.tr(),
+                                          onPressed: () => ref
+                                              .read(
+                                                _heroMixSeedProvider.notifier,
+                                              )
+                                              .redraw(),
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: Colors.white
+                                                .withValues(alpha: 0.14),
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          icon: const Icon(
+                                            Symbols.shuffle_rounded,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 IconData _pinIcon(DashboardPinKind kind) => switch (kind) {
   DashboardPinKind.owned => Symbols.queue_music_rounded,
@@ -411,6 +842,57 @@ class PlaylistShelf extends StatelessWidget {
             onTap: () => onOpen(playlist),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Unified horizontal shelf for curated sections that mix songs/stations,
+/// albums, and playlists (such as Apple Music's Recently Played).
+///
+/// Rendering every item in a single uniform row avoids stacking three sparse
+/// shelves of mismatched card heights under one heading.
+class MixedCuratedShelf extends StatelessWidget {
+  final List<LibrarySong> songs;
+  final List<LibraryAlbum> albums;
+  final List<LibraryPlaylist> playlists;
+  final void Function(LibraryAlbum album) onOpenAlbum;
+  final void Function(LibraryPlaylist playlist) onOpenPlaylist;
+
+  const MixedCuratedShelf({
+    super.key,
+    required this.songs,
+    required this.albums,
+    required this.playlists,
+    required this.onOpenAlbum,
+    required this.onOpenPlaylist,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[
+      for (final album in albums)
+        SizedBox(
+          width: 172,
+          child: AlbumCard(album: album, onTap: () => onOpenAlbum(album)),
+        ),
+      for (final playlist in playlists)
+        _PlaylistCoverCard(
+          playlist: playlist,
+          onTap: () => onOpenPlaylist(playlist),
+        ),
+      for (var i = 0; i < songs.length; i++)
+        SongCard(song: songs[i], queue: songs, queueIndex: i),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return SizedBox(
+      height: 236,
+      child: HoverHorizontalScrollList(
+        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xl),
+        itemCount: items.length,
+        separatorWidth: SolSpace.md,
+        itemBuilder: (context, index) => items[index],
       ),
     );
   }

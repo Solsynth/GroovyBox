@@ -1,7 +1,26 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/tab_destinations.dart';
+
+/// Holds a quick-search query submitted from outside the Search tab (such as
+/// the desktop sidebar's search field). [SearchScreen] consumes it when active.
+class PendingSearchQuery extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void submit(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    state = trimmed;
+  }
+
+  void clear() => state = null;
+}
+
+final pendingSearchQueryProvider =
+    NotifierProvider<PendingSearchQuery, String?>(PendingSearchQuery.new);
 
 /// Switches to the tab with [id] (see [allTabDestinations]).
 ///

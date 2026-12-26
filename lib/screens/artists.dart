@@ -1405,7 +1405,7 @@ class _DiscographyTileState extends ConsumerState<_DiscographyTile> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
+            Flexible(
               child: AspectRatio(
                 aspectRatio: 1,
                 child: ClipRRect(

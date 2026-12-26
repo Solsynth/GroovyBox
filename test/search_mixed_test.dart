@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/router.dart';
@@ -165,35 +163,6 @@ class _SecondStore extends _Store {
   }) async => const [];
 }
 
-/// A source whose only job is to answer a search, when the test says.
-class _AnsweringSource extends LibrarySource {
-  _AnsweringSource(this.id, this.answer);
-
-  @override
-  final String id;
-  final Future<List<LibrarySong>> Function() answer;
-
-  @override
-  SourceConfig get config => SourceConfig(
-    id: id,
-    kind: LibraryKind.subsonic,
-    baseUrl: 'https://$id.example.com',
-    displayName: id,
-  );
-
-  @override
-  Future<List<LibrarySong>> search(String query, {int limit = 40}) => answer();
-
-  @override
-  Uri streamUri(LibrarySong song) => Uri.parse('https://x/${song.id}');
-
-  @override
-  Uri? artworkUri(String? artId, {int size = 600}) => null;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
-}
-
 /// Pumps the page inside the real router, so a store row can be followed to the
 /// page it opens.
 Future<void> _pumpRouted(WidgetTester tester) async {
@@ -261,69 +230,7 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('the first library to answer draws before the slow one does', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(900, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final slow = Completer<List<LibrarySong>>();
-    const fastSong = LibrarySong(
-      sourceId: 'fast',
-      id: 'fast-hit',
-      title: 'Instant Sunrise',
-      artist: 'The Early Birds',
-      duration: Duration(seconds: 200),
-    );
-    const slowSong = LibrarySong(
-      sourceId: 'slow',
-      id: 'slow-hit',
-      title: 'Late Sunrise',
-      artist: 'The Night Owls',
-      duration: Duration(seconds: 220),
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          librarySourcesProvider.overrideWithValue([
-            _AnsweringSource('fast', () async => const [fastSong]),
-            _AnsweringSource('slow', () => slow.future),
-          ]),
-          playbackProvider.overrideWith(_Idle.new),
-          libraryDatabaseProvider.overrideWithValue(null),
-        ],
-        child: MaterialApp(
-          theme: createAppThemeSet().light,
-          home: const SearchScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(SearchBar), 'sunrise');
-    await tester.pump(const Duration(milliseconds: 400));
-    // The debounce has fired and the fast source has answered; the slow one
-    // is still holding its future, so anything on screen now came from the
-    // first library alone.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(find.text('Instant Sunrise'), findsOneWidget);
-    expect(find.text('Late Sunrise'), findsNothing);
-
-    slow.complete(const [slowSong]);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Instant Sunrise'), findsOneWidget);
-    expect(find.text('Late Sunrise'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the Library tab answers only what the libraries hold', (
+  testWidgets('search offers only remote store music not already in library', (
     tester,
   ) async {
     await _pump(tester);
@@ -332,55 +239,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
 
-    // The two tabs sit under the field, and Library is the one open.
-    expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Explore'), findsOneWidget);
-
-    // The held track is here; nothing the store offers is. That separation is
-    // the point of the split: a store row under "Library" is the bug the
-    // tabs exist to fix.
-    expect(find.text('Sunset Overdrive'), findsOneWidget);
-    expect(find.text('Sunset Overdrive (Live)'), findsNothing);
-    expect(find.byTooltip('Add to library'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the Explore tab offers what the library does not have', (
-    tester,
-  ) async {
-    await _pump(tester);
-
-    await tester.enterText(find.byType(SearchBar), 'sunset');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
-
-    // The store's offer of the held track is dropped, not repeated: Explore
-    // is only music the user can still add.
+    // The store's offer of the held track is dropped, not repeated: Search
+    // only surfaces remote music not already in the user's library.
     expect(find.text('Sunset Overdrive'), findsNothing);
     expect(find.text('Sunset Overdrive (Live)'), findsOneWidget);
-    // The held album is not offered back either — the library holds it by its
-    // group search, even though none of its rows matched the query.
+    // The held album is not offered back either.
     expect(find.text('On the Corner Where You Live'), findsNothing);
     expect(find.byTooltip('Add to library'), findsWidgets);
-    // Each row names the store it would come from, so two connections
-    // answering one query cannot look like one store's hits.
     expect(find.textContaining('Home'), findsWidgets);
   });
 
-  testWidgets('an Explore track row offers the song menu', (tester) async {
+  testWidgets('a remote track row offers the song menu', (tester) async {
     await _pump(tester);
 
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
 
-    // Store tracks are not library rows, but they stream, so the same menu
-    // must offer the queue moves a held track does.
     expect(find.text('Sunset Overdrive (Live)'), findsOneWidget);
     await tester.tap(find.byTooltip('More').first);
     await tester.pumpAndSettle();
@@ -399,8 +274,6 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Add to library').first);
     await tester.pumpAndSettle();
@@ -408,75 +281,7 @@ void main() {
     expect(find.byIcon(Symbols.check_circle_rounded), findsWidgets);
   });
 
-  testWidgets('the Library tab splits artists, albums and tracks into folds', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(900, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          librarySourcesProvider.overrideWithValue([_Store()]),
-          playbackProvider.overrideWith(_Idle.new),
-          libraryDatabaseProvider.overrideWithValue(null),
-          searchSongsProvider('sunset')
-              .overrideWith((ref) => Stream.value(const [_held])),
-          searchGroupsProvider.overrideWith(
-            (ref, query) => Stream.value(
-              LibraryGroups(
-                artists: const [
-                  LibraryArtist(
-                    sourceId: 'a',
-                    id: 'ar1',
-                    name: 'The Paper Kites',
-                  ),
-                ],
-                albums: const [
-                  LibraryAlbum(
-                    sourceId: 'a',
-                    id: 'al1',
-                    name: 'On the Corner Where You Live',
-                    duration: Duration.zero,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        child: MaterialApp(
-          theme: createAppThemeSet().light,
-          home: const SearchScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(SearchBar), 'sunset');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-
-    // Three kinds, three headings — the artist the query named is a row, not
-    // a handful of their songs under one undifferentiated list.
-    expect(find.text('Artists'), findsOneWidget);
-    expect(find.text('Albums'), findsOneWidget);
-    expect(find.text('Tracks'), findsOneWidget);
-    // The act appears twice on purpose: once as the artist card, once under
-    // the album it made. What must not happen is nine of their tracks and no
-    // row naming them.
-    expect(find.text('The Paper Kites'), findsNWidgets(2));
-    expect(find.text('On the Corner Where You Live'), findsOneWidget);
-
-    // A section folds: the row goes away and the heading stays.
-    await tester.tap(find.text('Tracks'));
-    await tester.pumpAndSettle();
-    expect(find.text('Sunset Overdrive'), findsNothing);
-    expect(find.text('Tracks'), findsOneWidget);
-  });
-
-  testWidgets('each Explore row names the store it would come from', (
+  testWidgets('each remote row names the store it would come from', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(900, 1600);
@@ -508,12 +313,7 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
 
-    // Two stores, one query: the second store's rows must not be labelled
-    // with the first store's name. A heading over a merged block cannot tell
-    // them apart; the row can, because the row carries its own source.
     expect(find.textContaining('NetEase Cloud Music'), findsWidgets);
     expect(find.textContaining('Home'), findsOneWidget);
     expect(find.text('NetEase Only'), findsOneWidget);
@@ -525,29 +325,20 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
 
-    // The playlists fold lists the store's collection, and tapping it opens
-    // the playlist page rather than silently doing nothing — the reported
-    // defect: a searched NetEase playlist could not be opened at all.
     expect(find.text('NetEase List'), findsOneWidget);
     await tester.tap(find.text('NetEase List'));
     await tester.pumpAndSettle();
-    // The page it landed on is the playlist's: the fake has no tracks, so it
-    // states that instead of falling back to the search page.
     expect(find.text('This playlist is empty'), findsOneWidget);
     expect(find.text('Sunset Overdrive (Live)'), findsNothing);
   });
 
-  testWidgets('Explore searches albums and playlists, not just tracks', (
+  testWidgets('remote search returns albums and playlists, not just tracks', (
     tester,
   ) async {
     await _pump(
       tester,
       held: const [
-        // No album, so the store's record is not filtered out as one the
-        // library already holds.
         LibrarySong(
           sourceId: 'a',
           id: 'held',
@@ -560,11 +351,7 @@ void main() {
     await tester.enterText(find.byType(SearchBar), 'sunset');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Explore'));
-    await tester.pumpAndSettle();
 
-    // One query answers three kinds, and each gets its own fold so a record is
-    // not buried under the songs that mention it.
     expect(find.text('Albums'), findsOneWidget);
     expect(find.text('Tracks'), findsOneWidget);
     expect(find.text('On the Corner Where You Live'), findsOneWidget);

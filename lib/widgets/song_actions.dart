@@ -1,9 +1,11 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/activity.dart';
+import 'package:groovy_box/core/app.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
+import 'package:groovy_box/library/track_filter.dart';
 import 'package:groovy_box/pulsar/client.dart';
 import 'package:groovy_box/pulsar/providers.dart';
 import 'package:groovy_box/player/player.dart';
@@ -526,6 +528,59 @@ abstract final class SongActionsRunner {
         return;
       }
       await container.read(playbackProvider.notifier).playQueue([station]);
+    } catch (error) {
+      if (context.mounted) _report(context, error);
+    }
+  }
+
+  /// Shuffles through every playable track in the user's library (falling back
+  /// to a random draw from connected servers if the local catalog is empty).
+  static Future<void> shuffleLibrary(BuildContext context) async {
+    if (!context.mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final entries = await container.read(librarySongsProvider.future);
+      var pool = [for (final entry in entries) entry.song];
+      if (pool.isEmpty) {
+        pool = await container.read(randomSongsProvider.future);
+      }
+      if (pool.isEmpty) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text('libraryShuffleEmpty'.tr())),
+        );
+        return;
+      }
+      final skipInstrumental = container.read(
+        skipInstrumentalTracksEnabledProvider,
+      );
+      final filtered = playableTracks(pool, skip: skipInstrumental);
+      final queue = List<LibrarySong>.of(filtered.isEmpty ? pool : filtered)
+        ..shuffle();
+      await container.read(playbackProvider.notifier).playQueue(queue);
+    } catch (error) {
+      if (context.mounted) _report(context, error);
+    }
+  }
+
+  /// Starts playing the current Smart Shuffle mix (or falls back to shuffling
+  /// the full library when the smart mix has no tracks yet).
+  static Future<void> playSmartMix(BuildContext context) async {
+    if (!context.mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    try {
+      final plan = await container.read(shufflePlanProvider.future);
+      if (plan.queue.isEmpty) {
+        if (context.mounted) await shuffleLibrary(context);
+        return;
+      }
+      final skipInstrumental = container.read(
+        skipInstrumentalTracksEnabledProvider,
+      );
+      final queue = playableTracks(plan.queue, skip: skipInstrumental);
+      await container
+          .read(playbackProvider.notifier)
+          .playQueue(queue.isEmpty ? plan.queue : queue);
     } catch (error) {
       if (context.mounted) _report(context, error);
     }

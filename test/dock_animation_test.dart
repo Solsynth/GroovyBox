@@ -59,11 +59,19 @@ class _Playback extends Playback {
 
   /// The queue runs out: nothing is current any more.
   void finishQueue() => state = const PlaybackState();
+
+  int nextCalls = 0;
+  int previousCalls = 0;
+
+  @override
+  Future<void> next() async => nextCalls++;
+
+  @override
+  Future<void> previous() async => previousCalls++;
 }
 
-/// The capsule's collapsed height: the transport row plus the pill's own
-/// vertical padding.
-const _capsuleHeight = kNowPlayingDockHeight + SolSpace.sm * 2;
+/// The capsule's collapsed height.
+const _capsuleHeight = kNowPlayingDockHeight;
 
 Future<_Playback> _pumpDock(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1200, 900);
@@ -106,14 +114,17 @@ void main() {
   ) async {
     await _pumpDock(tester);
 
-    await tester.tap(find.byTooltip('Show queue'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show queue'));
     await tester.pumpAndSettle();
     final open = tester.getSize(_capsule()).height;
     expect(open, greaterThan(_capsuleHeight));
 
-    await tester.tap(find.byTooltip('Hide queue'));
-    // The first frame after the tap only starts the fall's clock; a beat
-    // later the panel is still on screen, part-way down.
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hide queue'));
+    // Pump 1 frame to start the fold, then 150ms partway into the 260ms reverse.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.byType(QueuePanel), findsOneWidget);
@@ -187,7 +198,9 @@ void main() {
     tester,
   ) async {
     await _pumpDock(tester);
-    await tester.tap(find.byTooltip('Show queue'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show queue'));
     await tester.pumpAndSettle();
     expect(find.byType(QueuePanel), findsOneWidget);
 
@@ -197,7 +210,29 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(QueuePanel), findsNothing);
-    expect(find.byTooltip('Show queue'), findsNothing);
+    expect(find.byTooltip('More'), findsNothing);
     expect(tester.getSize(_capsule()).height, closeTo(_capsuleHeight, 1));
+  });
+
+  testWidgets('narrow dock uses left/right swipe gestures to skip songs', (
+    tester,
+  ) async {
+    final playback = await _pumpDock(tester);
+    tester.view.physicalSize = const Size(380, 700);
+    await tester.pumpAndSettle();
+
+    // Only Play/Pause is shown on narrow dock — no skip or overflow buttons.
+    expect(find.byTooltip('Play'), findsOneWidget);
+    expect(find.byTooltip('Next'), findsNothing);
+    expect(find.byTooltip('Previous'), findsNothing);
+    expect(find.byTooltip('More'), findsNothing);
+
+    await tester.fling(_capsule(), const Offset(-140, 0), 600);
+    await tester.pumpAndSettle();
+    expect(playback.nextCalls, 1);
+
+    await tester.fling(_capsule(), const Offset(140, 0), 600);
+    await tester.pumpAndSettle();
+    expect(playback.previousCalls, 1);
   });
 }

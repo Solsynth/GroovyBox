@@ -888,7 +888,7 @@ packages:
     source: git
     version: "1.0.0"
   island_ui_foundation:
-    dependency: transitive
+    dependency: "direct main"
     description:
       path: "packages/island_ui_foundation"
       ref: "60b5c8b7fb1c8112015f0a0e176e1f6ea41ecbf4"

@@ -149,11 +149,12 @@ class SmartShuffle {
 /// The rules, in order:
 /// - One copy of a recording: two libraries' copies are one song, and its
 ///   signals add up rather than competing.
-/// - Score: a heart outranks a recommendation, which outranks a plain library
-///   row; play count adds taste, a recent play subtracts, so the mix rotates
-///   instead of replaying yesterday's queue.
-/// - Selection: the best [size] songs, walked with the seed so a second press
-///   explores a different slice of an equally-scored library.
+/// - Balanced weight: hearts and recommendations lift a track, fresh/unheard
+///   tracks get a discovery boost, while heavily overplayed or recently played
+///   tracks incur fatigue so the mix doesn't keep replaying the same top songs.
+/// - Weighted sampling: uses Efraimidis–Spirakis weighted sampling so higher-
+///   weighted tracks are more likely to be picked without locking out deep cuts
+///   or producing the same top-N list every session.
 /// - Queue order: no two tracks by the same artist back to back while another
 ///   artist remains, so the shuffle does not become an album.
 /// - Groups: all genres and moods with at least [minimumGroupSize] songs, the
@@ -173,47 +174,90 @@ SmartShuffle planSmartShuffle(
   // and its signals add rather than compete. The copy seen first keeps the
   // song fields — they describe the same recording — so a merged row does not
   // rename itself by whichever link happened to be scanned last.
-  final merged = <String, _Scored>{};
+  final merged = <String, ShuffleSeed>{};
   for (final entry in seeds) {
     final song = entry.song;
     if (song.isRadio) continue;
     final key = entry.fingerprint;
     final existing = merged[key];
-    final mergedSeed = ShuffleSeed(
-      song: existing?.seed.song ?? song,
-      favourite: entry.favourite || (existing?.seed.favourite ?? false),
-      recommended: entry.recommended || (existing?.seed.recommended ?? false),
-      plays: (existing?.seed.plays ?? 0) + entry.plays,
+    merged[key] = ShuffleSeed(
+      song: existing?.song ?? song,
+      favourite: entry.favourite || (existing?.favourite ?? false),
+      recommended: entry.recommended || (existing?.recommended ?? false),
+      plays: (existing?.plays ?? 0) + entry.plays,
       recentlyPlayed:
-          entry.recentlyPlayed || (existing?.seed.recentlyPlayed ?? false),
-    );
-    merged[key] = _Scored(
-      seed: mergedSeed,
-      // The jitter breaks ties between equally-liked songs, so a second
-      // press with another seed walks a different slice of the library.
-      score: _score(mergedSeed) + random.nextInt(3),
+          entry.recentlyPlayed || (existing?.recentlyPlayed ?? false),
     );
   }
 
-  final scored = merged.values.toList()
-    ..sort((a, b) {
-      final byScore = b.score.compareTo(a.score);
-      return byScore != 0 ? byScore : a.artistKey.compareTo(b.artistKey);
-    });
+  // Score each unique track with weighted random sampling (Efraimidis–Spirakis:
+  // key = ln(u) / weight). Higher weight yields a less negative (larger) key
+  // in expectation, while still letting fresh and less-played tracks break
+  // into the mix on every draw.
+  final scored = <_Scored>[
+    for (final entry in merged.values)
+      () {
+        final weight = _weight(entry);
+        // Clamp u away from 0 so log(u) is always finite.
+        final u = random.nextDouble().clamp(1e-9, 1.0 - 1e-9);
+        return _Scored(
+          seed: entry,
+          weight: weight,
+          sortKey: log(u) / weight,
+        );
+      }(),
+  ]..sort((a, b) => b.sortKey.compareTo(a.sortKey));
 
-  // The queue: the best [size] songs, placed so no artist repeats back to
-  // back while another artist still has a song waiting. Score decides who is
-  // in the mix; this only decides the running order, which keeps a library
-  // heavy in one artist from reading as that artist's album.
-  final remaining = scored.take(size).toList();
+  // Take [size] tracks while preventing any single artist from dominating the
+  // mix when other artists are available.
+  final maxPerArtist = max(2, size ~/ 8);
+  final artistCounts = <String, int>{};
+  final picked = <_Scored>[];
+  final overflow = <_Scored>[];
+  for (final candidate in scored) {
+    if (picked.length >= size) break;
+    final artist = candidate.artistKey;
+    final count = artist.isEmpty ? 0 : (artistCounts[artist] ?? 0);
+    if (artist.isNotEmpty && count >= maxPerArtist) {
+      overflow.add(candidate);
+      continue;
+    }
+    picked.add(candidate);
+    if (artist.isNotEmpty) artistCounts[artist] = count + 1;
+  }
+  // If artist capping left us short of [size], fill from overflow.
+  for (final candidate in overflow) {
+    if (picked.length >= size) break;
+    picked.add(candidate);
+  }
+
+  // Running order: no artist repeats back to back whenever a valid
+  // interleaving exists. Picking from the eligible artist with the most
+  // remaining tracks (breaking ties by sampled order) avoids stranding
+  // duplicate artists at the tail of the queue.
+  final remaining = List<_Scored>.of(picked);
+  final remainingByArtist = <String, int>{};
+  for (final item in remaining) {
+    remainingByArtist[item.artistKey] =
+        (remainingByArtist[item.artistKey] ?? 0) + 1;
+  }
   final selection = <_Scored>[];
   String? lastArtist;
   while (remaining.isNotEmpty) {
-    final pick = remaining.firstWhere(
-      (candidate) => candidate.artistKey != lastArtist,
-      orElse: () => remaining.first,
-    );
+    _Scored? best;
+    var bestCount = -1;
+    for (final candidate in remaining) {
+      if (candidate.artistKey == lastArtist) continue;
+      final count = remainingByArtist[candidate.artistKey] ?? 0;
+      if (count > bestCount) {
+        best = candidate;
+        bestCount = count;
+      }
+    }
+    final pick = best ?? remaining.first;
     remaining.remove(pick);
+    remainingByArtist[pick.artistKey] =
+        (remainingByArtist[pick.artistKey] ?? 1) - 1;
     selection.add(pick);
     lastArtist = pick.artistKey;
   }
@@ -279,23 +323,40 @@ List<ShuffleGroup> _groups(
   ];
 }
 
-/// The taste score. Weights are relative, not absolute: the ordering they
-/// produce is what the page promises, and a change here is a change of that
-/// promise.
-int _score(ShuffleSeed seed) {
-  var score = 5;
-  if (seed.favourite) score += 40;
-  if (seed.recommended) score += 25;
-  score += min(seed.plays, 10) * 3;
-  if (seed.recentlyPlayed) score -= 20;
-  return score;
+/// Desirability weight for weighted sampling.
+///
+/// Balances familiarity (hearts, recommendations) against freshness and
+/// overplay fatigue: tracks played heavily lose weight instead of locking out
+/// unplayed deep cuts and discoveries, and recently played tracks cool down
+/// sharply.
+double _weight(ShuffleSeed seed) {
+  var weight = 10.0;
+  if (seed.favourite) weight += 14.0;
+  if (seed.recommended) weight += 12.0;
+  if (seed.plays == 0) {
+    // Freshness boost for unplayed tracks / deep cuts.
+    weight += 6.0;
+  } else if (seed.plays <= 3) {
+    // Gentle familiarity lift without overplay bias.
+    weight += 3.0;
+  } else {
+    // Overplay fatigue: heavily played tracks step aside so the mix rotates.
+    weight -= min(seed.plays - 3, 15) * 1.4;
+  }
+  if (seed.recentlyPlayed) weight -= 18.0;
+  return weight.clamp(1.0, 50.0);
 }
 
 class _Scored {
   final ShuffleSeed seed;
-  final int score;
+  final double weight;
+  final double sortKey;
 
-  const _Scored({required this.seed, required this.score});
+  const _Scored({
+    required this.seed,
+    required this.weight,
+    required this.sortKey,
+  });
 
   String get artistKey =>
       (seed.song.artist ?? seed.song.albumArtist ?? '').trim().toLowerCase();

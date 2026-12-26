@@ -4,17 +4,14 @@ import 'package:auto_route/auto_route.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:groovy_box/core/responsive.dart';
 import 'package:groovy_box/core/router.gr.dart';
+import 'package:groovy_box/core/tab_navigation.dart';
 import 'package:groovy_box/core/theme.dart';
 import 'package:groovy_box/library/models.dart';
 import 'package:groovy_box/library/providers.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/library/track_identity.dart';
 import 'package:groovy_box/player/player.dart';
-import 'package:groovy_box/pulsar/providers.dart';
-import 'package:groovy_box/screens/albums.dart';
 import 'package:groovy_box/widgets/artwork.dart';
-import 'package:groovy_box/widgets/cached_image.dart';
-import 'package:groovy_box/widgets/collection_menu.dart';
 import 'package:groovy_box/widgets/common.dart';
 import 'package:groovy_box/widgets/format.dart';
 import 'package:groovy_box/widgets/hover_horizontal_scroll_list.dart';
@@ -26,17 +23,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The two questions a search asks, kept apart because their answers differ
-/// in kind: one is music the user already has, the other is music they could
-/// get.
-enum _SearchTab { library, explore }
-
-/// One field, two tabs.
-///
-/// The field is shared and the tabs are the split. Library asks only what
-/// the connected libraries **hold**; Explore asks their stores and drops
-/// everything the library already answers with, so a track cannot appear on
-/// both tabs and "Explore" never offers the user their own music.
+/// Remote catalog search: searches connected stores for music not already in
+/// the user's library (in-library search lives directly on the Library page).
 @RoutePage()
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -56,16 +44,41 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   String _query = '';
   Timer? _debounce;
 
-  _SearchTab _tab = _SearchTab.library;
-
   /// Long enough to swallow the gaps inside a typed word.
   static const _searchDelay = Duration(milliseconds: 260);
+
+  @override
+  void initState() {
+    super.initState();
+    // Pick up a quick-search query submitted from the desktop sidebar before
+    // this screen mounted.
+    final pending = ref.read(pendingSearchQueryProvider);
+    if (pending != null && pending.isNotEmpty) {
+      _controller.text = pending;
+      _draft = pending;
+      _query = pending;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(pendingSearchQueryProvider.notifier).clear();
+      });
+    }
+  }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _applyImmediateQuery(String term) {
+    _debounce?.cancel();
+    _controller.text = term;
+    _controller.selection = TextSelection.collapsed(offset: term.length);
+    setState(() {
+      _draft = term;
+      _query = term;
+    });
   }
 
   void _onChanged(String value) {
@@ -85,13 +98,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(pendingSearchQueryProvider, (_, next) {
+      if (next != null && next.isNotEmpty) {
+        _applyImmediateQuery(next);
+        ref.read(pendingSearchQueryProvider.notifier).clear();
+      }
+    });
+
     final excluded = ref.watch(searchExcludedSourcesProvider);
     final allSources = ref.watch(librarySourcesWithLocalProvider);
     final allStores = ref.watch(extendableSourcesProvider);
-    final sources = [
-      for (final source in allSources)
-        if (!excluded.contains(source.id)) source,
-    ];
     final stores = [
       for (final source in allStores)
         if (!excluded.contains(source.id)) source,
@@ -105,13 +121,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               child: _SearchTopHeader(
                 controller: _controller,
                 draft: _draft,
-                tab: _tab,
                 onChanged: _onChanged,
                 onClear: () {
                   _controller.clear();
                   _onChanged('');
                 },
-                onTabChanged: (next) => setState(() => _tab = next),
               ),
             ),
             if (allSources.isEmpty)
@@ -128,13 +142,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
               )
-            else if (sources.isEmpty)
+            else if (allStores.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyState(
+                  icon: Symbols.travel_explore_rounded,
+                  title: 'searchExploreIdleTitle'.tr(),
+                  message: 'searchStoresUnavailable'.tr(),
+                ),
+              )
+            else if (stores.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: EmptyState(
                   icon: Symbols.filter_alt_off_rounded,
                   title: 'searchAllExcludedTitle'.tr(),
-                  message: 'searchAllExcluded'.tr(),
+                  message: 'searchStoresAllExcluded'.tr(),
                   action: FilledButton.icon(
                     onPressed: () => ref
                         .read(searchExcludedSourcesProvider.notifier)
@@ -148,47 +171,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: FadeSlideEntrance(
-                  key: ValueKey('idle:$_tab'),
+                  key: const ValueKey('idle:explore'),
                   duration: const Duration(milliseconds: 300),
                   offsetY: 10,
                   child: EmptyState(
-                    icon: _tab == _SearchTab.library
-                        ? Symbols.manage_search_rounded
-                        : Symbols.travel_explore_rounded,
-                    title: _tab == _SearchTab.library
-                        ? 'searchIdleTitle'.tr()
-                        : 'searchExploreIdleTitle'.tr(),
-                    message: _tab == _SearchTab.library
-                        ? 'searchIdleMessage'.tr()
-                        : 'searchExploreIdleMessage'.tr(),
+                    icon: Symbols.travel_explore_rounded,
+                    title: 'searchExploreIdleTitle'.tr(),
+                    message: 'searchExploreIdleMessage'.tr(),
                   ),
                 ),
               )
-            else if (_tab == _SearchTab.library)
-              _LibraryResults(query: _query)
-            else ...[
-              if (stores.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      SolSpace.xxl,
-                      SolSpace.sm,
-                      SolSpace.xxl,
-                      SolSpace.md,
-                    ),
-                    child: Text(
-                      allStores.isEmpty
-                          ? 'searchStoresUnavailable'.tr()
-                          : 'searchStoresAllExcluded'.tr(),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                _ExploreResults(query: _query),
-            ],
+            else
+              _ExploreResults(query: _query),
           ],
         ),
       ),
@@ -196,25 +190,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 }
 
-/// Apple Music-inspired search header: a pill-shaped [SearchBar], the source
-/// filter and a segmented scope switcher (`Library` | `Explore`) sharing one
-/// row at every width. On the narrowest screens the switcher drops its labels
-/// for icons so the field keeps room to breathe.
+/// Search header: a pill-shaped [SearchBar] for remote catalog discovery paired
+/// with the store source filter button.
 class _SearchTopHeader extends StatelessWidget {
   final TextEditingController controller;
   final String draft;
-  final _SearchTab tab;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
-  final ValueChanged<_SearchTab> onTabChanged;
 
   const _SearchTopHeader({
     required this.controller,
     required this.draft,
-    required this.tab,
     required this.onChanged,
     required this.onClear,
-    required this.onTabChanged,
   });
 
   @override
@@ -223,13 +211,12 @@ class _SearchTopHeader extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final width = MediaQuery.sizeOf(context).width;
     final narrow = width < 600;
-    final iconOnly = width < 420;
 
     final searchField = SearchBar(
       controller: controller,
-      hintText: 'searchPlaceholder'.tr(),
+      hintText: 'searchRemotePlaceholder'.tr(),
       leading: Icon(
-        Symbols.search_rounded,
+        Symbols.travel_explore_rounded,
         size: 20,
         color: colorScheme.onSurfaceVariant,
       ),
@@ -283,13 +270,6 @@ class _SearchTopHeader extends StatelessWidget {
       onChanged: onChanged,
     );
 
-    final switcher = _SearchScopePill(
-      selected: tab,
-      onChanged: onTabChanged,
-      compact: narrow,
-      iconOnly: iconOnly,
-    );
-
     return Padding(
       padding: EdgeInsets.fromLTRB(
         narrow ? SolSpace.page : SolSpace.pageWide,
@@ -303,130 +283,30 @@ class _SearchTopHeader extends StatelessWidget {
             child: Align(
               alignment: Alignment.centerLeft,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
+                constraints: const BoxConstraints(maxWidth: 540),
                 child: searchField,
               ),
             ),
           ),
-          SizedBox(width: narrow ? SolSpace.sm : SolSpace.lg),
+          SizedBox(width: narrow ? SolSpace.sm : SolSpace.md),
           const _SearchSourcesButton(),
-          const SizedBox(width: SolSpace.sm),
-          switcher,
         ],
       ),
     );
   }
 }
 
-/// Compact Apple Music-style pill switcher (`Library` | `Explore`).
-///
-/// [compact] tightens the segments for narrow screens; [iconOnly] trades the
-/// labels for icons (with tooltips) when even that would crowd the field.
-class _SearchScopePill extends StatelessWidget {
-  final _SearchTab selected;
-  final ValueChanged<_SearchTab> onChanged;
-  final bool compact;
-  final bool iconOnly;
-
-  const _SearchScopePill({
-    required this.selected,
-    required this.onChanged,
-    this.compact = false,
-    this.iconOnly = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    Widget segment(_SearchTab value, String label, IconData icon) {
-      final active = selected == value;
-      final style = theme.textTheme.labelMedium?.copyWith(
-        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-        color: active ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
-      );
-      final content = iconOnly
-          ? Icon(icon, size: 18, color: style?.color)
-          : Text(label, style: style);
-
-      final tappable = Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: () => onChanged(value),
-          borderRadius: SolRadius.pillRadius,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            padding: EdgeInsets.symmetric(
-              horizontal: iconOnly || compact ? SolSpace.md : SolSpace.lg,
-              vertical: SolSpace.sm,
-            ),
-            decoration: BoxDecoration(
-              color: active
-                  ? colorScheme.surfaceContainerHighest
-                  : Colors.transparent,
-              borderRadius: SolRadius.pillRadius,
-              boxShadow: active
-                  ? [
-                      BoxShadow(
-                        color: colorScheme.shadow.withValues(alpha: 0.12),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: content,
-          ),
-        ),
-      );
-
-      // The icons carry the tooltip, and with it the only label a reader or a
-      // screen reader gets in this mode.
-      return iconOnly ? Tooltip(message: label, child: tappable) : tappable;
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.72),
-        borderRadius: SolRadius.pillRadius,
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.24),
-          width: 0.6,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          segment(
-            _SearchTab.library,
-            'searchTabLibrary'.tr(),
-            Symbols.library_music_rounded,
-          ),
-          segment(
-            _SearchTab.explore,
-            'searchTabExplore'.tr(),
-            Symbols.travel_explore_rounded,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Opens the sheet that decides which connected libraries search may ask.
+/// Opens the sheet that decides which connected stores search may ask.
 ///
 /// The dot is the only persistent sign that results are filtered, so an empty
 /// answer can be traced back to this choice instead of being read as an empty
-/// library.
+/// store.
 class _SearchSourcesButton extends ConsumerWidget {
   const _SearchSourcesButton();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sources = ref.watch(librarySourceByIdProvider).values.toList();
+    final sources = ref.watch(extendableSourcesProvider).cast<LibrarySource>().toList();
     if (sources.isEmpty) return const SizedBox.shrink();
     final excluded = ref.watch(searchExcludedSourcesProvider);
     final hidden = [
@@ -599,393 +479,6 @@ Future<void> _showSourcesSheet(
       ),
     ),
   );
-}
-
-/// What the libraries hold, as three Apple Music-style shelves: circular
-/// artists, horizontal albums carousel, and multi-column songs grid.
-class _LibraryResults extends ConsumerStatefulWidget {
-  final String query;
-
-  const _LibraryResults({required this.query});
-
-  @override
-  ConsumerState<_LibraryResults> createState() => _LibraryResultsState();
-}
-
-class _LibraryResultsState extends ConsumerState<_LibraryResults> {
-  static const _initialArtists = 8;
-  static const _initialAlbums = 8;
-  static const _initialTracks = 9;
-  static const _widened = 40;
-
-  int _artists = _initialArtists;
-  int _albums = _initialAlbums;
-  int _tracks = _initialTracks;
-
-  static const _page = 'search';
-  static const _artistsId = 'artists';
-  static const _albumsId = 'albums';
-  static const _tracksId = 'tracks';
-
-  @override
-  void didUpdateWidget(_LibraryResults oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.query != widget.query) {
-      _artists = _initialArtists;
-      _albums = _initialAlbums;
-      _tracks = _initialTracks;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final groups = ref.watch(searchGroupsProvider(widget.query));
-    final songs = ref.watch(searchSongsProvider(widget.query));
-    final artists = groups.value?.artists ?? const <LibraryArtist>[];
-    final albums = groups.value?.albums ?? const <LibraryAlbum>[];
-    final tracks = songs.value ?? const <LibrarySong>[];
-    final wide = MediaQuery.sizeOf(context).width >= 700;
-
-    warmAlbumCovers(ref, albums);
-
-    final everythingEmpty =
-        !groups.isLoading &&
-        !songs.isLoading &&
-        artists.isEmpty &&
-        albums.isEmpty &&
-        tracks.isEmpty;
-    if (everythingEmpty) {
-      final failure = groups.error ?? songs.error;
-      return SliverToBoxAdapter(
-        child: FadeSlideEntrance(
-          duration: const Duration(milliseconds: 280),
-          offsetY: 8,
-          child: _SectionNote(
-            text: failure == null
-                ? 'searchInLibrariesEmpty'.tr(args: [widget.query])
-                : describeServerError(failure),
-          ),
-        ),
-      );
-    }
-
-    final visibleArtists = artists.take(_artists).toList();
-    final visibleAlbums = albums.take(_albums).toList();
-    final visibleTracks = tracks.take(_tracks).toList();
-
-    return SliverMainAxisGroup(
-      slivers: [
-        if (groups.isLoading || songs.isLoading)
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: SolSpace.lg),
-              child: Center(child: CircularProgressIndicator.adaptive()),
-            ),
-          ),
-        if (artists.isNotEmpty)
-          FoldableSection(
-            page: _page,
-            id: _artistsId,
-            title: 'libraryArtists'.tr(),
-            trailing: _SeeAll(
-              shown: _artists,
-              total: artists.length,
-              onTap: () => setState(() => _artists = _widened),
-            ),
-            builder: () => [
-              SliverToBoxAdapter(
-                child: FadeSlideEntrance(
-                  duration: const Duration(milliseconds: 360),
-                  offsetY: 12,
-                  child: SizedBox(
-                    height: 162,
-                    child: HoverHorizontalScrollList(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: SolSpace.xxl,
-                      ),
-                      separatorWidth: SolSpace.lg,
-                      itemCount: visibleArtists.length,
-                      itemBuilder: (context, index) => _SearchArtistCircleCard(
-                        artist: visibleArtists[index],
-                        onTap: () => context.router.push(
-                          ArtistDetailRoute(
-                            sourceId: visibleArtists[index].sourceId,
-                            artistId: visibleArtists[index].id,
-                            artistName: visibleArtists[index].name,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        if (albums.isNotEmpty)
-          FoldableSection(
-            page: _page,
-            id: _albumsId,
-            title: 'libraryAlbums'.tr(),
-            trailing: _SeeAll(
-              shown: _albums,
-              total: albums.length,
-              onTap: () => setState(() => _albums = _widened),
-            ),
-            builder: () => [
-              SliverToBoxAdapter(
-                child: FadeSlideEntrance(
-                  duration: const Duration(milliseconds: 400),
-                  delayFraction: 0.1,
-                  offsetY: 14,
-                  child: SizedBox(
-                    height: 244,
-                    child: HoverHorizontalScrollList(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: SolSpace.xxl,
-                      ),
-                      separatorWidth: SolSpace.md,
-                      itemCount: visibleAlbums.length,
-                      itemBuilder: (context, index) => SizedBox(
-                        width: 172,
-                        child: AlbumCard(
-                          album: visibleAlbums[index],
-                          onTap: () => context.router.push(
-                            AlbumDetailRoute(
-                              sourceId: visibleAlbums[index].sourceId,
-                              albumId: visibleAlbums[index].id,
-                              albumName: visibleAlbums[index].name,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        if (tracks.isNotEmpty)
-          FoldableSection(
-            page: _page,
-            id: _tracksId,
-            title: 'libraryTracks'.tr(),
-            trailing: _SeeAll(
-              shown: _tracks,
-              total: tracks.length,
-              onTap: () => setState(() => _tracks = _widened),
-            ),
-            builder: () => wide
-                ? [
-                    SliverToBoxAdapter(
-                      child: FadeSlideEntrance(
-                        duration: const Duration(milliseconds: 420),
-                        delayFraction: 0.14,
-                        offsetY: 14,
-                        child: _MultiColumnSongsShelf(
-                          songs: visibleTracks,
-                          fullQueue: tracks,
-                        ),
-                      ),
-                    ),
-                  ]
-                : [
-                    SliverList.builder(
-                      itemCount: visibleTracks.length,
-                      itemBuilder: (context, index) {
-                        final song = visibleTracks[index];
-                        return PlaylistAnimatedRow(
-                          index: index,
-                          child: SongTrackRow(
-                            song: song,
-                            subtitle: songRowSubtitle(ref, song),
-                            trailing: formatDuration(song.duration),
-                            artwork: LibraryArtwork(
-                              sourceId: song.sourceId,
-                              artId: song.artId,
-                              size: 44,
-                              radius: SolRadius.xs,
-                            ),
-                            queue: tracks,
-                            queueIndex: index,
-                            onTap: () => ref
-                                .read(playbackProvider.notifier)
-                                .playQueue(tracks, startIndex: index),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-          ),
-      ],
-    );
-  }
-}
-
-/// Apple Music-style circular artist tile for Search results.
-class _SearchArtistCircleCard extends ConsumerStatefulWidget {
-  final LibraryArtist artist;
-  final VoidCallback onTap;
-
-  const _SearchArtistCircleCard({required this.artist, required this.onTap});
-
-  @override
-  ConsumerState<_SearchArtistCircleCard> createState() =>
-      _SearchArtistCircleCardState();
-}
-
-class _SearchArtistCircleCardState
-    extends ConsumerState<_SearchArtistCircleCard> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final hasOwnArt =
-        widget.artist.artId != null && widget.artist.artId!.isNotEmpty;
-    final fallbackUrl = hasOwnArt
-        ? null
-        : ref.watch(artistFallbackArtworkProvider(widget.artist.name)).value;
-
-    return CollectionContextMenu(
-      sections: () => buildArtistMenuSections(context, widget.artist),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: BorderRadius.circular(SolRadius.md),
-          hoverColor: Colors.transparent,
-          child: SizedBox(
-            width: 124,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedScale(
-                  scale: _hovered ? 1.04 : 1.0,
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    width: 116,
-                    height: 116,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.25,
-                        ),
-                        width: 0.6,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: colorScheme.shadow.withValues(
-                            alpha: _hovered ? 0.28 : 0.14,
-                          ),
-                          blurRadius: _hovered ? 20 : 12,
-                          offset: Offset(0, _hovered ? 8 : 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipOval(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ColoredBox(
-                            color: colorScheme.surfaceContainerHighest,
-                            child: Icon(
-                              Symbols.person_rounded,
-                              size: 44,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (hasOwnArt)
-                            LibraryArtwork(
-                              sourceId: widget.artist.coverSourceId,
-                              artId: widget.artist.artId,
-                              size: 116,
-                              radius: 58,
-                              fallbackIcon: Symbols.person_rounded,
-                            )
-                          else if (fallbackUrl != null &&
-                              fallbackUrl.isNotEmpty)
-                            CachedNetworkImage(
-                              url: fallbackUrl,
-                              size: 116,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) =>
-                                  const SizedBox.shrink(),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: SolSpace.sm),
-                Text(
-                  widget.artist.name,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    height: 1.25,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Apple Music-style 3-row multi-column horizontal songs grid for Search.
-class _MultiColumnSongsShelf extends StatelessWidget {
-  final List<LibrarySong> songs;
-  final List<LibrarySong> fullQueue;
-
-  const _MultiColumnSongsShelf({required this.songs, required this.fullQueue});
-
-  @override
-  Widget build(BuildContext context) {
-    const rowsPerColumn = 3;
-    final columnCount = (songs.length + rowsPerColumn - 1) ~/ rowsPerColumn;
-    final visibleRows = songs.length < rowsPerColumn
-        ? songs.length
-        : rowsPerColumn;
-    final height = visibleRows * 60.0;
-
-    return SizedBox(
-      height: height,
-      child: HoverHorizontalScrollList(
-        padding: const EdgeInsets.symmetric(horizontal: SolSpace.xxl),
-        separatorWidth: SolSpace.xl,
-        itemCount: columnCount,
-        itemBuilder: (context, colIndex) {
-          final start = colIndex * rowsPerColumn;
-          final end = (start + rowsPerColumn).clamp(0, songs.length);
-          return SizedBox(
-            width: 304,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = start; i < end; i++)
-                  CompactSongRow(
-                    song: songs[i],
-                    queue: fullQueue,
-                    queueIndex: i,
-                    subtitleBuilder: songRowSubtitle,
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
 }
 
 /// "See all (12)": widens one section to the rest of its answer.
@@ -1392,7 +885,7 @@ class _StoreCollectionCardState extends ConsumerState<_StoreCollectionCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
+                Flexible(
                   child: AspectRatio(
                     aspectRatio: 1,
                     child: AnimatedScale(

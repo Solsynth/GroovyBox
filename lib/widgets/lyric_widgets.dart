@@ -932,6 +932,12 @@ class _AnchoredLyricListState extends State<AnchoredLyricList>
             ? math.max(widget.padding.bottom, constraints.maxHeight * 0.65)
             : widget.padding.bottom;
         final mainFontSize = constraints.maxWidth < 340 ? 24.0 : 28.0;
+        // Floor the content width to a whole logical pixel so fractional
+        // window widths (e.g. 628.8) never round up in float32 text layout and
+        // trip RenderBox.debugAssertDoesMeetConstraints.
+        final contentWidth = math
+            .max(0.0, constraints.maxWidth - widget.padding.horizontal)
+            .floorToDouble();
 
         final scrollView = SingleChildScrollView(
           key: _viewportKey,
@@ -943,17 +949,20 @@ class _AnchoredLyricListState extends State<AnchoredLyricList>
             widget.padding.right,
             bottomRunway,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < widget.items.length; i++)
-                _buildItem(
-                  i,
-                  widget.items[i],
-                  isActive: widget.synced && i == widget.activeIndex,
-                  mainFontSize: mainFontSize,
-                ),
-            ],
+          child: SizedBox(
+            width: contentWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < widget.items.length; i++)
+                  _buildItem(
+                    i,
+                    widget.items[i],
+                    isActive: widget.synced && i == widget.activeIndex,
+                    mainFontSize: mainFontSize,
+                  ),
+              ],
+            ),
           ),
         );
 

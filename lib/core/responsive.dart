@@ -9,12 +9,15 @@ import 'theme.dart';
 /// Same threshold as Solian so both apps break at the same window sizes.
 const double kWideScreenWidth = 768.0;
 
-/// Width of the floating navigation capsule on wide layouts.
-///
-/// Content has to clear it: the capsule overlaps the page, which means the
-/// gutter on wide windows is never
-/// narrower than the capsule plus its margins.
+/// Width of the compact navigation rail on wide layouts.
 const double kWideRailWidth = 88.0;
+
+/// Width of the expanded desktop sidebar with labels, quick search, and
+/// favourites.
+const double kExpandedRailWidth = 244.0;
+
+/// Window width at which the desktop sidebar expands by default.
+const double kExpandedRailThreshold = 1040.0;
 
 /// Widest a single content column gets on a large window.
 ///
