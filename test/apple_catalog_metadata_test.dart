@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:groovy_box/data/local/library_database.dart';
 import 'package:groovy_box/library/apple_adapter.dart';
 import 'package:groovy_box/library/apple_catalog_metadata.dart';
+import 'package:groovy_box/library/apple_metadata_cache.dart';
 import 'package:groovy_box/library/source.dart';
 import 'package:groovy_box/pulsar/client.dart';
 import 'package:groovy_box/pulsar/metadata.dart';
@@ -276,6 +279,354 @@ void main() {
         url,
         'https://is1-ssl.mzstatic.com/image/thumb/yellow/600x600bb.jpg',
       );
+    });
+  });
+
+  group('AppleCatalogMetadataClient matching', () {
+    test(
+      'picks the confident album match over an earlier loose title hit',
+      () async {
+        final requested = <String>[];
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) async {
+          requested.add(options.path);
+          if (options.path.endsWith('/v1/catalog/us/search')) {
+            return _MockDioAdapter.json({
+              'results': {
+                'albums': {
+                  'data': [
+                    {
+                      'id': '1',
+                      'type': 'albums',
+                      'attributes': {
+                        'name': 'OK Computer Tribute',
+                        'artistName': 'Radiohead Tribute Band',
+                      },
+                    },
+                    {
+                      'id': '2',
+                      'type': 'albums',
+                      'attributes': {
+                        'name': 'OK Computer',
+                        'artistName': 'Radiohead',
+                      },
+                    },
+                  ],
+                },
+              },
+            }, 200);
+          }
+          if (options.path.endsWith('/v1/catalog/us/albums/2')) {
+            return _MockDioAdapter.json({
+              'data': [
+                {
+                  'id': '2',
+                  'type': 'albums',
+                  'attributes': {
+                    'name': 'OK Computer',
+                    'artistName': 'Radiohead',
+                  },
+                },
+              ],
+            }, 200);
+          }
+          return _MockDioAdapter.json({'errors': []}, 404);
+        });
+
+        final client = AppleCatalogMetadataClient(
+          dio: dio,
+          developerTokenProvider: () async => 'dev-jwt',
+          storefrontProvider: () async => 'us',
+        );
+        final meta = await client.fetchAlbum(
+          title: 'OK Computer',
+          artist: 'Radiohead',
+        );
+        expect(meta?.urn, 'apple_music:album:2');
+        expect(requested.any((path) => path.endsWith('/albums/1')), isFalse);
+      },
+    );
+
+    test(
+      'rejects low-confidence candidates instead of attaching them',
+      () async {
+        final requested = <String>[];
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) async {
+          requested.add(options.path);
+          if (options.path.endsWith('/v1/catalog/us/search')) {
+            final types = options.queryParameters['types'];
+            if (types == 'artists') {
+              return _MockDioAdapter.json({
+                'results': {
+                  'artists': {
+                    'data': [
+                      {
+                        'id': '10',
+                        'type': 'artists',
+                        'attributes': {'name': 'Radiohead Tribute Band'},
+                      },
+                    ],
+                  },
+                },
+              }, 200);
+            }
+            if (types == 'albums') {
+              return _MockDioAdapter.json({
+                'results': {
+                  'albums': {
+                    'data': [
+                      {
+                        'id': '20',
+                        'type': 'albums',
+                        'attributes': {
+                          'name': 'OK Computer',
+                          'artistName': 'Radiohead Tribute Band',
+                        },
+                      },
+                    ],
+                  },
+                },
+              }, 200);
+            }
+            return _MockDioAdapter.json({
+              'results': {
+                'songs': {
+                  'data': [
+                    {
+                      'id': '30',
+                      'type': 'songs',
+                      'attributes': {
+                        'name': 'Yellow',
+                        'artistName': 'Coldplay Tribute Band',
+                      },
+                    },
+                  ],
+                },
+              },
+            }, 200);
+          }
+          if (options.path == 'https://itunes.apple.com/search') {
+            return _MockDioAdapter.json({'results': []}, 200);
+          }
+          return _MockDioAdapter.json({'errors': []}, 404);
+        });
+
+        final client = AppleCatalogMetadataClient(
+          dio: dio,
+          developerTokenProvider: () async => 'dev-jwt',
+          storefrontProvider: () async => 'us',
+        );
+        expect(await client.fetchArtist(name: 'Radiohead'), isNull);
+        expect(
+          await client.fetchAlbum(title: 'OK Computer', artist: 'Radiohead'),
+          isNull,
+        );
+        expect(
+          await client.fetchTrackArtwork(title: 'Yellow', artist: 'Coldplay'),
+          isNull,
+        );
+        expect(requested.any((path) => path.endsWith('/artists/10')), isFalse);
+        expect(requested.any((path) => path.endsWith('/albums/20')), isFalse);
+      },
+    );
+
+    test(
+      'rejects short and remix titles that only contain the query',
+      () async {
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) async {
+          if (options.path.endsWith('/v1/catalog/us/search')) {
+            return _MockDioAdapter.json({
+              'results': {
+                'songs': {
+                  'data': [
+                    {
+                      'id': '1',
+                      'type': 'songs',
+                      'attributes': {
+                        'name': 'If I Were a Boy',
+                        'artistName': 'Beyoncé',
+                      },
+                    },
+                    {
+                      'id': '2',
+                      'type': 'songs',
+                      'attributes': {
+                        'name': 'Yellow (Remix)',
+                        'artistName': 'Coldplay',
+                      },
+                    },
+                  ],
+                },
+              },
+            }, 200);
+          }
+          if (options.path == 'https://itunes.apple.com/search') {
+            return _MockDioAdapter.json({'results': []}, 200);
+          }
+          return _MockDioAdapter.json({'errors': []}, 404);
+        });
+
+        final client = AppleCatalogMetadataClient(
+          dio: dio,
+          developerTokenProvider: () async => 'dev-jwt',
+          storefrontProvider: () async => 'us',
+        );
+        expect(
+          await client.fetchTrackArtwork(title: 'If', artist: 'Beyoncé'),
+          isNull,
+        );
+        expect(
+          await client.fetchTrackArtwork(title: 'Yellow', artist: 'Coldplay'),
+          isNull,
+        );
+      },
+    );
+  });
+
+  group('AppleCatalogMetadataClient SQLite cache', () {
+    test(
+      'persists hits across clients and expires misses after an hour',
+      () async {
+        final db = LibraryDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        var now = DateTime(2026, 1, 1, 12);
+        var requests = 0;
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) async {
+          requests++;
+          if (options.path.endsWith('/v1/catalog/us/search')) {
+            return _MockDioAdapter.json({
+              'results': {
+                'artists': {
+                  'data': [
+                    {
+                      'id': '657515',
+                      'type': 'artists',
+                      'attributes': {'name': 'Radiohead'},
+                    },
+                  ],
+                },
+              },
+            }, 200);
+          }
+          if (options.path.endsWith('/v1/catalog/us/artists/657515')) {
+            return _MockDioAdapter.json({
+              'data': [
+                {
+                  'id': '657515',
+                  'type': 'artists',
+                  'attributes': {
+                    'name': 'Radiohead',
+                    'artwork': {
+                      'url': 'https://mzstatic.com/artist/{w}x{h}bb.jpg',
+                    },
+                  },
+                },
+              ],
+            }, 200);
+          }
+          return _MockDioAdapter.json({'results': []}, 200);
+        });
+
+        final firstClient = AppleCatalogMetadataClient(
+          dio: dio,
+          cache: AppleMetadataCache(db, clock: () => now),
+          developerTokenProvider: () async => 'dev-jwt',
+          storefrontProvider: () async => 'us',
+        );
+        final first = await firstClient.fetchArtist(name: 'Radiohead');
+        expect(first?.title, 'Radiohead');
+        final afterHit = requests;
+        expect(afterHit, 2);
+
+        final secondClient = AppleCatalogMetadataClient(
+          dio: dio,
+          cache: AppleMetadataCache(db, clock: () => now),
+          developerTokenProvider: () async => 'dev-jwt',
+          storefrontProvider: () async => 'us',
+        );
+        final second = await secondClient.fetchArtist(name: 'Radiohead');
+        expect(second?.urn, first?.urn);
+        expect(requests, afterHit);
+
+        expect(await secondClient.fetchArtist(name: 'Nobody At All'), isNull);
+        final afterMiss = requests;
+        expect(afterMiss, greaterThan(afterHit));
+        expect(await secondClient.fetchArtist(name: 'Nobody At All'), isNull);
+        expect(requests, afterMiss);
+
+        now = now.add(const Duration(hours: 1, minutes: 1));
+        expect(await secondClient.fetchArtist(name: 'Nobody At All'), isNull);
+        expect(requests, greaterThan(afterMiss));
+      },
+    );
+
+    test('does not cache transient network failures', () async {
+      final db = LibraryDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      var requests = 0;
+      final dio = Dio();
+      dio.httpClientAdapter = _MockDioAdapter((options) async {
+        requests++;
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      });
+
+      final client = AppleCatalogMetadataClient(
+        dio: dio,
+        cache: AppleMetadataCache(db),
+        developerTokenProvider: () async => 'dev-jwt',
+        storefrontProvider: () async => 'us',
+      );
+      expect(await client.fetchArtist(name: 'Radiohead'), isNull);
+      final afterFirst = requests;
+      expect(afterFirst, 2);
+      expect(await client.fetchArtist(name: 'Radiohead'), isNull);
+      expect(requests, afterFirst * 2);
+    });
+
+    test('forwards the requested language on catalog searches', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _MockDioAdapter((options) async {
+        expect(options.queryParameters['l'], 'ja');
+        if (options.path.endsWith('/v1/catalog/jp/search')) {
+          return _MockDioAdapter.json({
+            'results': {
+              'artists': {
+                'data': [
+                  {
+                    'id': '1',
+                    'type': 'artists',
+                    'attributes': {'name': '米津玄師'},
+                  },
+                ],
+              },
+            },
+          }, 200);
+        }
+        expect(options.path, endsWith('/v1/catalog/jp/artists/1'));
+        return _MockDioAdapter.json({
+          'data': [
+            {
+              'id': '1',
+              'type': 'artists',
+              'attributes': {'name': '米津玄師'},
+            },
+          ],
+        }, 200);
+      });
+
+      final client = AppleCatalogMetadataClient(
+        dio: dio,
+        developerTokenProvider: () async => 'dev-jwt',
+        storefrontProvider: () async => 'jp',
+      );
+      final meta = await client.fetchArtist(name: '米津玄師', language: 'ja');
+      expect(meta?.title, '米津玄師');
     });
   });
 

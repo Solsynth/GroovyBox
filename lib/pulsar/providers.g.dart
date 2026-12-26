@@ -419,7 +419,7 @@ final class PulsarPlaylistSongsProvider
 }
 
 String _$pulsarPlaylistSongsHash() =>
-    r'bcdf504acf1f23e4d0ba66e8d351f8e731a66efe';
+    r'bc7b8fd55cafe3de3c881f122e8fba02a938708d';
 
 /// The songs of one Pulsar playlist, resolved against the connected library
 /// sources. A catalog entry is a record of a track, not a playable stream:
@@ -1791,7 +1791,7 @@ abstract class _$SolarFavouriteSongs
   }
 }
 
-/// The account's favourite albums and playlists, newest decision first.
+/// The account's favourite albums, artists and playlists, newest decision first.
 ///
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
@@ -1803,7 +1803,7 @@ abstract class _$SolarFavouriteSongs
 @ProviderFor(solarCollectionFavourites)
 final solarCollectionFavouritesProvider = SolarCollectionFavouritesProvider._();
 
-/// The account's favourite albums and playlists, newest decision first.
+/// The account's favourite albums, artists and playlists, newest decision first.
 ///
 /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
 /// whose kind is a collection: one read is the truth for every heart in the
@@ -1822,7 +1822,7 @@ final class SolarCollectionFavouritesProvider
     with
         $FutureModifier<List<CollectionFavourite>>,
         $FutureProvider<List<CollectionFavourite>> {
-  /// The account's favourite albums and playlists, newest decision first.
+  /// The account's favourite albums, artists and playlists, newest decision first.
   ///
   /// The same list [pulsarFavouritesProvider] holds, narrowed to the entries
   /// whose kind is a collection: one read is the truth for every heart in the
@@ -1859,7 +1859,7 @@ final class SolarCollectionFavouritesProvider
 String _$solarCollectionFavouritesHash() =>
     r'c06ca6984378a6751bf9072d0a6813dc777a5ebf';
 
-/// Whether this album or playlist is a favourite.
+/// Whether this album, artist or playlist is a favourite.
 ///
 /// The account is the record when signed in, exactly as it is for a track: a
 /// heart set on another device is what every surface draws. Signed out the
@@ -1868,7 +1868,7 @@ String _$solarCollectionFavouritesHash() =>
 @ProviderFor(collectionFavouriteState)
 final collectionFavouriteStateProvider = CollectionFavouriteStateFamily._();
 
-/// Whether this album or playlist is a favourite.
+/// Whether this album, artist or playlist is a favourite.
 ///
 /// The account is the record when signed in, exactly as it is for a track: a
 /// heart set on another device is what every surface draws. Signed out the
@@ -1877,7 +1877,7 @@ final collectionFavouriteStateProvider = CollectionFavouriteStateFamily._();
 final class CollectionFavouriteStateProvider
     extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
     with $FutureModifier<bool>, $FutureProvider<bool> {
-  /// Whether this album or playlist is a favourite.
+  /// Whether this album, artist or playlist is a favourite.
   ///
   /// The account is the record when signed in, exactly as it is for a track: a
   /// heart set on another device is what every surface draws. Signed out the
@@ -1929,7 +1929,7 @@ final class CollectionFavouriteStateProvider
 String _$collectionFavouriteStateHash() =>
     r'dae70bc9df1afaaf0eea8c50b213ca87b645cb07';
 
-/// Whether this album or playlist is a favourite.
+/// Whether this album, artist or playlist is a favourite.
 ///
 /// The account is the record when signed in, exactly as it is for a track: a
 /// heart set on another device is what every surface draws. Signed out the
@@ -1946,7 +1946,7 @@ final class CollectionFavouriteStateFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// Whether this album or playlist is a favourite.
+  /// Whether this album, artist or playlist is a favourite.
   ///
   /// The account is the record when signed in, exactly as it is for a track: a
   /// heart set on another device is what every surface draws. Signed out the
@@ -2197,7 +2197,7 @@ final class AppleCatalogMetadataProvider
 }
 
 String _$appleCatalogMetadataHash() =>
-    r'96f350fa049e96e52c5756a2f3264569185dcfa2';
+    r'9b97e813cb529e143c1c691a9d33dd50798c2752';
 
 /// The resolved record for one artist, as the artist page and library cards
 /// read it: Apple Music Catalog first (portraits, genres, editorial notes,

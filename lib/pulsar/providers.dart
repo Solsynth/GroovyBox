@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ import '../library/apple_adapter.dart';
 import '../library/manual_matches.dart';
 import '../library/apple_catalog_metadata.dart';
 import '../library/apple_kit.dart';
+import '../library/apple_metadata_cache.dart';
 import '../library/catalog.dart';
 import '../library/lookup.dart';
 import '../library/models.dart';
@@ -1014,7 +1016,9 @@ class PulsarFavourites extends AsyncNotifier<List<PlaylistItem>> {
       if (!ref.mounted) return;
       state = AsyncData(deduplicateSolarFavourites(items));
     } catch (error) {
-      debugPrint('[Pulsar] Could not refresh favourites after mutation: $error');
+      debugPrint(
+        '[Pulsar] Could not refresh favourites after mutation: $error',
+      );
     }
   }
 
@@ -1505,7 +1509,9 @@ Future<PulsarArtistMetadata?> pulsarArtistMetadata(Ref ref, String name) async {
 /// iTunes Search API when unauthenticated.
 @Riverpod(keepAlive: true)
 AppleCatalogMetadataClient appleCatalogMetadata(Ref ref) {
+  final database = ref.watch(libraryDatabaseProvider);
   return AppleCatalogMetadataClient(
+    cache: database == null ? null : AppleMetadataCache(database),
     developerTokenProvider: () async {
       for (final source in ref.read(librarySourcesProvider)) {
         if (source is AppleMusicSource) {
@@ -1539,9 +1545,21 @@ AppleCatalogMetadataClient appleCatalogMetadata(Ref ref) {
           } catch (_) {}
         }
       }
-      return 'us';
+      return _deviceStorefrontFallback();
     },
   );
+}
+
+/// The device region's catalogue when no Apple Music account supplies one.
+/// Apple's `us` default hides regional releases for non-US listeners.
+String _deviceStorefrontFallback() {
+  try {
+    final country = ui.PlatformDispatcher.instance.locale.countryCode
+        ?.trim()
+        .toLowerCase();
+    if (country != null && country.isNotEmpty) return country;
+  } catch (_) {}
+  return 'us';
 }
 
 /// Entities already submitted to Pulsar during this app process, so repeated

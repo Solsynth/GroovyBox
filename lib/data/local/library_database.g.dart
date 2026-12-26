@@ -3019,7 +3019,7 @@ class $LocalFilesTable extends LocalFiles
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
-    defaultValue: const Constant('local'),
+    defaultValue: const Constant(kLocalSourceId),
   );
   static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
@@ -6839,6 +6839,321 @@ class LibrarySnapshotsCompanion extends UpdateCompanion<LibrarySnapshotRow> {
   }
 }
 
+class $AppleMetadataCacheEntriesTable extends AppleMetadataCacheEntries
+    with TableInfo<$AppleMetadataCacheEntriesTable, AppleMetadataCacheRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AppleMetadataCacheEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _keyMeta = const VerificationMeta('key');
+  @override
+  late final GeneratedColumn<String> key = GeneratedColumn<String>(
+    'key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bodyMeta = const VerificationMeta('body');
+  @override
+  late final GeneratedColumn<String> body = GeneratedColumn<String>(
+    'body',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _storedAtMeta = const VerificationMeta(
+    'storedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> storedAt = GeneratedColumn<DateTime>(
+    'stored_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> expiresAt = GeneratedColumn<DateTime>(
+    'expires_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [key, body, storedAt, expiresAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'apple_metadata_cache_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AppleMetadataCacheRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('key')) {
+      context.handle(
+        _keyMeta,
+        key.isAcceptableOrUnknown(data['key']!, _keyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_keyMeta);
+    }
+    if (data.containsKey('body')) {
+      context.handle(
+        _bodyMeta,
+        body.isAcceptableOrUnknown(data['body']!, _bodyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bodyMeta);
+    }
+    if (data.containsKey('stored_at')) {
+      context.handle(
+        _storedAtMeta,
+        storedAt.isAcceptableOrUnknown(data['stored_at']!, _storedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_storedAtMeta);
+    }
+    if (data.containsKey('expires_at')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expires_at']!, _expiresAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {key};
+  @override
+  AppleMetadataCacheRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AppleMetadataCacheRow(
+      key: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}key'],
+      )!,
+      body: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}body'],
+      )!,
+      storedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}stored_at'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}expires_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AppleMetadataCacheEntriesTable createAlias(String alias) {
+    return $AppleMetadataCacheEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class AppleMetadataCacheRow extends DataClass
+    implements Insertable<AppleMetadataCacheRow> {
+  final String key;
+  final String body;
+  final DateTime storedAt;
+  final DateTime expiresAt;
+  const AppleMetadataCacheRow({
+    required this.key,
+    required this.body,
+    required this.storedAt,
+    required this.expiresAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['key'] = Variable<String>(key);
+    map['body'] = Variable<String>(body);
+    map['stored_at'] = Variable<DateTime>(storedAt);
+    map['expires_at'] = Variable<DateTime>(expiresAt);
+    return map;
+  }
+
+  AppleMetadataCacheEntriesCompanion toCompanion(bool nullToAbsent) {
+    return AppleMetadataCacheEntriesCompanion(
+      key: Value(key),
+      body: Value(body),
+      storedAt: Value(storedAt),
+      expiresAt: Value(expiresAt),
+    );
+  }
+
+  factory AppleMetadataCacheRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AppleMetadataCacheRow(
+      key: serializer.fromJson<String>(json['key']),
+      body: serializer.fromJson<String>(json['body']),
+      storedAt: serializer.fromJson<DateTime>(json['storedAt']),
+      expiresAt: serializer.fromJson<DateTime>(json['expiresAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'key': serializer.toJson<String>(key),
+      'body': serializer.toJson<String>(body),
+      'storedAt': serializer.toJson<DateTime>(storedAt),
+      'expiresAt': serializer.toJson<DateTime>(expiresAt),
+    };
+  }
+
+  AppleMetadataCacheRow copyWith({
+    String? key,
+    String? body,
+    DateTime? storedAt,
+    DateTime? expiresAt,
+  }) => AppleMetadataCacheRow(
+    key: key ?? this.key,
+    body: body ?? this.body,
+    storedAt: storedAt ?? this.storedAt,
+    expiresAt: expiresAt ?? this.expiresAt,
+  );
+  AppleMetadataCacheRow copyWithCompanion(
+    AppleMetadataCacheEntriesCompanion data,
+  ) {
+    return AppleMetadataCacheRow(
+      key: data.key.present ? data.key.value : this.key,
+      body: data.body.present ? data.body.value : this.body,
+      storedAt: data.storedAt.present ? data.storedAt.value : this.storedAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AppleMetadataCacheRow(')
+          ..write('key: $key, ')
+          ..write('body: $body, ')
+          ..write('storedAt: $storedAt, ')
+          ..write('expiresAt: $expiresAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(key, body, storedAt, expiresAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AppleMetadataCacheRow &&
+          other.key == this.key &&
+          other.body == this.body &&
+          other.storedAt == this.storedAt &&
+          other.expiresAt == this.expiresAt);
+}
+
+class AppleMetadataCacheEntriesCompanion
+    extends UpdateCompanion<AppleMetadataCacheRow> {
+  final Value<String> key;
+  final Value<String> body;
+  final Value<DateTime> storedAt;
+  final Value<DateTime> expiresAt;
+  final Value<int> rowid;
+  const AppleMetadataCacheEntriesCompanion({
+    this.key = const Value.absent(),
+    this.body = const Value.absent(),
+    this.storedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AppleMetadataCacheEntriesCompanion.insert({
+    required String key,
+    required String body,
+    required DateTime storedAt,
+    required DateTime expiresAt,
+    this.rowid = const Value.absent(),
+  }) : key = Value(key),
+       body = Value(body),
+       storedAt = Value(storedAt),
+       expiresAt = Value(expiresAt);
+  static Insertable<AppleMetadataCacheRow> custom({
+    Expression<String>? key,
+    Expression<String>? body,
+    Expression<DateTime>? storedAt,
+    Expression<DateTime>? expiresAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (key != null) 'key': key,
+      if (body != null) 'body': body,
+      if (storedAt != null) 'stored_at': storedAt,
+      if (expiresAt != null) 'expires_at': expiresAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AppleMetadataCacheEntriesCompanion copyWith({
+    Value<String>? key,
+    Value<String>? body,
+    Value<DateTime>? storedAt,
+    Value<DateTime>? expiresAt,
+    Value<int>? rowid,
+  }) {
+    return AppleMetadataCacheEntriesCompanion(
+      key: key ?? this.key,
+      body: body ?? this.body,
+      storedAt: storedAt ?? this.storedAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (key.present) {
+      map['key'] = Variable<String>(key.value);
+    }
+    if (body.present) {
+      map['body'] = Variable<String>(body.value);
+    }
+    if (storedAt.present) {
+      map['stored_at'] = Variable<DateTime>(storedAt.value);
+    }
+    if (expiresAt.present) {
+      map['expires_at'] = Variable<DateTime>(expiresAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AppleMetadataCacheEntriesCompanion(')
+          ..write('key: $key, ')
+          ..write('body: $body, ')
+          ..write('storedAt: $storedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LibraryDatabase extends GeneratedDatabase {
   _$LibraryDatabase(QueryExecutor e) : super(e);
   $LibraryDatabaseManager get managers => $LibraryDatabaseManager(this);
@@ -6863,6 +7178,8 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
   late final $LibrarySnapshotsTable librarySnapshots = $LibrarySnapshotsTable(
     this,
   );
+  late final $AppleMetadataCacheEntriesTable appleMetadataCacheEntries =
+      $AppleMetadataCacheEntriesTable(this);
   late final Index trackLinksTrack = Index(
     'track_links_track',
     'CREATE INDEX track_links_track ON track_links (track_id)',
@@ -6895,6 +7212,10 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
     'library_snapshots_stored',
     'CREATE INDEX library_snapshots_stored ON library_snapshots (stored_at)',
   );
+  late final Index appleMetadataCacheExpiry = Index(
+    'apple_metadata_cache_expiry',
+    'CREATE INDEX apple_metadata_cache_expiry ON apple_metadata_cache_entries (expires_at)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -6913,6 +7234,7 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
     downloads,
     httpCache,
     librarySnapshots,
+    appleMetadataCacheEntries,
     trackLinksTrack,
     playEventsTrack,
     playEventsStarted,
@@ -6921,6 +7243,7 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
     downloadsLink,
     httpCacheExpiry,
     librarySnapshotsStored,
+    appleMetadataCacheExpiry,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -11761,6 +12084,218 @@ typedef $$LibrarySnapshotsTableProcessedTableManager =
       LibrarySnapshotRow,
       PrefetchHooks Function()
     >;
+typedef $$AppleMetadataCacheEntriesTableCreateCompanionBuilder =
+    AppleMetadataCacheEntriesCompanion Function({
+      required String key,
+      required String body,
+      required DateTime storedAt,
+      required DateTime expiresAt,
+      Value<int> rowid,
+    });
+typedef $$AppleMetadataCacheEntriesTableUpdateCompanionBuilder =
+    AppleMetadataCacheEntriesCompanion Function({
+      Value<String> key,
+      Value<String> body,
+      Value<DateTime> storedAt,
+      Value<DateTime> expiresAt,
+      Value<int> rowid,
+    });
+
+class $$AppleMetadataCacheEntriesTableFilterComposer
+    extends Composer<_$LibraryDatabase, $AppleMetadataCacheEntriesTable> {
+  $$AppleMetadataCacheEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get storedAt => $composableBuilder(
+    column: $table.storedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AppleMetadataCacheEntriesTableOrderingComposer
+    extends Composer<_$LibraryDatabase, $AppleMetadataCacheEntriesTable> {
+  $$AppleMetadataCacheEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get storedAt => $composableBuilder(
+    column: $table.storedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AppleMetadataCacheEntriesTableAnnotationComposer
+    extends Composer<_$LibraryDatabase, $AppleMetadataCacheEntriesTable> {
+  $$AppleMetadataCacheEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get key =>
+      $composableBuilder(column: $table.key, builder: (column) => column);
+
+  GeneratedColumn<String> get body =>
+      $composableBuilder(column: $table.body, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get storedAt =>
+      $composableBuilder(column: $table.storedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+}
+
+class $$AppleMetadataCacheEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$LibraryDatabase,
+          $AppleMetadataCacheEntriesTable,
+          AppleMetadataCacheRow,
+          $$AppleMetadataCacheEntriesTableFilterComposer,
+          $$AppleMetadataCacheEntriesTableOrderingComposer,
+          $$AppleMetadataCacheEntriesTableAnnotationComposer,
+          $$AppleMetadataCacheEntriesTableCreateCompanionBuilder,
+          $$AppleMetadataCacheEntriesTableUpdateCompanionBuilder,
+          (
+            AppleMetadataCacheRow,
+            BaseReferences<
+              _$LibraryDatabase,
+              $AppleMetadataCacheEntriesTable,
+              AppleMetadataCacheRow
+            >,
+          ),
+          AppleMetadataCacheRow,
+          PrefetchHooks Function()
+        > {
+  $$AppleMetadataCacheEntriesTableTableManager(
+    _$LibraryDatabase db,
+    $AppleMetadataCacheEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AppleMetadataCacheEntriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$AppleMetadataCacheEntriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AppleMetadataCacheEntriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> key = const Value.absent(),
+                Value<String> body = const Value.absent(),
+                Value<DateTime> storedAt = const Value.absent(),
+                Value<DateTime> expiresAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AppleMetadataCacheEntriesCompanion(
+                key: key,
+                body: body,
+                storedAt: storedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String key,
+                required String body,
+                required DateTime storedAt,
+                required DateTime expiresAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AppleMetadataCacheEntriesCompanion.insert(
+                key: key,
+                body: body,
+                storedAt: storedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $AppleMetadataCacheEntriesTable,
+                    AppleMetadataCacheRow
+                  >(table),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $AppleMetadataCacheEntriesTable,
+                    AppleMetadataCacheRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AppleMetadataCacheEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LibraryDatabase,
+      $AppleMetadataCacheEntriesTable,
+      AppleMetadataCacheRow,
+      $$AppleMetadataCacheEntriesTableFilterComposer,
+      $$AppleMetadataCacheEntriesTableOrderingComposer,
+      $$AppleMetadataCacheEntriesTableAnnotationComposer,
+      $$AppleMetadataCacheEntriesTableCreateCompanionBuilder,
+      $$AppleMetadataCacheEntriesTableUpdateCompanionBuilder,
+      (
+        AppleMetadataCacheRow,
+        BaseReferences<
+          _$LibraryDatabase,
+          $AppleMetadataCacheEntriesTable,
+          AppleMetadataCacheRow
+        >,
+      ),
+      AppleMetadataCacheRow,
+      PrefetchHooks Function()
+    >;
 
 class $LibraryDatabaseManager {
   final _$LibraryDatabase _db;
@@ -11791,4 +12326,9 @@ class $LibraryDatabaseManager {
       $$HttpCacheTableTableManager(_db, _db.httpCache);
   $$LibrarySnapshotsTableTableManager get librarySnapshots =>
       $$LibrarySnapshotsTableTableManager(_db, _db.librarySnapshots);
+  $$AppleMetadataCacheEntriesTableTableManager get appleMetadataCacheEntries =>
+      $$AppleMetadataCacheEntriesTableTableManager(
+        _db,
+        _db.appleMetadataCacheEntries,
+      );
 }

@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -245,34 +246,41 @@ class AppleMusicSource extends LibrarySource
         StationSource {
   @override
   final SourceConfig config;
-  final Dio _dio;
+  late final Dio _dio;
   final MusicKitClient? _client;
   final String _ampApiRoot;
+
+  /// The language tag sent on every catalog read. Defaults to the device
+  /// locale so localized metadata and regional catalog searches do not fall
+  /// back to Apple's English/US answers.
+  final String _language;
 
   AppleMusicSource(
     this.config, {
     ResponseCache? cache,
     MusicKitClient? musicKit,
     String? ampApiRoot,
+    String? language,
   }) : _client = musicKit,
        _ampApiRoot = ampApiRoot ?? kAppleMusicAmpApiRoot,
-       _dio = Dio(
-        BaseOptions(
-          // The API root, kept as the stored address so nothing else has to
-          // know that an Apple Music source has no user-typed host.
-          baseUrl: config.baseUrl.isEmpty ? kAppleMusicApiRoot : config.baseUrl,
-          connectTimeout: const Duration(seconds: 12),
-          receiveTimeout: const Duration(seconds: 25),
-          responseType: ResponseType.json,
-          headers: {
-            'Authorization': 'Bearer ${config.auth['developerToken'] ?? ''}',
-            'Music-User-Token': config.auth['userToken'] ?? '',
-            // Apple answers differently without it; the app has no
-            // server-side proxy to localise reads.
-            'Accept-Language': 'en',
-          },
-        ),
-      ) {
+       _language = _resolveLanguage(language) {
+    _dio = Dio(
+      BaseOptions(
+        // The API root, kept as the stored address so nothing else has to
+        // know that an Apple Music source has no user-typed host.
+        baseUrl: config.baseUrl.isEmpty ? kAppleMusicApiRoot : config.baseUrl,
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 25),
+        responseType: ResponseType.json,
+        headers: {
+          'Authorization': 'Bearer ${config.auth['developerToken'] ?? ''}',
+          'Music-User-Token': config.auth['userToken'] ?? '',
+          // Apple answers differently without it; the app has no
+          // server-side proxy to localise reads.
+          'Accept-Language': _language,
+        },
+      ),
+    );
     if (cache != null) {
       // The landing shelves read by absolute `relationships.contents.href`
       // URLs; a key built from host and path keeps those apart naturally.
@@ -293,8 +301,10 @@ class AppleMusicSource extends LibrarySource
   /// (`amp-api.music.apple.com` `/syllable-lyrics` and `/lyrics`).
   /// Automatically used when connected via Web MusicKit JS (`authMode: 'web_js'`
   /// or `mediaUserToken` present).
-  static bool webLyricsEnabled =
-      bool.fromEnvironment('APPLE_MUSIC_WEB_LYRICS', defaultValue: false);
+  static bool webLyricsEnabled = bool.fromEnvironment(
+    'APPLE_MUSIC_WEB_LYRICS',
+    defaultValue: false,
+  );
 
   /// Every platform the app ships on has a MusicKit backend: native MusicKit
   /// on iOS and macOS 14+, the native SDK on Android, and the MusicKit JS
@@ -446,7 +456,7 @@ class AppleMusicSource extends LibrarySource
           'Music-User-Token': mediaUserToken,
           'Origin': 'https://music.apple.com',
           'Referer': 'https://music.apple.com/',
-          'Accept-Language': 'en',
+          'Accept-Language': _language,
         },
       ),
     );
@@ -606,16 +616,7 @@ class AppleMusicSource extends LibrarySource
       '/v1/me/library/playlists',
       query: {'limit': 100},
     );
-    return [
-      for (final item in items)
-        LibraryPlaylist(
-          sourceId: id,
-          id: '${item['id']}',
-          name: _attributes(item)['name'] as String? ?? 'Untitled playlist',
-          duration: Duration.zero,
-          artId: _artTemplate(_attributes(item)),
-        ),
-    ];
+    return [for (final item in items) _playlist(item)];
   }
 
   @override
@@ -719,10 +720,12 @@ class AppleMusicSource extends LibrarySource
 
   @override
   Future<List<LibrarySong>> playlistSongs(String playlistId) async {
-    final items = await _data(
-      '/v1/me/library/playlists/${_path(playlistId)}/tracks',
-      query: {'include': 'artists,albums'},
-    );
+    // Recommendation shelves name catalog playlists (`pl.…`) as well as the
+    // account's own (`p.…`); only the latter live under `/me/library`.
+    final path = playlistId.startsWith('pl.')
+        ? '/v1/catalog/${await _storefront()}/playlists/${_path(playlistId)}/tracks'
+        : '/v1/me/library/playlists/${_path(playlistId)}/tracks';
+    final items = await _data(path, query: {'include': 'artists,albums'});
     return [for (final item in items) _song(item)];
   }
 
@@ -776,9 +779,11 @@ class AppleMusicSource extends LibrarySource
   ///
   /// A container listing `stations` gets the stations it suggests, which play
   /// the same way a song does here ([_station]); one listing albums reads them
-  /// out as covers that open the record. Both are only attempted for the kinds
-  /// [LandingShelf] can hold, so a "recently played" container mixing tracks
-  /// and albums still yields something — and now yields both halves.
+  /// out as covers that open the record; one listing playlists keeps them as
+  /// playlist cards, which is where Apple's personal mixes live. Every kind
+  /// [LandingShelf] can hold is handled, so a "recently played" container
+  /// mixing tracks and albums still yields something — and now yields both
+  /// halves.
   Future<LandingShelf?> _shelfFor(Map<String, dynamic> container) async {
     final attributes = _attributes(container);
     final title = _displayTitle(attributes['title']);
@@ -795,6 +800,7 @@ class AppleMusicSource extends LibrarySource
       final items = await _data(href, query: {'limit': 12});
       final songs = <LibrarySong>[];
       final albums = <LibraryAlbum>[];
+      final playlists = <LibraryPlaylist>[];
       for (final item in items) {
         switch (item['type']) {
           case 'stations':
@@ -803,9 +809,11 @@ class AppleMusicSource extends LibrarySource
             songs.add(_song(item));
           case 'albums' || 'library-albums':
             albums.add(_album(item));
+          case 'playlists' || 'library-playlists':
+            playlists.add(_playlist(item));
         }
       }
-      if (songs.isEmpty && albums.isEmpty) return null;
+      if (songs.isEmpty && albums.isEmpty && playlists.isEmpty) return null;
       final isFeatured =
           attributes['isGroupRecommendation'] == true ||
           types.contains('stations');
@@ -816,6 +824,7 @@ class AppleMusicSource extends LibrarySource
         featured: isFeatured,
         songs: songs,
         albums: albums,
+        playlists: playlists,
       );
     } on LibraryException {
       // One unreadable recommendation must not blank the rest of the page.
@@ -938,7 +947,12 @@ class AppleMusicSource extends LibrarySource
       '/v1/catalog/$storefront/search',
       // The store caps a search page at 25 per type; asking for more makes it
       // refuse the whole request rather than answer a shorter page.
-      query: {'term': term, 'types': 'songs', 'limit': limit.clamp(1, 25)},
+      query: {
+        'term': term,
+        'types': 'songs',
+        'limit': limit.clamp(1, 25),
+        'l': _language,
+      },
     );
     final results = body['results'];
     final section = results is Map ? results['songs'] : null;
@@ -968,6 +982,7 @@ class AppleMusicSource extends LibrarySource
         // Names alone open no page: a store result's artist and album are
         // addressed by ids, and the relationships are where they come from.
         'include': 'artists,albums',
+        'l': _language,
       },
     );
     final results = body['results'];
@@ -982,16 +997,7 @@ class AppleMusicSource extends LibrarySource
     return CatalogSearch(
       songs: [for (final item in items('songs')) _song(item)],
       albums: [for (final item in items('albums')) _album(item)],
-      playlists: [
-        for (final item in items('playlists'))
-          LibraryPlaylist(
-            sourceId: id,
-            id: '${item['id']}',
-            name: _attributes(item)['name'] as String? ?? 'Untitled playlist',
-            duration: Duration.zero,
-            artId: _artTemplate(_attributes(item)),
-          ),
-      ],
+      playlists: [for (final item in items('playlists')) _playlist(item)],
     );
   }
 
@@ -1144,15 +1150,7 @@ class AppleMusicSource extends LibrarySource
     );
     return [
       for (final item in items)
-        if (_attributes(item)['canEdit'] == true)
-          LibraryPlaylist(
-            sourceId: id,
-            id: '${item['id']}',
-            name: _attributes(item)['name'] as String? ?? 'Untitled playlist',
-            duration: Duration.zero,
-            songCount: (_attributes(item)['trackCount'] as num?)?.toInt(),
-            artId: _artTemplate(_attributes(item)),
-          ),
+        if (_attributes(item)['canEdit'] == true) _playlist(item),
     ];
   }
 
@@ -1396,7 +1394,9 @@ class AppleMusicSource extends LibrarySource
     int limit = 30,
   }) async {
     try {
-      return [await createStation([seed])];
+      return [
+        await createStation([seed]),
+      ];
     } catch (_) {
       // Fall through to the genre station below.
     }
@@ -1433,11 +1433,7 @@ class AppleMusicSource extends LibrarySource
     final offset = total > pageSize ? Random().nextInt(total - pageSize) : 0;
     final items = await _data(
       '/v1/me/library/songs',
-      query: {
-        'limit': pageSize,
-        'offset': offset,
-        'include': 'artists,albums',
-      },
+      query: {'limit': pageSize, 'offset': offset, 'include': 'artists,albums'},
       cache: CachePolicy.none,
     );
     return [for (final item in items) _song(item)]..shuffle();
@@ -1547,6 +1543,32 @@ class AppleMusicSource extends LibrarySource
   }
 
   static String _path(String id) => Uri.encodeComponent(id);
+
+  static String _resolveLanguage(String? language) {
+    final trimmed = language?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    try {
+      final tag = ui.PlatformDispatcher.instance.locale.toLanguageTag();
+      return tag.isEmpty ? 'en' : tag;
+    } catch (_) {
+      return 'en';
+    }
+  }
+
+  /// A playlist row from a recommendation, catalog, or library resource.
+  LibraryPlaylist _playlist(Map<String, dynamic> json) {
+    final attributes = _attributes(json);
+    final curator = attributes['curatorName'] ?? attributes['artistName'];
+    return LibraryPlaylist(
+      sourceId: id,
+      id: '${json['id']}',
+      name: attributes['name'] as String? ?? 'Untitled playlist',
+      owner: curator is String && curator.isNotEmpty ? curator : null,
+      songCount: (attributes['trackCount'] as num?)?.toInt(),
+      duration: Duration.zero,
+      artId: _artTemplate(attributes),
+    );
+  }
 
   static Map<String, dynamic> _attributes(Map<String, dynamic> json) {
     final attributes = json['attributes'];

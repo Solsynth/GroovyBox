@@ -21,6 +21,12 @@ class PulsarExternalLink {
   final String label;
   final String url;
 
+  Map<String, dynamic> toJson() => {
+    'platform': platform,
+    'label': label,
+    'url': url,
+  };
+
   static List<PulsarExternalLink> listOf(Object? raw) => [
     for (final entry in (raw as List<dynamic>? ?? const []))
       if (entry is Map<String, dynamic>)
@@ -76,6 +82,20 @@ class PulsarArtistProfile {
   final List<String> genres;
   final String? url;
 
+  Map<String, dynamic> toJson() => {
+    'mbid': mbid,
+    'type': type,
+    'sort_name': sortName,
+    'disambiguation': disambiguation,
+    'country': country,
+    'area': area,
+    'begin_area': beginArea,
+    'born': born,
+    'died': died,
+    'genres': genres,
+    'url': url,
+  };
+
   factory PulsarArtistProfile.fromJson(Map<String, dynamic> json) =>
       PulsarArtistProfile(
         mbid: json['mbid'] as String?,
@@ -114,6 +134,15 @@ class PulsarAlbumTrack {
 
   Duration get length => Duration(milliseconds: lengthMs);
 
+  Map<String, dynamic> toJson() => {
+    'recording_mbid': recordingMbid,
+    'title': title,
+    'artist': artist,
+    'disc': disc,
+    'position': position,
+    'length_ms': lengthMs,
+  };
+
   factory PulsarAlbumTrack.fromJson(Map<String, dynamic> json) =>
       PulsarAlbumTrack(
         recordingMbid: json['recording_mbid'] as String?,
@@ -142,6 +171,14 @@ class PulsarAlbumSummary {
   /// "Album", "Single", "EP", or a compound like "Album + Live".
   final String? type;
   final String? artworkUrl;
+
+  Map<String, dynamic> toJson() => {
+    'mbid': mbid,
+    'title': title,
+    'year': year,
+    'type': type,
+    'artwork_url': artworkUrl,
+  };
 
   factory PulsarAlbumSummary.fromJson(Map<String, dynamic> json) =>
       PulsarAlbumSummary(
@@ -353,6 +390,34 @@ class PulsarEntityMetadata {
           : fallback.activeListenerCount,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'urn': urn,
+    'domain': domain,
+    'slug': slug,
+    'title': title,
+    'subtitle': subtitle,
+    'caption': caption,
+    'description': description,
+    'artwork_url': artworkUrl,
+    'image_url': imageUrl,
+    'banner_url': bannerUrl,
+    'duration_seconds': durationSeconds,
+    'release_date': releaseDate,
+    'genres': genres,
+    'creators': [for (final creator in creators) creator.toJson()],
+    'external_links': [for (final link in externalLinks) link.toJson()],
+    'artist': artist?.toJson(),
+    'tracks': [for (final track in tracks) track.toJson()],
+    'albums': [for (final album in albums) album.toJson()],
+    'release_group_count': releaseGroupCount,
+    'bio': bio,
+    'bio_source': bioSource,
+    'share_url': shareUrl,
+    'scrobble_count': scrobbleCount,
+    'active_listener_count': activeListenerCount,
+  };
 
   factory PulsarEntityMetadata.fromJson(Map<String, dynamic> json) =>
       PulsarEntityMetadata(

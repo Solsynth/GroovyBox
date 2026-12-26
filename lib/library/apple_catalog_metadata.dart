@@ -16,12 +16,15 @@
 library;
 
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../pulsar/metadata.dart';
 import '../pulsar/models.dart';
 import 'apple_adapter.dart';
+import 'apple_metadata_cache.dart';
 
 const kItunesSearchApiRoot = 'https://itunes.apple.com';
 
@@ -30,6 +33,7 @@ class AppleCatalogMetadataClient {
     Dio? dio,
     this.developerTokenProvider,
     this.storefrontProvider,
+    this.cache,
     String? apiRoot,
     String? itunesApiRoot,
   }) : _dio =
@@ -53,12 +57,26 @@ class AppleCatalogMetadataClient {
   final Dio _dio;
   final Future<String?> Function()? developerTokenProvider;
   final Future<String> Function()? storefrontProvider;
+
+  /// Persistent TTL cache; null when the app has no database (or in tests
+  /// exercising the network path). In-flight de-duplication below still
+  /// coalesces concurrent lookups when there is no cache.
+  final AppleMetadataCache? cache;
   final String _apiRoot;
   final String _itunesApiRoot;
 
-  final Map<String, Future<PulsarEntityMetadata?>> _artistCache = {};
-  final Map<String, Future<PulsarEntityMetadata?>> _albumCache = {};
-  final Map<String, Future<String?>> _trackArtCache = {};
+  /// Only in-flight futures are kept in memory. Completed answers live in
+  /// [cache], so a cold start reuses them while a transient failure is never
+  /// pinned for the process lifetime.
+  final Map<String, Future<PulsarEntityMetadata?>> _artistInflight = {};
+  final Map<String, Future<PulsarEntityMetadata?>> _albumInflight = {};
+  final Map<String, Future<String?>> _trackArtInflight = {};
+
+  /// Confidence thresholds below which a search candidate is rejected rather
+  /// than attached to the wrong artist, album, or cover.
+  static const double artistMinConfidence = 0.72;
+  static const double albumMinConfidence = 0.72;
+  static const double trackMinConfidence = 0.72;
 
   /// Default artwork pixel dimension requested from Apple's `{w}x{h}` template.
   static const int defaultArtworkSize = 600;
@@ -117,11 +135,75 @@ class AppleCatalogMetadataClient {
     }
   }
 
+  static String _deviceLanguageCode() {
+    try {
+      final code = ui.PlatformDispatcher.instance.locale.languageCode
+          .trim()
+          .toLowerCase();
+      return code.isEmpty ? 'en' : code;
+    } catch (_) {
+      return 'en';
+    }
+  }
+
+  static String _effectiveLanguage(String? language) {
+    final trimmed = language?.trim();
+    return (trimmed != null && trimmed.isNotEmpty)
+        ? trimmed.toLowerCase()
+        : _deviceLanguageCode();
+  }
+
+  Future<T?> _coalesce<T extends Object>(
+    Map<String, Future<T?>> inflight,
+    String key,
+    Future<T?> Function() run,
+  ) {
+    final existing = inflight[key];
+    if (existing != null) return existing;
+    late final Future<T?> future;
+    future = run().whenComplete(() {
+      if (identical(inflight[key], future)) inflight.remove(key);
+    });
+    inflight[key] = future;
+    return future;
+  }
+
+  Future<T?> _cachedLookup<T extends Object>(
+    String key, {
+    required Future<_LookupResult<T>> Function() fetch,
+    required Object? Function(T value) encode,
+    required T? Function(Object? json) decode,
+  }) async {
+    final cache = this.cache;
+    if (cache != null) {
+      final entry = await cache.read(key);
+      if (entry.found) {
+        if (entry.value == null) return null;
+        try {
+          final decoded = decode(entry.value);
+          if (decoded != null) return decoded;
+        } catch (error) {
+          debugPrint('[AppleMetadata] Unreadable cache entry ($key): $error');
+        }
+      }
+    }
+    final result = await fetch();
+    if (cache != null && result.cacheable) {
+      final value = result.value;
+      await cache.write(
+        key,
+        value == null ? null : encode(value),
+        hit: value != null,
+      );
+    }
+    return result.value;
+  }
+
   /// Fetches artist metadata (portrait artwork, genres, editorial notes,
   /// discography, Apple Music link) by [name] or [catalogId].
   ///
-  /// Deduplicates concurrent and repeated calls per `(name, catalogId, language)`
-  /// for the lifetime of this client.
+  /// Concurrent calls for the same lookup share one request; completed
+  /// answers (including confirmed misses) live in the persistent TTL cache.
   Future<PulsarEntityMetadata?> fetchArtist({
     required String name,
     String? catalogId,
@@ -131,25 +213,40 @@ class AppleCatalogMetadataClient {
     if (trimmed.isEmpty && (catalogId == null || catalogId.isEmpty)) {
       return Future.value(null);
     }
-    final key = '${trimmed.toLowerCase()}|${catalogId ?? ''}|${language ?? ''}';
-    return _artistCache.putIfAbsent(
+    final lang = _effectiveLanguage(language);
+    final id = (catalogId != null && RegExp(r'^\d+$').hasMatch(catalogId))
+        ? catalogId
+        : null;
+    final key = id != null
+        ? 'artist|id:$id|lang:$lang'
+        : 'artist|q:${_normalizeForMatch(trimmed)}|lang:$lang';
+    return _coalesce(
+      _artistInflight,
       key,
-      () => _fetchArtistUncached(
-        name: trimmed,
-        catalogId: catalogId,
-        language: language,
+      () => _cachedLookup(
+        key,
+        fetch: () => _fetchArtistUncached(
+          name: trimmed,
+          catalogId: catalogId,
+          language: lang,
+        ),
+        encode: (value) => value.toJson(),
+        decode: (json) => json is Map
+            ? PulsarEntityMetadata.fromJson(Map<String, dynamic>.from(json))
+            : null,
       ),
     );
   }
 
-  Future<PulsarEntityMetadata?> _fetchArtistUncached({
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchArtistUncached({
     required String name,
     String? catalogId,
     String? language,
   }) async {
+    final sf = await _storefront();
+    var failed = false;
     final token = await _developerToken();
     if (token != null) {
-      final sf = await _storefront();
       final result = await _fetchCatalogArtist(
         token: token,
         storefront: sf,
@@ -157,13 +254,16 @@ class AppleCatalogMetadataClient {
         catalogId: catalogId,
         language: language,
       );
-      if (result != null) return result;
+      if (result.value != null) return result;
+      if (!result.cacheable) failed = true;
     }
-    if (name.isEmpty) return null;
-    return _fetchItunesArtistFallback(name);
+    if (name.isEmpty) return _LookupResult(null, cacheable: !failed);
+    final fallback = await _fetchItunesArtistFallback(name, country: sf);
+    if (fallback.value != null) return fallback;
+    return _LookupResult(null, cacheable: !failed && fallback.cacheable);
   }
 
-  Future<PulsarEntityMetadata?> _fetchCatalogArtist({
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchCatalogArtist({
     required String token,
     required String storefront,
     required String name,
@@ -177,7 +277,7 @@ class AppleCatalogMetadataClient {
     Map<String, dynamic>? searchStub;
 
     if (resolvedId == null) {
-      final searchBody = await _getCatalog(
+      final search = await _getCatalog(
         token,
         '/v1/catalog/$storefront/search',
         query: {
@@ -187,7 +287,8 @@ class AppleCatalogMetadataClient {
           if (language != null && language.isNotEmpty) 'l': language,
         },
       );
-      final results = searchBody?['results'];
+      if (search.failed) return const _LookupResult(null, cacheable: false);
+      final results = search.body?['results'];
       final section = results is Map ? results['artists'] : null;
       final candidates = _resources(
         section is Map ? Map<String, dynamic>.from(section) : const {},
@@ -195,9 +296,11 @@ class AppleCatalogMetadataClient {
       searchStub = _pickBestArtist(candidates, name);
       resolvedId = searchStub?['id']?.toString();
     }
-    if (resolvedId == null || resolvedId.isEmpty) return null;
+    if (resolvedId == null || resolvedId.isEmpty) {
+      return const _LookupResult(null);
+    }
 
-    final detailBody = await _getCatalog(
+    final detail = await _getCatalog(
       token,
       '/v1/catalog/$storefront/artists/${Uri.encodeComponent(resolvedId)}',
       query: {
@@ -206,10 +309,18 @@ class AppleCatalogMetadataClient {
         if (language != null && language.isNotEmpty) 'l': language,
       },
     );
-    final detail = _resources(detailBody ?? const {}).firstOrNull ?? searchStub;
-    if (detail == null) return null;
-
-    return _parseCatalogArtist(detail, fallbackName: name);
+    if (detail.failed && searchStub == null) {
+      return const _LookupResult(null, cacheable: false);
+    }
+    final resource =
+        _resources(detail.body ?? const {}).firstOrNull ?? searchStub;
+    if (resource == null) {
+      return _LookupResult(null, cacheable: !detail.failed);
+    }
+    return _LookupResult(
+      _parseCatalogArtist(resource, fallbackName: name),
+      cacheable: !detail.failed,
+    );
   }
 
   /// Batch-fetches catalog artist artwork templates (`{w}x{h}bb.jpg`) for up
@@ -235,12 +346,13 @@ class AppleCatalogMetadataClient {
     final map = <String, String>{};
     for (var i = 0; i < clean.length; i += 25) {
       final batch = clean.sublist(i, min(i + 25, clean.length));
-      final body = await _getCatalog(
+      final response = await _getCatalog(
         token,
         '/v1/catalog/$sf/artists',
         query: {'ids': batch.join(',')},
       );
-      for (final item in _resources(body ?? const {})) {
+      if (response.failed) continue;
+      for (final item in _resources(response.body ?? const {})) {
         final id = item['id']?.toString();
         final attrs = _attributes(item);
         final artwork = attrs['artwork'];
@@ -263,34 +375,51 @@ class AppleCatalogMetadataClient {
     String? artist,
     String? catalogId,
     String? language,
+    int? trackCount,
   }) {
     final trimmedTitle = title.trim();
     final trimmedArtist = artist?.trim();
     if (trimmedTitle.isEmpty && (catalogId == null || catalogId.isEmpty)) {
       return Future.value(null);
     }
-    final key =
-        '${trimmedTitle.toLowerCase()}|${trimmedArtist?.toLowerCase() ?? ''}|${catalogId ?? ''}|${language ?? ''}';
-    return _albumCache.putIfAbsent(
+    final lang = _effectiveLanguage(language);
+    final id = (catalogId != null && RegExp(r'^\d+$').hasMatch(catalogId))
+        ? catalogId
+        : null;
+    final key = id != null
+        ? 'album|id:$id|lang:$lang'
+        : 'album|q:${_normalizeForMatch(trimmedTitle)}|${_normalizeForMatch(trimmedArtist ?? '')}|lang:$lang';
+    return _coalesce(
+      _albumInflight,
       key,
-      () => _fetchAlbumUncached(
-        title: trimmedTitle,
-        artist: trimmedArtist,
-        catalogId: catalogId,
-        language: language,
+      () => _cachedLookup(
+        key,
+        fetch: () => _fetchAlbumUncached(
+          title: trimmedTitle,
+          artist: trimmedArtist,
+          catalogId: catalogId,
+          language: lang,
+          trackCount: trackCount,
+        ),
+        encode: (value) => value.toJson(),
+        decode: (json) => json is Map
+            ? PulsarEntityMetadata.fromJson(Map<String, dynamic>.from(json))
+            : null,
       ),
     );
   }
 
-  Future<PulsarEntityMetadata?> _fetchAlbumUncached({
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchAlbumUncached({
     required String title,
     String? artist,
     String? catalogId,
     String? language,
+    int? trackCount,
   }) async {
+    final sf = await _storefront();
+    var failed = false;
     final token = await _developerToken();
     if (token != null) {
-      final sf = await _storefront();
       final result = await _fetchCatalogAlbum(
         token: token,
         storefront: sf,
@@ -298,20 +427,30 @@ class AppleCatalogMetadataClient {
         artist: artist,
         catalogId: catalogId,
         language: language,
+        trackCount: trackCount,
       );
-      if (result != null) return result;
+      if (result.value != null) return result;
+      if (!result.cacheable) failed = true;
     }
-    if (title.isEmpty) return null;
-    return _fetchItunesAlbumFallback(title: title, artist: artist);
+    if (title.isEmpty) return _LookupResult(null, cacheable: !failed);
+    final fallback = await _fetchItunesAlbumFallback(
+      title: title,
+      artist: artist,
+      country: sf,
+      trackCount: trackCount,
+    );
+    if (fallback.value != null) return fallback;
+    return _LookupResult(null, cacheable: !failed && fallback.cacheable);
   }
 
-  Future<PulsarEntityMetadata?> _fetchCatalogAlbum({
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchCatalogAlbum({
     required String token,
     required String storefront,
     required String title,
     String? artist,
     String? catalogId,
     String? language,
+    int? trackCount,
   }) async {
     String? resolvedId =
         (catalogId != null && RegExp(r'^\d+$').hasMatch(catalogId))
@@ -324,7 +463,7 @@ class AppleCatalogMetadataClient {
         if (artist != null && artist.isNotEmpty) artist,
         title,
       ].join(' ');
-      final searchBody = await _getCatalog(
+      final search = await _getCatalog(
         token,
         '/v1/catalog/$storefront/search',
         query: {
@@ -334,17 +473,25 @@ class AppleCatalogMetadataClient {
           if (language != null && language.isNotEmpty) 'l': language,
         },
       );
-      final results = searchBody?['results'];
+      if (search.failed) return const _LookupResult(null, cacheable: false);
+      final results = search.body?['results'];
       final section = results is Map ? results['albums'] : null;
       final candidates = _resources(
         section is Map ? Map<String, dynamic>.from(section) : const {},
       );
-      searchStub = _pickBestAlbum(candidates, title: title, artist: artist);
+      searchStub = _pickBestAlbum(
+        candidates,
+        title: title,
+        artist: artist,
+        trackCount: trackCount,
+      );
       resolvedId = searchStub?['id']?.toString();
     }
-    if (resolvedId == null || resolvedId.isEmpty) return null;
+    if (resolvedId == null || resolvedId.isEmpty) {
+      return const _LookupResult(null);
+    }
 
-    final detailBody = await _getCatalog(
+    final detail = await _getCatalog(
       token,
       '/v1/catalog/$storefront/albums/${Uri.encodeComponent(resolvedId)}',
       query: {
@@ -352,61 +499,113 @@ class AppleCatalogMetadataClient {
         if (language != null && language.isNotEmpty) 'l': language,
       },
     );
-    final detail = _resources(detailBody ?? const {}).firstOrNull ?? searchStub;
-    if (detail == null) return null;
-
-    return _parseCatalogAlbum(detail, fallbackTitle: title);
+    if (detail.failed && searchStub == null) {
+      return const _LookupResult(null, cacheable: false);
+    }
+    final resource =
+        _resources(detail.body ?? const {}).firstOrNull ?? searchStub;
+    if (resource == null) {
+      return _LookupResult(null, cacheable: !detail.failed);
+    }
+    return _LookupResult(
+      _parseCatalogAlbum(resource, fallbackTitle: title),
+      cacheable: !detail.failed,
+    );
   }
 
   /// Fetches a song's cover artwork URL by [title] and optional [artist] via
   /// the Apple Music Catalog (`types=songs`), falling back to the
   /// unauthenticated iTunes Search API (`entity=song`).
-  Future<String?> fetchTrackArtwork({required String title, String? artist}) {
+  ///
+  /// [duration] and the optional [language] improve candidate disambiguation;
+  /// an ambiguous match returns null rather than a cover for a different
+  /// recording.
+  Future<String?> fetchTrackArtwork({
+    required String title,
+    String? artist,
+    Duration? duration,
+    String? language,
+  }) {
     final trimmedTitle = title.trim();
     final trimmedArtist = artist?.trim();
     if (trimmedTitle.isEmpty) return Future.value(null);
+    final lang = _effectiveLanguage(language);
     final key =
-        '${trimmedTitle.toLowerCase()}|${trimmedArtist?.toLowerCase() ?? ''}';
-    return _trackArtCache.putIfAbsent(
+        'track|q:${_normalizeForMatch(trimmedTitle)}|${_normalizeForMatch(trimmedArtist ?? '')}|lang:$lang';
+    return _coalesce(
+      _trackArtInflight,
       key,
-      () => _fetchTrackArtworkUncached(
-        title: trimmedTitle,
-        artist: trimmedArtist,
+      () => _cachedLookup(
+        key,
+        fetch: () => _fetchTrackArtworkUncached(
+          title: trimmedTitle,
+          artist: trimmedArtist,
+          duration: duration,
+          language: lang,
+        ),
+        encode: (value) => value,
+        decode: (json) => json is String && json.isNotEmpty ? json : null,
       ),
     );
   }
 
-  Future<String?> _fetchTrackArtworkUncached({
+  Future<_LookupResult<String>> _fetchTrackArtworkUncached({
     required String title,
     String? artist,
+    Duration? duration,
+    String? language,
   }) async {
     final term = [
       if (artist != null && artist.isNotEmpty) artist,
       title,
     ].join(' ');
+    final sf = await _storefront();
+    var failed = false;
     final token = await _developerToken();
     if (token != null) {
-      final sf = await _storefront();
-      final searchBody = await _getCatalog(
+      final search = await _getCatalog(
         token,
         '/v1/catalog/$sf/search',
-        query: {'term': term, 'types': 'songs', 'limit': 5},
+        query: {
+          'term': term,
+          'types': 'songs',
+          'limit': 5,
+          if (language != null && language.isNotEmpty) 'l': language,
+        },
       );
-      final results = searchBody?['results'];
-      final section = results is Map ? results['songs'] : null;
-      final candidates = _resources(
-        section is Map ? Map<String, dynamic>.from(section) : const {},
-      );
-      final best = _pickBestTrack(candidates, title: title, artist: artist);
-      final url = resolveArtworkUrl(_attributes(best ?? const {})['artwork']);
-      if (url != null) return url;
+      if (search.failed) {
+        failed = true;
+      } else {
+        final results = search.body?['results'];
+        final section = results is Map ? results['songs'] : null;
+        final candidates = _resources(
+          section is Map ? Map<String, dynamic>.from(section) : const {},
+        );
+        final best = _pickBestTrack(
+          candidates,
+          title: title,
+          artist: artist,
+          duration: duration,
+        );
+        final url = resolveArtworkUrl(_attributes(best ?? const {})['artwork']);
+        if (url != null) return _LookupResult(url);
+      }
     }
-    return _fetchItunesTrackArtworkFallback(title: title, artist: artist);
+    final fallback = await _fetchItunesTrackArtworkFallback(
+      title: title,
+      artist: artist,
+      country: sf,
+      duration: duration,
+    );
+    if (fallback.value != null) return fallback;
+    return _LookupResult(null, cacheable: !failed && fallback.cacheable);
   }
 
-  Future<String?> _fetchItunesTrackArtworkFallback({
+  Future<_LookupResult<String>> _fetchItunesTrackArtworkFallback({
     required String title,
     String? artist,
+    String? country,
+    Duration? duration,
   }) async {
     try {
       final term = [
@@ -420,37 +619,39 @@ class AppleCatalogMetadataClient {
           'media': 'music',
           'entity': 'song',
           'limit': 5,
+          if (country != null && country.isNotEmpty)
+            'country': country.toUpperCase(),
         },
       );
       final results = _itunesResults(response.data);
-      if (results.isEmpty) return null;
+      if (results.isEmpty) return const _LookupResult(null);
 
-      final lowerTitle = title.toLowerCase();
-      final lowerArtist = artist?.toLowerCase();
       Map<String, dynamic>? best;
+      var bestScore = 0.0;
       for (final row in results) {
-        final rowTitle = (row['trackName'] as String? ?? '')
-            .trim()
-            .toLowerCase();
-        final rowArtist = (row['artistName'] as String? ?? '')
-            .trim()
-            .toLowerCase();
-        final titleMatches =
-            rowTitle == lowerTitle || rowTitle.contains(lowerTitle);
-        final artistMatches =
-            lowerArtist == null ||
-            lowerArtist.isEmpty ||
-            rowArtist == lowerArtist ||
-            rowArtist.contains(lowerArtist);
-        if (titleMatches && artistMatches) {
+        final score = _scoreTrack(
+          title: title,
+          artist: artist,
+          duration: duration,
+          candidateTitle: row['trackName'] as String? ?? '',
+          candidateArtist: row['artistName'] as String? ?? '',
+          candidateDuration: switch (row['trackTimeMillis']) {
+            final num ms when ms > 0 => Duration(milliseconds: ms.toInt()),
+            _ => null,
+          },
+        );
+        if (score > bestScore) {
+          bestScore = score;
           best = row;
-          break;
         }
       }
-      best ??= results.first;
-      return upscaleItunesArtwork(best['artworkUrl100'] as String?);
-    } on DioException {
-      return null;
+      if (best == null || bestScore < trackMinConfidence) {
+        return const _LookupResult(null);
+      }
+      final url = upscaleItunesArtwork(best['artworkUrl100'] as String?);
+      return _LookupResult(url);
+    } on DioException catch (error) {
+      return _LookupResult(null, cacheable: !_isTransient(error));
     }
   }
 
@@ -458,28 +659,33 @@ class AppleCatalogMetadataClient {
     List<Map<String, dynamic>> candidates, {
     required String title,
     String? artist,
+    Duration? duration,
   }) {
-    if (candidates.isEmpty) return null;
-    final lowerTitle = title.trim().toLowerCase();
-    final lowerArtist = artist?.trim().toLowerCase();
+    Map<String, dynamic>? best;
+    var bestScore = 0.0;
     for (final candidate in candidates) {
       final attrs = _attributes(candidate);
-      final name = (attrs['name'] as String? ?? '').trim().toLowerCase();
-      final artistName = (attrs['artistName'] as String? ?? '')
-          .trim()
-          .toLowerCase();
-      final titleOk = name == lowerTitle || name.contains(lowerTitle);
-      final artistOk =
-          lowerArtist == null ||
-          lowerArtist.isEmpty ||
-          artistName == lowerArtist ||
-          artistName.contains(lowerArtist);
-      if (titleOk && artistOk) return candidate;
+      final score = _scoreTrack(
+        title: title,
+        artist: artist,
+        duration: duration,
+        candidateTitle: attrs['name'] as String? ?? '',
+        candidateArtist: attrs['artistName'] as String? ?? '',
+        candidateDuration: switch (attrs['durationInMillis']) {
+          final num ms when ms > 0 => Duration(milliseconds: ms.toInt()),
+          _ => null,
+        },
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
     }
-    return candidates.first;
+    if (best == null || bestScore < trackMinConfidence) return null;
+    return best;
   }
 
-  Future<Map<String, dynamic>?> _getCatalog(
+  Future<({Map<String, dynamic>? body, bool failed})> _getCatalog(
     String token,
     String path, {
     Map<String, dynamic>? query,
@@ -496,15 +702,34 @@ class AppleCatalogMetadataClient {
         ),
       );
       final data = response.data;
-      return data is Map ? Map<String, dynamic>.from(data) : null;
-    } on DioException {
-      return null;
+      if (data is Map) {
+        return (body: Map<String, dynamic>.from(data), failed: false);
+      }
+      return (body: null, failed: true);
+    } on DioException catch (error) {
+      return (body: null, failed: _isTransient(error));
     }
+  }
+
+  /// A timeout or server/transport failure is not an empty catalog answer: it
+  /// must not be written into the miss cache.
+  static bool _isTransient(DioException error) {
+    if (error.type != DioExceptionType.badResponse) return true;
+    final status = error.response?.statusCode ?? 0;
+    return status == 0 ||
+        status == 401 ||
+        status == 403 ||
+        status == 408 ||
+        status == 429 ||
+        status >= 500;
   }
 
   // ── Unauthenticated iTunes Search API fallback ─────────────────────────
 
-  Future<PulsarEntityMetadata?> _fetchItunesArtistFallback(String name) async {
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchItunesArtistFallback(
+    String name, {
+    required String country,
+  }) async {
     try {
       final response = await _dio.get<dynamic>(
         '$_itunesApiRoot/search',
@@ -514,21 +739,37 @@ class AppleCatalogMetadataClient {
           'entity': 'album',
           'attribute': 'artistTerm',
           'limit': 10,
+          if (country.isNotEmpty) 'country': country.toUpperCase(),
         },
       );
       final results = _itunesResults(response.data);
-      final lower = name.toLowerCase();
+      if (results.isEmpty) return const _LookupResult(null);
+
+      Map<String, dynamic>? bestRow;
+      var bestScore = 0.0;
+      for (final row in results) {
+        final score = _artistConfidence(
+          name,
+          row['artistName'] as String? ?? '',
+        );
+        if (score > bestScore) {
+          bestScore = score;
+          bestRow = row;
+        }
+      }
+      if (bestRow == null || bestScore < artistMinConfidence) {
+        return const _LookupResult(null);
+      }
+
+      final artistName = (bestRow['artistName'] as String?)?.trim() ?? name;
+      final chosenKey = _normalizeArtist(artistName);
       final matched = [
         for (final row in results)
-          if ((row['artistName'] as String? ?? '').trim().toLowerCase() ==
-              lower)
+          if (_normalizeArtist(row['artistName'] as String? ?? '') == chosenKey)
             row,
       ];
-      final rows = matched.isNotEmpty ? matched : results;
-      if (rows.isEmpty) return null;
-
+      final rows = matched.isEmpty ? [bestRow] : matched;
       final first = rows.first;
-      final artistName = (first['artistName'] as String?)?.trim() ?? name;
       final artistId = first['artistId']?.toString();
       final genre = _cleanGenre(first['primaryGenreName'] as String?);
       final artistUrl = first['artistViewUrl'] as String?;
@@ -555,30 +796,34 @@ class AppleCatalogMetadataClient {
         );
       }
 
-      return PulsarEntityMetadata(
-        urn: artistId != null ? 'apple_music:artist:$artistId' : null,
-        title: artistName,
-        artworkUrl: artwork,
-        genres: [?genre],
-        albums: albums,
-        releaseGroupCount: albums.length,
-        externalLinks: [
-          if (artistUrl != null && artistUrl.isNotEmpty)
-            PulsarExternalLink(
-              platform: 'apple_music',
-              label: 'Apple Music',
-              url: artistUrl,
-            ),
-        ],
+      return _LookupResult(
+        PulsarEntityMetadata(
+          urn: artistId != null ? 'apple_music:artist:$artistId' : null,
+          title: artistName,
+          artworkUrl: artwork,
+          genres: [?genre],
+          albums: albums,
+          releaseGroupCount: albums.length,
+          externalLinks: [
+            if (artistUrl != null && artistUrl.isNotEmpty)
+              PulsarExternalLink(
+                platform: 'apple_music',
+                label: 'Apple Music',
+                url: artistUrl,
+              ),
+          ],
+        ),
       );
-    } on DioException {
-      return null;
+    } on DioException catch (error) {
+      return _LookupResult(null, cacheable: !_isTransient(error));
     }
   }
 
-  Future<PulsarEntityMetadata?> _fetchItunesAlbumFallback({
+  Future<_LookupResult<PulsarEntityMetadata>> _fetchItunesAlbumFallback({
     required String title,
     String? artist,
+    required String country,
+    int? trackCount,
   }) async {
     try {
       final term = [
@@ -592,34 +837,31 @@ class AppleCatalogMetadataClient {
           'media': 'music',
           'entity': 'album',
           'limit': 5,
+          if (country.isNotEmpty) 'country': country.toUpperCase(),
         },
       );
       final results = _itunesResults(response.data);
-      if (results.isEmpty) return null;
+      if (results.isEmpty) return const _LookupResult(null);
 
-      final lowerTitle = title.toLowerCase();
-      final lowerArtist = artist?.toLowerCase();
       Map<String, dynamic>? best;
+      var bestScore = 0.0;
       for (final row in results) {
-        final rowTitle = (row['collectionName'] as String? ?? '')
-            .trim()
-            .toLowerCase();
-        final rowArtist = (row['artistName'] as String? ?? '')
-            .trim()
-            .toLowerCase();
-        final titleMatches =
-            rowTitle == lowerTitle || rowTitle.contains(lowerTitle);
-        final artistMatches =
-            lowerArtist == null ||
-            lowerArtist.isEmpty ||
-            rowArtist == lowerArtist ||
-            rowArtist.contains(lowerArtist);
-        if (titleMatches && artistMatches) {
+        final score = _scoreAlbum(
+          title: title,
+          artist: artist,
+          trackCount: trackCount,
+          candidateTitle: row['collectionName'] as String? ?? '',
+          candidateArtist: row['artistName'] as String?,
+          candidateTrackCount: (row['trackCount'] as num?)?.toInt(),
+        );
+        if (score > bestScore) {
+          bestScore = score;
           best = row;
-          break;
         }
       }
-      best ??= results.first;
+      if (best == null || bestScore < albumMinConfidence) {
+        return const _LookupResult(null);
+      }
 
       final albumId = best['collectionId']?.toString();
       final albumTitle = (best['collectionName'] as String?)?.trim() ?? title;
@@ -631,29 +873,31 @@ class AppleCatalogMetadataClient {
       final genre = _cleanGenre(best['primaryGenreName'] as String?);
       final albumUrl = best['collectionViewUrl'] as String?;
 
-      return PulsarEntityMetadata(
-        urn: albumId != null ? 'apple_music:album:$albumId' : null,
-        title: albumTitle,
-        subtitle: albumArtist,
-        caption: 'Album',
-        artworkUrl: upscaleItunesArtwork(best['artworkUrl100'] as String?),
-        releaseDate: releaseDate,
-        genres: [?genre],
-        creators: [
-          if (albumArtist != null && albumArtist.isNotEmpty)
-            PulsarCreatorCredit(name: albumArtist, role: 'artist'),
-        ],
-        externalLinks: [
-          if (albumUrl != null && albumUrl.isNotEmpty)
-            PulsarExternalLink(
-              platform: 'apple_music',
-              label: 'Apple Music',
-              url: albumUrl,
-            ),
-        ],
+      return _LookupResult(
+        PulsarEntityMetadata(
+          urn: albumId != null ? 'apple_music:album:$albumId' : null,
+          title: albumTitle,
+          subtitle: albumArtist,
+          caption: 'Album',
+          artworkUrl: upscaleItunesArtwork(best['artworkUrl100'] as String?),
+          releaseDate: releaseDate,
+          genres: [?genre],
+          creators: [
+            if (albumArtist != null && albumArtist.isNotEmpty)
+              PulsarCreatorCredit(name: albumArtist, role: 'artist'),
+          ],
+          externalLinks: [
+            if (albumUrl != null && albumUrl.isNotEmpty)
+              PulsarExternalLink(
+                platform: 'apple_music',
+                label: 'Apple Music',
+                url: albumUrl,
+              ),
+          ],
+        ),
       );
-    } on DioException {
-      return null;
+    } on DioException catch (error) {
+      return _LookupResult(null, cacheable: !_isTransient(error));
     }
   }
 
@@ -796,40 +1040,291 @@ class AppleCatalogMetadataClient {
     List<Map<String, dynamic>> candidates,
     String targetName,
   ) {
-    if (candidates.isEmpty) return null;
-    final lower = targetName.trim().toLowerCase();
+    Map<String, dynamic>? best;
+    var bestScore = 0.0;
     for (final candidate in candidates) {
-      final name = (_attributes(candidate)['name'] as String? ?? '')
-          .trim()
-          .toLowerCase();
-      if (name == lower) return candidate;
+      final name = _attributes(candidate)['name'] as String? ?? '';
+      final score = _artistConfidence(targetName, name);
+      if (score > bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
     }
-    return candidates.first;
+    if (best == null || bestScore < artistMinConfidence) return null;
+    return best;
   }
 
   static Map<String, dynamic>? _pickBestAlbum(
     List<Map<String, dynamic>> candidates, {
     required String title,
     String? artist,
+    int? trackCount,
   }) {
-    if (candidates.isEmpty) return null;
-    final lowerTitle = title.trim().toLowerCase();
-    final lowerArtist = artist?.trim().toLowerCase();
+    Map<String, dynamic>? best;
+    var bestScore = 0.0;
     for (final candidate in candidates) {
       final attrs = _attributes(candidate);
-      final name = (attrs['name'] as String? ?? '').trim().toLowerCase();
-      final artistName = (attrs['artistName'] as String? ?? '')
-          .trim()
-          .toLowerCase();
-      final titleOk = name == lowerTitle || name.contains(lowerTitle);
-      final artistOk =
-          lowerArtist == null ||
-          lowerArtist.isEmpty ||
-          artistName == lowerArtist ||
-          artistName.contains(lowerArtist);
-      if (titleOk && artistOk) return candidate;
+      final score = _scoreAlbum(
+        title: title,
+        artist: artist,
+        trackCount: trackCount,
+        candidateTitle: attrs['name'] as String? ?? '',
+        candidateArtist: attrs['artistName'] as String?,
+        candidateTrackCount: (attrs['trackCount'] as num?)?.toInt(),
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
     }
-    return candidates.first;
+    if (best == null || bestScore < albumMinConfidence) return null;
+    return best;
+  }
+
+  static double _scoreTrack({
+    required String title,
+    String? artist,
+    Duration? duration,
+    required String candidateTitle,
+    required String candidateArtist,
+    Duration? candidateDuration,
+  }) {
+    var weighted = 0.6 * _titleSimilarity(title, candidateTitle);
+    var weights = 0.6;
+    if (artist != null && artist.trim().isNotEmpty) {
+      final artistScore = _artistConfidence(artist, candidateArtist);
+      // An exact title by a different act is not the recording asked for.
+      if (artistScore < artistMinConfidence) return 0;
+      weighted += 0.3 * artistScore;
+      weights += 0.3;
+    }
+    final expectedMs = duration?.inMilliseconds ?? 0;
+    final candidateMs = candidateDuration?.inMilliseconds ?? 0;
+    if (expectedMs > 0 && candidateMs > 0) {
+      final delta = (expectedMs - candidateMs).abs();
+      final tolerance = max(15000.0, expectedMs * 0.2);
+      weighted += 0.1 * (1 - delta / tolerance).clamp(0.0, 1.0);
+      weights += 0.1;
+    }
+    return weights == 0 ? 0 : weighted / weights;
+  }
+
+  static double _scoreAlbum({
+    required String title,
+    String? artist,
+    int? trackCount,
+    required String candidateTitle,
+    String? candidateArtist,
+    int? candidateTrackCount,
+  }) {
+    var weighted = 0.55 * _titleSimilarity(title, candidateTitle);
+    var weights = 0.55;
+    if (artist != null && artist.trim().isNotEmpty) {
+      final artistScore = _artistConfidence(artist, candidateArtist ?? '');
+      // The title alone is not enough: a tribute band or a different artist
+      // with the same album name must not receive the artwork.
+      if (artistScore < artistMinConfidence) return 0;
+      weighted += 0.35 * artistScore;
+      weights += 0.35;
+    }
+    if (trackCount != null &&
+        trackCount > 0 &&
+        candidateTrackCount != null &&
+        candidateTrackCount > 0) {
+      final diff = (trackCount - candidateTrackCount).abs();
+      final tolerance = max(3, (trackCount * 0.35).round());
+      weighted += 0.1 * (1 - diff / tolerance).clamp(0.0, 1.0);
+      weights += 0.1;
+    }
+    return weights == 0 ? 0 : weighted / weights;
+  }
+
+  static double _artistConfidence(String target, String candidate) {
+    final a = _normalizeArtist(target);
+    final b = _normalizeArtist(candidate);
+    if (a.isEmpty || b.isEmpty) return 0;
+    return _similarityNormalized(a, b);
+  }
+
+  static const _variantTokens = {
+    'remix',
+    'cover',
+    'live',
+    'karaoke',
+    'instrumental',
+    'acoustic',
+    'demo',
+    'tribute',
+    'slowed',
+    'reverb',
+    'nightcore',
+    'mashup',
+    'bootleg',
+    'sped',
+  };
+
+  /// Although a remix/cover/live version shares the base title, it is not the
+  /// recording the user asked about; demote candidates carrying extra variant
+  /// qualifiers unless the query names the same version.
+  static double _titleSimilarity(String target, String candidate) {
+    final normalizedTarget = _normalizeForMatch(target);
+    final normalizedCandidate = _normalizeForMatch(candidate);
+    var score = _similarityNormalized(normalizedTarget, normalizedCandidate);
+    if (score == 1) return score;
+    final targetTokens = normalizedTarget.split(' ').toSet();
+    final candidateTokens = normalizedCandidate.split(' ').toSet();
+    final extraVariants = candidateTokens
+        .difference(targetTokens)
+        .intersection(_variantTokens);
+    if (extraVariants.isNotEmpty) score *= 0.75;
+    return score;
+  }
+
+  static double _similarityNormalized(String na, String nb) {
+    if (na.isEmpty || nb.isEmpty) return 0;
+    if (na == nb) return 1;
+    final tokenScore = _dice(na.split(' ').toSet(), nb.split(' ').toSet());
+    final charScore = _bigramDice(
+      na.replaceAll(' ', ''),
+      nb.replaceAll(' ', ''),
+    );
+    return (0.55 * tokenScore + 0.45 * charScore).clamp(0.0, 1.0);
+  }
+
+  static double _dice(Set<String> a, Set<String> b) {
+    if (a.isEmpty || b.isEmpty) return 0;
+    var overlap = 0;
+    for (final token in a) {
+      if (b.contains(token)) overlap++;
+    }
+    return 2 * overlap / (a.length + b.length);
+  }
+
+  static double _bigramDice(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return 0;
+    if (a == b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    final counts = <String, int>{};
+    for (var i = 0; i + 1 < a.length; i++) {
+      final gram = a.substring(i, i + 2);
+      counts[gram] = (counts[gram] ?? 0) + 1;
+    }
+    var overlap = 0;
+    for (var i = 0; i + 1 < b.length; i++) {
+      final gram = b.substring(i, i + 2);
+      final remaining = counts[gram];
+      if (remaining != null && remaining > 0) {
+        overlap++;
+        counts[gram] = remaining - 1;
+      }
+    }
+    return 2 * overlap / ((a.length - 1) + (b.length - 1));
+  }
+
+  static const _artistCreditStop = {'feat', 'ft', 'featuring', 'with'};
+
+  static String _normalizeArtist(String value) {
+    final normalized = _normalizeForMatch(value);
+    if (normalized.isEmpty) return normalized;
+    final tokens = normalized.split(' ');
+    final cut = tokens.indexWhere(_artistCreditStop.contains);
+    if (cut > 0) return tokens.sublist(0, cut).join(' ');
+    return normalized;
+  }
+
+  static const Map<String, String> _foldedLatin = {
+    'à': 'a',
+    'á': 'a',
+    'â': 'a',
+    'ã': 'a',
+    'ä': 'a',
+    'å': 'a',
+    'ç': 'c',
+    'è': 'e',
+    'é': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'ì': 'i',
+    'í': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ñ': 'n',
+    'ò': 'o',
+    'ó': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ø': 'o',
+    'ù': 'u',
+    'ú': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ý': 'y',
+    'ÿ': 'y',
+    'ß': 'ss',
+    'æ': 'ae',
+    'œ': 'oe',
+    'ł': 'l',
+    'đ': 'd',
+  };
+
+  static String _normalizeForMatch(String value) {
+    final lower = value.toLowerCase();
+    final buffer = StringBuffer();
+    var pendingSpace = false;
+    for (final rune in lower.runes) {
+      if ((rune >= 0x0300 && rune <= 0x036F) ||
+          (rune >= 0x3099 && rune <= 0x309A)) {
+        continue;
+      }
+      var r = rune;
+      if (r >= 0xFF01 && r <= 0xFF5E) {
+        r -= 0xFEE0;
+      } else if (r == 0x3000) {
+        r = 0x20;
+      }
+      if (r == 0x27 || r == 0x2018 || r == 0x2019) continue;
+      if (r == 0x2D ||
+          r == 0x2010 ||
+          r == 0x2011 ||
+          r == 0x2012 ||
+          r == 0x2013 ||
+          r == 0x2014) {
+        pendingSpace = true;
+        continue;
+      }
+      final folded = _foldedLatin[String.fromCharCode(r)];
+      final text = folded ?? String.fromCharCode(r);
+      var wroteWord = false;
+      for (final char in text.runes) {
+        if (!_isWordRune(char)) continue;
+        if (pendingSpace && buffer.isNotEmpty) buffer.write(' ');
+        buffer.writeCharCode(char);
+        wroteWord = true;
+      }
+      if (wroteWord) {
+        pendingSpace = false;
+      } else {
+        pendingSpace = true;
+      }
+    }
+    return buffer.toString().trim();
+  }
+
+  static bool _isWordRune(int r) {
+    if (r >= 0x30 && r <= 0x39) return true;
+    if (r >= 0x61 && r <= 0x7A) return true;
+    if (r >= 0x41 && r <= 0x5A) return true;
+    if (r >= 0x00C0 && r <= 0x024F) return true;
+    if (r >= 0x0370 && r <= 0x052F) return true;
+    if (r >= 0x0590 && r <= 0x06FF) return true;
+    if (r >= 0x0900 && r <= 0x0D7F) return true;
+    if (r >= 0x3041 && r <= 0x3096) return true;
+    if (r >= 0x30A1 && r <= 0x30FA) return true;
+    if (r >= 0x3400 && r <= 0x4DBF) return true;
+    if (r >= 0x4E00 && r <= 0x9FFF) return true;
+    if (r >= 0xAC00 && r <= 0xD7A3) return true;
+    return false;
   }
 
   static List<Map<String, dynamic>> _resources(Map<String, dynamic> body) {
@@ -880,4 +1375,16 @@ class AppleCatalogMetadataClient {
         .replaceAll(RegExp(r'<[^>]+>'), '')
         .trim();
   }
+}
+
+/// One lookup's result plus whether it may be cached.
+///
+/// A transient network failure returns a null [value] with [cacheable] false,
+/// so it is not written into the miss cache; a genuine empty answer is
+/// cacheable for the miss TTL.
+class _LookupResult<T> {
+  const _LookupResult(this.value, {this.cacheable = true});
+
+  final T? value;
+  final bool cacheable;
 }

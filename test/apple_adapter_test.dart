@@ -140,6 +140,7 @@ class _FakeApple {
   /// Reject every read the way an account without a subscription does.
   bool forbid = false;
   final Map<String, String> lastAuthorization = {};
+  final Map<String, String> lastAcceptLanguage = {};
 
   /// Every add-to-library query the adapter sent, in order.
   final libraryAdds = <Map<String, String>>[];
@@ -177,6 +178,8 @@ class _FakeApple {
   Future<void> _handle(HttpRequest request) async {
     lastAuthorization[request.uri.path] =
         request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+    lastAcceptLanguage[request.uri.path] =
+        request.headers.value('accept-language') ?? '';
     request.response.headers.contentType = ContentType.json;
 
     if (forbid) {
@@ -222,6 +225,8 @@ class _FakeApple {
       '/v1/me/recommendations/mix-2/contents' => _albumMixContents(),
       '/v1/me/storefront' => _storefront(),
       '/v1/me/history/heavy-rotation' => _heavyRotation(),
+      '/v1/catalog/us/playlists/pl.1/tracks' => _playlistTracks(),
+      '/v1/me/library/playlists/p.2/tracks' => _playlistTracks(),
       final p when p.startsWith('/v1/catalog/') && p.endsWith('/search') =>
         _catalogSearch(request),
       final p
@@ -370,13 +375,40 @@ class _FakeApple {
     },
   };
 
-  /// A "recently played" container mixes the two kinds: the record is a cover
-  /// that opens its page, the track plays in one tap.
+  /// A "recently played" container mixes the kinds: albums, tracks, and the
+  /// personal mixes Apple delivers as library/catalog playlists.
   Map<String, dynamic> _albumMixContents() => {
     'data': [
       _albumResource('l.1', 'Bronco'),
       _songResource('i.1', 'Daytona Sand'),
+      {
+        'id': 'pl.1',
+        'type': 'playlists',
+        'attributes': {
+          'name': 'New Music Mix',
+          'curatorName': 'Apple Music',
+          'trackCount': 5,
+          'artwork': {
+            'url': 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/x.jpg/{w}x{h}bb.jpg',
+          },
+        },
+      },
+      {
+        'id': 'p.2',
+        'type': 'library-playlists',
+        'attributes': {
+          'name': 'Chill Mix',
+          'trackCount': 4,
+          'artwork': {
+            'url': 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/x.jpg/{w}x{h}bb.jpg',
+          },
+        },
+      },
     ],
+  };
+
+  Map<String, dynamic> _playlistTracks() => {
+    'data': [_songResource('i.1', 'Daytona Sand')],
   };
 
   Map<String, dynamic> _heavyRotation() => {
@@ -698,6 +730,15 @@ void main() {
     expect(server.lastCatalogQuery['limit'], '25');
   });
 
+  test('forwards the app locale on catalog requests', () async {
+    final source = AppleMusicSource(connected(), language: 'ja-JP');
+    final songs = await source.searchCatalogue('Daytona');
+
+    expect(songs.single.id, '1607593874');
+    expect(server.lastCatalogQuery['l'], 'ja-JP');
+    expect(server.lastAcceptLanguage['/v1/catalog/us/search'], 'ja-JP');
+  });
+
   test('a station is built from the tracks the user chose', () async {
     final source = AppleMusicSource(connected(), ampApiRoot: server.baseUrl);
 
@@ -967,6 +1008,16 @@ void main() {
       expect(recent.songs.single.title, 'Daytona Sand');
       expect(recent.albums.single.name, 'Bronco');
       expect(recent.albums.single.artist, 'Orville Peck');
+      expect(
+        recent.playlists.map((playlist) => playlist.name),
+        containsAll(['New Music Mix', 'Chill Mix']),
+      );
+      final mix = recent.playlists.firstWhere((p) => p.id == 'pl.1');
+      expect(mix.owner, 'Apple Music');
+      expect(mix.songCount, 5);
+      expect(mix.artId, contains('{w}x{h}'));
+      expect((await source.playlistSongs('pl.1')).single.title, 'Daytona Sand');
+      expect((await source.playlistSongs('p.2')).single.title, 'Daytona Sand');
 
       // A station is written to the saved session and read back, so everything
       // the platform player needs has to survive JSON.

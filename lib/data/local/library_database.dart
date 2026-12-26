@@ -400,6 +400,24 @@ class LibrarySnapshots extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+/// Cached Apple Music catalog metadata, keyed by resource lookup.
+///
+/// A hit is good for two weeks and a confirmed miss for one hour; transient
+/// network failures are never written. The key names the entity, its catalog
+/// id or normalized query, and the requested locale, so localized answers do
+/// not overwrite each other.
+@DataClassName('AppleMetadataCacheRow')
+@TableIndex(name: 'apple_metadata_cache_expiry', columns: {#expiresAt})
+class AppleMetadataCacheEntries extends Table {
+  TextColumn get key => text()();
+  TextColumn get body => text()();
+  DateTimeColumn get storedAt => dateTime()();
+  DateTimeColumn get expiresAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
 /// Everything the app remembers about songs, in one SQLite file.
 ///
 /// [executor] exists for tests, which open `NativeDatabase.memory()` on a
@@ -420,6 +438,7 @@ class LibrarySnapshots extends Table {
     Downloads,
     HttpCache,
     LibrarySnapshots,
+    AppleMetadataCacheEntries,
   ],
 )
 class LibraryDatabase extends _$LibraryDatabase {
@@ -440,7 +459,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 13;
+  int get schemaVersion => 14;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -501,6 +520,9 @@ class LibraryDatabase extends _$LibraryDatabase {
             },
           ),
         );
+      }
+      if (from < 14) {
+        await m.createTable(appleMetadataCacheEntries);
       }
     },
     beforeOpen: (details) async {
@@ -1898,4 +1920,27 @@ extension LibrarySnapshotQuery on LibraryDatabase {
     ).getSingle();
     return (count: row.read<int>('n'), bytes: row.read<int>('bytes'));
   }
+}
+
+/// Cached Apple Music metadata lookups.
+extension AppleMetadataCacheQuery on LibraryDatabase {
+  Future<AppleMetadataCacheRow?> appleMetadataEntry(String key) => (select(
+    appleMetadataCacheEntries,
+  )..where((row) => row.key.equals(key))).getSingleOrNull();
+
+  Future<void> putAppleMetadataEntry(AppleMetadataCacheRow row) =>
+      into(appleMetadataCacheEntries).insert(
+        row,
+        onConflict: DoUpdate(
+          (old) => row,
+          target: [appleMetadataCacheEntries.key],
+        ),
+      );
+
+  Future<int> pruneAppleMetadataCache(DateTime before) => (delete(
+    appleMetadataCacheEntries,
+  )..where((row) => row.expiresAt.isSmallerThanValue(before))).go();
+
+  Future<void> clearAppleMetadataCache() =>
+      delete(appleMetadataCacheEntries).go();
 }
